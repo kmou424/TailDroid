@@ -22,6 +22,11 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 - **Language:** Durable docs (`AGENTS.md`, `CONTEXT.md`, `docs/**/*.md`, `.pi/rules/**/*.md`) are maintained in English per [`.pi/rules/durable-doc-language.md`](../.pi/rules/durable-doc-language.md)
 - **Workspace scratch:** `.scratch/` is the ignored workspace for disposable probes and drafts; it is outside the documentation contract
 
+## Design documents
+
+- [UI design system](design/ui-design-system.md)
+- [Companion screen specifications](design/ui-screens.md)
+
 ## Research topics
 
 - [Wake-on-connect and Android deep sleep](research/wake-on-connect-sleep/README.md)

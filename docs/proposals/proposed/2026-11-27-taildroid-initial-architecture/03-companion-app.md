@@ -21,7 +21,13 @@ Build the `TailDroid` **Companion app** (`TailDroid`, `moe.kmou424.taildroid`) c
 
 ## 2. Dual-Theme UI/UX Design Specification (Authoritative Contract)
 
-The Coordinator owns this UI/UX specification; implementation workers execute strictly against it without inventing alternate layouts, ad-hoc colors, or hybrid widgets.
+The Coordinator owns the UI/UX specification; implementation workers execute strictly against the durable design docs and interactive prototype without inventing alternate layouts, ad-hoc colors, or hybrid widgets:
+
+- Project UI design system: [docs/design/ui-design-system.md](../../../design/ui-design-system.md)
+- Per-screen specifications: [docs/design/ui-screens.md](../../../design/ui-screens.md)
+- Interactive dual-theme prototype: [ui-prototype.html](ui-prototype.html)
+
+The summary below captures the initial Core v1 baseline; where details were refined during UI polish (native Miuix/Material 3 Expressive floating bottom bar with `floatingBottomBar = true` toggle, calm Overview with dedicated `RuntimeScreen`, `values-zh` i18n, Adaptive Icon, and `ToolkitIsolationTest`), `docs/design/ui-design-system.md` and `docs/design/ui-screens.md` are authoritative.
 
 ### 2.1 Architecture: `KernelSU`-Style `UiMode` Dispatch with Shared Immutable State
 
