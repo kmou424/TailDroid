@@ -1,6 +1,6 @@
-# taildroid Documentation Profile
+# TailDroid Documentation Profile
 
-This profile maps `taildroid`'s documentation onto the `docs-engineering` homes.
+This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 
 ## Homes
 
