@@ -29,18 +29,21 @@ class LibsuRunner : CommandRunner {
 
 class CancellableRootRunner : CommandRunner {
     override suspend fun execute(command: String): CommandResult =
-        withContext(Dispatchers.IO) {
-            if (!Shell.getShell().isRoot) throw RootUnavailable()
-            val process =
-                ProcessBuilder(
-                    "su",
-                    "-c",
-                    ShellEscaper.command("/system/bin/sh", "-c", WRAPPER, "taildrop", "/system/bin/sh", "-c", "exec $command"),
-                ).redirectErrorStream(true).start()
-            suspendCancellableCoroutine { continuation ->
-                continuation.invokeOnCancellation { runCatching { process.outputStream.close() } }
+        suspendCancellableCoroutine { continuation ->
+            // The caller can resume on cancellation even if the root process stops responding.
+            Dispatchers.IO.dispatch(continuation.context) {
+                if (!continuation.isActive) return@dispatch
                 val result =
                     runCatching {
+                        if (!Shell.getShell().isRoot) throw RootUnavailable()
+                        if (!continuation.isActive) return@dispatch
+                        val process =
+                            ProcessBuilder(
+                                "su",
+                                "-c",
+                                ShellEscaper.command("/system/bin/sh", "-c", WRAPPER, "taildrop", "/system/bin/sh", "-c", "exec $command"),
+                            ).redirectErrorStream(true).start()
+                        continuation.invokeOnCancellation { runCatching { process.outputStream.close() } }
                         process.outputStream.use {
                             val text = process.inputStream.bufferedReader().use { it.readText() }
                             CommandResult(text, "", process.waitFor())
@@ -53,7 +56,8 @@ class CancellableRootRunner : CommandRunner {
     private companion object {
         // EOF on the private control pipe interrupts the CLI without signaling the daemon.
         const val WRAPPER = """exec 3<&0; "${'$'}@" </dev/null & child=${'$'}!;
-            (read -r cancel <&3; kill -TERM "${'$'}child" 2>/dev/null) & watcher=${'$'}!;
+            (read -r cancel <&3; if kill -TERM "${'$'}child" 2>/dev/null; then
+                sleep 1; kill -KILL "${'$'}child" 2>/dev/null; fi) & watcher=${'$'}!;
             wait "${'$'}child"; status=${'$'}?; kill "${'$'}watcher" 2>/dev/null; exit "${'$'}status" """
     }
 }

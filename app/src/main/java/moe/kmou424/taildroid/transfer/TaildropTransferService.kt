@@ -9,12 +9,16 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.IBinder
+import android.os.Parcelable
 import android.provider.OpenableColumns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
@@ -28,8 +32,15 @@ import java.io.File
 import java.util.UUID
 
 class TaildropTransferService : Service() {
+    private data class Batch(
+        val files: List<Uri>,
+        val target: String,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val pending = ArrayDeque<Batch>()
     private var transfer: Job? = null
+    private var latestStartId = 0
     private lateinit var notifications: NotificationManager
 
     override fun onCreate() {
@@ -47,45 +58,75 @@ class TaildropTransferService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        latestStartId = startId
         if (intent?.action == CANCEL) {
+            pending.clear()
             transfer?.cancel()
-            if (transfer == null) stopSelf()
+            if (transfer == null) stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        if (transfer?.isActive == true) return START_NOT_STICKY
         val files = intent?.sharedUris().orEmpty()
         val target = intent?.getStringExtra(TARGET)
         if (files.isEmpty() || target.isNullOrBlank()) {
-            stopSelf()
+            if (transfer == null) stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        startForeground(ID, notification(getString(R.string.transfer_sending), 0, files.size))
+        pending.addLast(Batch(files, target))
+        if (transfer == null) startTransfers()
+        return START_NOT_STICKY
+    }
+
+    private fun startTransfers() {
+        startForeground(ID, notification(getString(R.string.transfer_sending), 0, pending.first().files.size))
         transfer =
-            scope.launch {
-                val directory = File(cacheDir, "outgoing/${UUID.randomUUID()}")
+            scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val client = TailscaleClient(CancellableRootRunner())
-                    for ((index, uri) in files.withIndex()) {
-                        notifications.notify(
-                            ID,
-                            notification(getString(R.string.transfer_progress, index + 1, files.size), index, files.size),
-                        )
-                        val file = stage(uri, File(directory, index.toString()))
-                        client.sendFile(file.path, target)
-                        withContext(Dispatchers.IO) { file.delete() }
+                    var sent = 0
+                    var failed = false
+                    while (pending.isNotEmpty()) {
+                        ensureActive()
+                        val batch = pending.removeFirst()
+                        try {
+                            sendBatch(client, batch)
+                            sent += batch.files.size
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            failed = true
+                        }
                     }
-                    finish(getString(R.string.transfer_sent, files.size))
+                    finish(if (failed) getString(R.string.transfer_failed) else getString(R.string.transfer_sent, sent))
                 } catch (cancelled: CancellationException) {
                     finish(getString(R.string.transfer_cancelled))
                     throw cancelled
-                } catch (_: Exception) {
-                    finish(getString(R.string.transfer_failed))
                 } finally {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }
-                    stopSelf()
+                    transfer = null
+                    if (pending.isEmpty()) stopSelfResult(latestStartId) else startTransfers()
                 }
             }
-        return START_NOT_STICKY
+        transfer?.start()
+    }
+
+    private suspend fun sendBatch(
+        client: TailscaleClient,
+        batch: Batch,
+    ) {
+        val directory = File(cacheDir, "outgoing/${UUID.randomUUID()}")
+        try {
+            val total = batch.files.size
+            for ((index, uri) in batch.files.withIndex()) {
+                notifications.notify(
+                    ID,
+                    notification(getString(R.string.transfer_progress, index + 1, total), index, total),
+                )
+                val file = stage(uri, File(directory, index.toString()))
+                client.sendFile(file.path, batch.target)
+                withContext(Dispatchers.IO) { file.delete() }
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }
+        }
     }
 
     private suspend fun stage(
@@ -158,6 +199,7 @@ class TaildropTransferService : Service() {
     }
 
     override fun onDestroy() {
+        pending.clear()
         scope.cancel()
         super.onDestroy()
     }
@@ -166,6 +208,7 @@ class TaildropTransferService : Service() {
         startId: Int,
         fgsType: Int,
     ) {
+        pending.clear()
         transfer?.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -203,8 +246,29 @@ fun Intent.sharedUris(): List<Uri> {
     val result =
         buildList {
             if (clip != null) for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(::add)
-            if (action == Intent.ACTION_SEND) getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(::add)
-            if (action == Intent.ACTION_SEND_MULTIPLE) addAll(getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty())
+            addAll(
+                safeStreams<Uri> {
+                    when (action) {
+                        Intent.ACTION_SEND ->
+                            listOfNotNull(
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                                } else {
+                                    getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM)
+                                },
+                            )
+                        Intent.ACTION_SEND_MULTIPLE ->
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                            } else {
+                                getParcelableArrayListExtra<Parcelable>(Intent.EXTRA_STREAM)
+                            }
+                        else -> null
+                    }
+                },
+            )
         }
     return result.filter { it.scheme == "content" }.distinct()
 }
+
+internal inline fun <reified T> safeStreams(read: () -> List<*>?): List<T> = runCatching(read).getOrNull().orEmpty().filterIsInstance<T>()

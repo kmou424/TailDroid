@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.core
 
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
@@ -80,6 +81,7 @@ data class TailscalePreferences(
     @SerialName("CorpDNS") val acceptDns: Boolean = true,
     @SerialName("RunSSH") val ssh: Boolean = false,
     @SerialName("ShieldsUp") val shieldsUp: Boolean = false,
+    @SerialName("AutoExitNode") val autoExitNode: String = "",
     @SerialName("ExitNodeAllowLANAccess") val allowLanAccess: Boolean = false,
     @SerialName("AdvertiseRoutes") val advertiseRoutes: List<String>? = null,
     @SerialName("ControlURL") val controlUrl: String = "",
@@ -114,18 +116,19 @@ data class TailscaleOptions(
 
 class TailscaleClient(
     private val runner: CommandRunner,
+    private val cancellableRunner: CommandRunner = CancellableRootRunner(),
 ) {
     suspend fun status(): TailscaleStatus = TailscaleStatusParser.status(command("status", "--json"))
 
     suspend fun up(flags: List<String> = emptyList()): String = command("up", "--timeout=15s", *flags.toTypedArray())
 
-    suspend fun down(): String = command("down")
+    suspend fun down(): String = boundedCommand("down")
 
-    suspend fun logout(): String = command("logout")
+    suspend fun logout(): String = boundedCommand("logout")
 
     suspend fun login(flags: List<String>): String = command("login", "--timeout=15s", *flags.toTypedArray())
 
-    suspend fun switchAccount(id: String): String = command("switch", "--", id)
+    suspend fun switchAccount(id: String): String = boundedCommand("switch", "--", id)
 
     suspend fun listAccounts(): List<Account> = WireJson.decodeFromString(command("switch", "--list", "--json"))
 
@@ -133,14 +136,20 @@ class TailscaleClient(
 
     suspend fun setOptions(options: TailscaleOptions): String = command("set", *options.flags().toTypedArray())
 
-    suspend fun ping(target: String): String = command("ping", "-c", "1", "--", target)
+    suspend fun ping(target: String): String = boundedCommand("ping", "-c", "1", "--", target)
 
-    suspend fun netcheck(): Netcheck = TailscaleStatusParser.netcheck(command("netcheck", "--format=json"))
+    suspend fun netcheck(): Netcheck = TailscaleStatusParser.netcheck(boundedCommand("netcheck", "--format=json"))
 
     suspend fun sendFile(
         localPath: String,
         peerTarget: String,
-    ): String = command("file", "cp", "--", localPath, "$peerTarget:")
+    ): String {
+        val target = if (':' in peerTarget && !peerTarget.startsWith("[")) "[$peerTarget]:" else "$peerTarget:"
+        return command("file", "cp", "--", localPath, target)
+    }
 
     private suspend fun command(vararg args: String): String = runner.run(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
+
+    private suspend fun boundedCommand(vararg args: String): String =
+        withTimeout(20_000) { cancellableRunner.run(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args) }
 }

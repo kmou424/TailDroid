@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -261,10 +262,14 @@ class TaildroidViewModel(
 
     private suspend fun receiveFiles() {
         val folder = updates.value.taildropDir
-        ctl.receiveTaildropOnce()
-        val files = receivedFiles.list(folder)
-        receivedFiles.scan(files.filterNot { file -> updates.value.received.any { it.path == file.path && it.modified == file.modified } })
-        updates.update { it.copy(received = files) }
+        try {
+            ctl.receiveTaildropOnce()
+        } finally {
+            val files = receivedFiles.list(folder)
+            val previous = updates.value.received
+            receivedFiles.scan(files.filterNot { file -> previous.any { it.path == file.path && it.modified == file.modified } })
+            updates.update { it.copy(received = files) }
+        }
     }
 
     fun send(
@@ -300,6 +305,8 @@ class TaildroidViewModel(
                 updates.update { it.copy(busy = true) }
                 try {
                     block()
+                } catch (_: TimeoutCancellationException) {
+                    messages.trySend(app.getString(R.string.command_failed))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {

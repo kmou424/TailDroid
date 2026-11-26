@@ -24,9 +24,24 @@ PAGE_SIZE = 16 * 1024
 ARM64_LIBRARY = re.compile(r"lib/arm64-v8a/[^/]+\.so")
 HOST_MAGICS = {
     b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
-    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+    b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
 }
 MODULE_NAMESPACES = ("bin/", "scripts/", "META-INF/com/google/android/")
+
+
+def is_mach_o(prefix: bytes) -> bool:
+    magic = prefix[:4]
+    if magic in HOST_MAGICS:
+        return True
+    if len(prefix) < 8 or magic not in (b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
+        return False
+    # Java class headers share FAT_MAGIC; their major version starts at 45.
+    count = prefix[4:8]
+    if magic == b"\xca\xfe\xba\xbe" and int.from_bytes(count[2:], "big") >= 45:
+        return False
+    return 1 <= int.from_bytes(count, "big") <= 16 or (
+        magic == b"\xbe\xba\xfe\xca" and 1 <= int.from_bytes(count, "little") <= 16
+    )
 
 
 def elf_load_alignments(data: bytes) -> list[int]:
@@ -99,13 +114,13 @@ def audit_zip(apk: Path) -> tuple[int, str]:
             if name.startswith("lib/") and not expected_elf:
                 raise ValueError(f"unexpected native library path or ABI: {name}")
             with archive.open(info) as stream:
-                prefix = stream.read(4)
+                prefix = stream.read(8)
                 if expected_elf:
                     try:
                         elf_load_alignments(prefix + stream.read())
                     except ValueError as error:
                         raise ValueError(f"{name}: {error}") from error
-                elif prefix == b"\x7fELF" or prefix[:2] == b"MZ" or prefix in HOST_MAGICS:
+                elif prefix.startswith((b"\x7fELF", b"MZ")) or is_mach_o(prefix):
                     raise ValueError(f"unexpected binary payload: {name}")
         missing = required - seen
         if missing:

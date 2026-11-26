@@ -57,7 +57,7 @@ if [ "${BOOTMODE:-false}" = true ]; then
     pm_out=$(pm install -r -S "$APK_SIZE" <"$ZIPFILE" 2>&1) || pm_rc=$?
     case "$pm_rc:$pm_out" in
       0:Success*) ui_print "- Companion app installed" ;;
-      *) ui_print "! Companion app install failed: $pm_out" ;;
+      *) abort "! Companion app install failed: $pm_out" ;;
     esac
   fi
 fi

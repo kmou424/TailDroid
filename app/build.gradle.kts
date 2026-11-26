@@ -6,6 +6,7 @@ import org.gradle.process.ExecOperations
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.io.Serializable
+import java.util.Properties
 import javax.inject.Inject
 
 plugins {
@@ -30,12 +31,9 @@ abstract class AppVersionSource : ValueSource<AppVersion, VersionParameters> {
     abstract val exec: ExecOperations
 
     override fun obtain(): AppVersion {
-        val tag = git("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0")
-        return if (tag == null) {
-            AppVersion("0.1.0", 1)
-        } else {
-            AppVersion(tag.removePrefix("v"), git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1)
-        }
+        val name = git("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0")?.removePrefix("v") ?: "0.1.0"
+        val code = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+        return AppVersion(name, code)
     }
 
     private fun git(vararg args: String): String? {
@@ -72,8 +70,26 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    signingConfigs {
+        create("release") {
+            val config = rootProject.file("app/keystore.properties")
+            if (config.isFile) {
+                val properties = Properties().apply { config.reader(Charsets.UTF_8).use { load(it) } }
+                val path =
+                    requireNotNull(properties.getProperty("keystore.path")?.takeIf { it.isNotBlank() }) {
+                        "keystore.path is required for release signing."
+                    }
+                storeFile = config.parentFile.resolve(path)
+                storePassword = properties.getProperty("keystore.password")
+                keyAlias = properties.getProperty("key.alias")
+                keyPassword = properties.getProperty("key.password")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -90,7 +106,7 @@ android {
     androidResources {
         localeFilters += listOf("en", "zh")
     }
-    packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/DEPENDENCIES")
+    packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/DEPENDENCIES", "DebugProbesKt.bin")
 }
 
 abstract class CollectNotices : Sync() {
@@ -132,6 +148,7 @@ dependencies {
     implementation(libs.miuix.blur)
     implementation(libs.miuix.nav)
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 }
 
 fun Project.registerRuntimeAudit(configuration: Configuration) {

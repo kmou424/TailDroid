@@ -39,7 +39,7 @@ class ShellEscaperTest {
                     CommandResult("", "", 0)
                 }
             val ctl = TaildroidCtlClient(runner)
-            val tailscale = TailscaleClient(runner)
+            val tailscale = TailscaleClient(runner, runner)
             ctl.startDaemon()
             ctl.stopDaemon()
             ctl.restartDaemon()

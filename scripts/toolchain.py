@@ -110,7 +110,12 @@ def tailscaled_output(root: Path) -> Path:
 def app_apk(root: Path, profile: str) -> Path:
     if profile not in PROFILES:
         raise ValueError(f"Invalid profile: {profile!r}")
-    return root / "app" / "build" / "outputs" / "apk" / profile / f"app-{profile}.apk"
+    apk = root / "app" / "build" / "outputs" / "apk" / profile / f"app-{profile}.apk"
+    if profile == "release" and not apk.is_file():
+        unsigned = apk.with_name("app-release-unsigned.apk")
+        if unsigned.is_file():
+            return unsigned
+    return apk
 
 
 def valid_apk_name_part(value: str) -> bool:

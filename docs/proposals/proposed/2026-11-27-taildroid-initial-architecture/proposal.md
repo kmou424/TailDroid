@@ -72,7 +72,7 @@ Approved and recorded under `docs/adr/`:
 ## Checklist
 
 - [x] Owner reviews and approves Core v1 proposal, sub-proposals (`01`–`03`), license terms (`PolyForm-Noncommercial-1.0.0`), and ADRs (`ADR-0001`–`ADR-0004`), stamping `Accepted: 2026-11-27`
-- [ ] [`01-tailscale-port.md`](01-tailscale-port.md): Upstream `tailscaled` manifest, fail-loud transforms, topical Android patches, and verified ARM64 multicall build
-- [ ] [`02-root-module-and-packaging.md`](02-root-module-and-packaging.md): Event-driven Root module runtime (`module/`), `taildroid-ctl` contract, `justfile`, and 2-in-1 APK packaging & verification scripts
-- [ ] [`03-companion-app.md`](03-companion-app.md): Clean-room Companion app (`app/`) with dual Miuix + Material 3 design systems, full Tailscale/Taildrop features, and automated checks
+- [x] [`01-tailscale-port.md`](01-tailscale-port.md): Upstream `tailscaled` manifest, fail-loud transforms, topical Android patches, and verified ARM64 multicall build
+- [x] [`02-root-module-and-packaging.md`](02-root-module-and-packaging.md): Event-driven Root module runtime (`module/`), `taildroid-ctl` contract, `justfile`, and 2-in-1 APK packaging & verification scripts
+- [x] [`03-companion-app.md`](03-companion-app.md): Clean-room Companion app (`app/`) with dual Miuix + Material 3 design systems, full Tailscale/Taildrop features, and automated checks
 - [ ] On-device verification on rooted ARM64 Android 16/17 (flash 2-in-1 APK, boot startup, dual-theme UI walkthrough, Tailscale + Taildrop E2E) and move proposal to `implemented/`

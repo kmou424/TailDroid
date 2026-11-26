@@ -30,6 +30,7 @@ PAYLOAD_ENTRIES = (
     "scripts/inotify-handler.sh",
     "THIRD_PARTY_NOTICES.txt",
 )
+APPLICATION_ID = "moe.kmou424.taildroid"
 DETERMINISTIC_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 EXECUTABLES = frozenset(PAYLOAD_ENTRIES) - {
     "module.prop", "META-INF/com/google/android/updater-script", "THIRD_PARTY_NOTICES.txt",
@@ -38,8 +39,11 @@ EXECUTABLES = frozenset(PAYLOAD_ENTRIES) - {
 
 def parse_aapt2_badging(output: str) -> tuple[int, str]:
     package = next((line for line in output.splitlines() if line.startswith("package: ")), "")
+    application_id = re.search(r"(?:^|\s)name='([^']+)'", package)
     code = re.search(r"(?:^|\s)versionCode='([0-9]+)'", package)
     name = re.search(r"(?:^|\s)versionName='([^']+)'", package)
+    if application_id is None or application_id[1] != APPLICATION_ID:
+        raise ValueError(f"aapt2 package badging must declare application ID {APPLICATION_ID}.")
     if code is None or name is None:
         raise ValueError("aapt2 package badging lacks a versionCode or versionName.")
     return int(code[1]), name[1]
@@ -123,17 +127,24 @@ def signing_credentials(root: Path, profile: str) -> tuple[Path, str, str, str]:
     missing = [key for key in keys if not props.get(key)]
     if missing:
         raise ValueError(f"{path} requires {', '.join(missing)}.")
-    keystore = path.parent / Path(props["keystore.path"]).expanduser()
+    keystore = path.parent / props["keystore.path"]
     if not keystore.is_file():
         raise FileNotFoundError(f"Release keystore not found: {keystore}")
     return keystore, props["keystore.password"], props["key.alias"], props["key.password"]
 
 
 def verify_alignment_and_signature(root: Path, apk: Path) -> None:
+    idsig = toolchain.apk_idsig(apk)
+    if not idsig.is_file():
+        raise FileNotFoundError(f"APK v4 signature sidecar missing: {idsig}")
     zipalign = toolchain.find_build_tool(root, "zipalign")
     signer = toolchain.find_build_tool(root, "apksigner")
     toolchain.run_checked([zipalign, "-c", "-P", "16", "-v", "4", apk])
-    toolchain.run_checked([signer, "verify", "--verbose", apk])
+    result = toolchain.run_checked(
+        [signer, "verify", "--verbose", "--v4-signature-file", idsig, apk], capture=True,
+    )
+    if "Verified using v4 scheme (APK Signature Scheme v4): true" not in result.splitlines():
+        raise ValueError(f"APK v4 signature did not verify: {idsig}")
 
 
 def package_two_in_one(
@@ -143,6 +154,11 @@ def package_two_in_one(
     suffix: str | None = None,
     app_apk: Path | None = None,
 ) -> Path:
+    if __package__:
+        from . import verify_release
+    else:
+        import verify_release
+
     source = app_apk or toolchain.app_apk(root, profile)
     if not source.is_file():
         raise FileNotFoundError(f"Companion APK not found: {source}")
@@ -174,8 +190,7 @@ def package_two_in_one(
             },
         )
         verify_alignment_and_signature(root, signed)
-        if not toolchain.apk_idsig(signed).is_file():
-            raise FileNotFoundError("apksigner did not emit the requested .idsig sidecar.")
+        verify_release.audit_zip(signed)
         toolchain.apk_sha256(signed).write_text(
             f"{toolchain.sha256_digest(signed)}  {output.name}\n", encoding="ascii",
         )

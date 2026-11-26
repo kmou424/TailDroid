@@ -333,7 +333,12 @@ private fun SettingsDestination(
             )
         SettingsPage.ExitNode ->
             ExitNodeScreen(
-                ExitNodeUiState(state.peers, state.tailscale?.exitNode, state.preferences, state.busy),
+                ExitNodeUiState(
+                    peers = state.peers,
+                    active = state.tailscale?.exitNode,
+                    preferences = state.preferences,
+                    busy = state.busy,
+                ),
                 ExitNodeActions(back, model::setOptions),
             )
         SettingsPage.Subnets -> SubnetsScreen(SubnetsUiState(state.preferences, state.busy), SubnetsActions(back, model::setOptions))

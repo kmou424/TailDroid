@@ -18,7 +18,12 @@ data class ExitNodeUiState(
     fun sections(actions: ExitNodeActions): List<SettingSection> {
         val candidates = peers.filter { it.exitNodeOption && it.target != null }
         val labels = listOf(text(R.string.none), text(R.string.suggested)) + candidates.map { text(it.name) }
-        val index = if (active == null) 0 else candidates.indexOfFirst { it.id == active.id }.takeIf { it >= 0 }?.plus(2) ?: 1
+        val index =
+            when {
+                preferences?.autoExitNode?.isNotBlank() == true -> 1
+                active != null -> candidates.indexOfFirst { it.id == active.id }.takeIf { it >= 0 }?.plus(2) ?: 0
+                else -> 0
+            }
         val rows =
             buildList {
                 add(

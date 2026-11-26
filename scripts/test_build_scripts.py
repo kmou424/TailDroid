@@ -50,6 +50,15 @@ class ToolchainTests(TempTest):
         self.assertEqual(toolchain.app_apk(self.root, "release"), self.root / "app/build/outputs/apk/release/app-release.apk")
         self.assertEqual(toolchain.two_in_one_apk(self.root, "release", "1.0.0"), self.root / "dist/TailDroid-1.0.0.apk")
 
+    def test_release_apk_prefers_signed_then_unsigned(self) -> None:
+        signed = toolchain.app_apk(self.root, "release")
+        signed.parent.mkdir(parents=True)
+        unsigned = signed.with_name("app-release-unsigned.apk")
+        unsigned.touch()
+        self.assertEqual(toolchain.app_apk(self.root, "release"), unsigned)
+        signed.touch()
+        self.assertEqual(toolchain.app_apk(self.root, "release"), signed)
+
     def test_debug_and_suffix_naming(self) -> None:
         for profile, version, suffix, expected in (
             ("debug", "1.0.0", None, "TailDroid-1.0.0-debug.apk"),
@@ -128,7 +137,14 @@ class PackagingTests(TempTest):
             "application-label:'TailDroid'\n"
         )
         self.assertEqual(packaging.parse_aapt2_badging(badging), (42, "1.2.3-debug"))
-        for output in ("", "package: versionCode='x' versionName='1'", "other: versionCode='42' versionName='1'"):
+        for output in (
+            "",
+            "package: name='moe.kmou424.taildroid' versionCode='x' versionName='1'",
+            "package: name='moe.kmou424.taildroid' versionCode='42'",
+            "package: versionCode='42' versionName='1'",
+            "package: name='wrong.app' versionCode='42' versionName='1'",
+            "other: name='moe.kmou424.taildroid' versionCode='42' versionName='1'",
+        ):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 packaging.parse_aapt2_badging(output)
 
@@ -178,6 +194,50 @@ class PackagingTests(TempTest):
         self.assertEqual(payload["META-INF/com/google/android/updater-script"], b"#MAGISK\n")
         self.assertNotIn("bin/tailscale", payload)
 
+    def test_packager_rejects_wrong_application_id_before_signing(self) -> None:
+        apk = self.root / "source.apk"
+        apk.touch()
+        with (
+            patch.object(toolchain, "find_build_tool", return_value="aapt2"),
+            patch.object(toolchain, "run_checked", return_value="package: name='wrong.app' versionCode='1' versionName='1.0.0'"),
+            patch.object(packaging, "signing_credentials") as signing,
+            self.assertRaisesRegex(ValueError, "application ID"),
+        ):
+            packaging.package_two_in_one(self.root, profile="debug", app_apk=apk)
+        signing.assert_not_called()
+
+    def test_audit_blocks_malformed_apk_before_publish(self) -> None:
+        source = self.root / "source.apk"
+        payload = dict.fromkeys(packaging.PAYLOAD_ENTRIES, b"data")
+        payload.update({"module.prop": packaging.render_module_prop(TEMPLATE, "1.0.0", 1), "bin/tailscaled": elf_fixture()})
+        output = toolchain.two_in_one_apk(self.root, "debug", "1.0.0")
+
+        def copy_apk(command, **kwargs):
+            if command[0] == "zipalign":
+                shutil.copyfile(command[-2], command[-1])
+            else:
+                shutil.copyfile(command[-1], command[-2])
+                toolchain.apk_idsig(command[-2]).touch()
+
+        with (
+            patch.object(packaging, "read_apk_version", return_value=(1, "1.0.0")),
+            patch.object(packaging, "payload_files", return_value=payload),
+            patch.object(packaging, "signing_credentials", return_value=(source, "", "", "")),
+            patch.object(packaging, "verify_alignment_and_signature"),
+            patch.object(toolchain, "find_build_tool", side_effect=lambda root, name: name),
+            patch.object(toolchain, "run_checked", side_effect=copy_apk),
+        ):
+            for contents in (b"valid", b"\xcf\xfa\xed\xfe"):
+                with zipfile.ZipFile(source, "w") as archive:
+                    archive.writestr("assets/fixture", contents)
+                if contents == b"valid":
+                    self.assertEqual(packaging.package_two_in_one(self.root, profile="debug", app_apk=source), output)
+                    published = output.read_bytes()
+                else:
+                    with self.assertRaisesRegex(ValueError, "unexpected binary payload"):
+                        packaging.package_two_in_one(self.root, profile="debug", app_apk=source)
+                    self.assertEqual(output.read_bytes(), published)
+
 
 def elf_fixture(*, machine: int = 183, alignment: int = 16384, kind: int = 1, vaddr: int = 0) -> bytes:
     size = verifier.ELF64_HEADER.size + verifier.ELF64_PROGRAM_HEADER.size
@@ -223,6 +283,18 @@ class VerifierTests(TempTest):
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, error):
                 verifier.audit_zip(self.write_apk(extra))
 
+    def test_zip_distinguishes_universal_mach_o_from_java_classes(self) -> None:
+        for header in (b"\xca\xfe\xba\xbe\x00\x00\x00\x2d", b"\xca\xfe\xba\xbe\xff\xff\x00\x41"):
+            with self.subTest(header=header):
+                self.assertEqual(verifier.audit_zip(self.write_apk({"assets/fixture": header})), (1, "1.0.0"))
+        for magic, count in (
+            (b"\xca\xfe\xba\xbe", b"\x00\x00\x00\x01"),
+            (b"\xbe\xba\xfe\xca", b"\x00\x00\x00\x10"),
+            (b"\xbe\xba\xfe\xca", b"\x02\x00\x00\x00"),
+        ):
+            with self.subTest(magic=magic, count=count), self.assertRaisesRegex(ValueError, "unexpected binary payload"):
+                verifier.audit_zip(self.write_apk({"assets/fixture": magic + count}))
+
     def test_zip_rejects_missing_and_duplicate_entries(self) -> None:
         apk = self.write_apk(missing="bin/taildroid-ctl")
         with self.assertRaisesRegex(ValueError, "missing Root module entries: bin/taildroid-ctl"):
@@ -251,6 +323,35 @@ class VerifierTests(TempTest):
         with self.assertRaisesRegex(ValueError, "SHA-256 sidecar does not match"):
             verifier.verify_sha256(apk)
 
+    def test_verifier_rejects_wrong_application_id(self) -> None:
+        apk = self.write_apk()
+        toolchain.apk_sha256(apk).write_text(f"{toolchain.sha256_digest(apk)}  {apk.name}\n", encoding="ascii")
+        with (
+            patch.object(toolchain, "find_build_tool", return_value="aapt2"),
+            patch.object(toolchain, "run_checked", return_value="package: name='wrong.app' versionCode='1' versionName='1.0.0'"),
+            self.assertRaisesRegex(ValueError, "application ID"),
+        ):
+            verifier.verify(self.root, apk)
+
+    def test_verify_requires_successful_v4_sidecar_verification(self) -> None:
+        apk = self.write_apk()
+        idsig = toolchain.apk_idsig(apk)
+        with self.assertRaisesRegex(FileNotFoundError, "v4 signature sidecar missing"):
+            packaging.verify_alignment_and_signature(self.root, apk)
+        idsig.touch()
+        report = "Verified using v4 scheme (APK Signature Scheme v4): "
+        with (
+            patch.object(toolchain, "find_build_tool", side_effect=lambda root, name: name),
+            patch.object(toolchain, "run_checked", return_value=report + "false") as run,
+        ):
+            with self.assertRaisesRegex(ValueError, "v4 signature did not verify"):
+                packaging.verify_alignment_and_signature(self.root, apk)
+            self.assertEqual(
+                run.call_args.args, (["apksigner", "verify", "--verbose", "--v4-signature-file", idsig, apk],),
+            )
+            run.return_value = report + "true"
+            packaging.verify_alignment_and_signature(self.root, apk)
+
 
 class ControlTests(TempTest):
     def setUp(self) -> None:
@@ -264,10 +365,11 @@ class ControlTests(TempTest):
         self.prop = self.mod / "module.prop"
         self.prop.write_bytes(packaging.render_module_prop(TEMPLATE, "1.2.3", 42))
         self.env = {**os.environ, "TAILDROID_MODDIR": str(self.mod), "TAILDROID_DATA_DIR": str(self.data)}
+        self.control = MODULE / "bin/taildroid-ctl"
 
     def ctl(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
-            ["sh", str(MODULE / "bin/taildroid-ctl"), *args],
+            ["sh", str(self.control), *args],
             env=self.env, capture_output=True, text=True, timeout=10,
         )
         if ok:
@@ -305,6 +407,10 @@ class ControlTests(TempTest):
             ("UNKNOWN", "x"), ("AUTO_START", "yes"), ("TUN_MODE", "auto"),
             ("TUN_NAME", "z" * 16), ("TUN_NAME", "bad/name"), ("PORT", "65536"), ("PORT", "-1"),
             ("TAILDROP_DIR", "relative"), ("TAILDROP_DIR", "/a\nPORT=99"),
+            ("TAILDROP_DIR", "/data/local/Download"), ("TAILDROP_DIR", "/storage/emulated/10/Download"),
+            ("TAILDROP_DIR", "/sdcard/"), ("TAILDROP_DIR", "/storage/emulated/0/"),
+            ("TAILDROP_DIR", "/sdcard/../data"), ("TAILDROP_DIR", "/storage/emulated/0/Download/.."),
+            ("TAILDROP_DIR", "/sdcard/./"), ("TAILDROP_DIR", "/storage/emulated/0//"),
             ("TAILDROP_DIR", f"/a; touch {payload_file}"), ("VERBOSE", "3"), ("WAKE_MODE", "on"),
             ("EXTRA_DAEMON_FLAGS", f"$(touch {payload_file})"), ("EXTRA_DAEMON_FLAGS", "`id`"),
             ("EXTRA_DAEMON_FLAGS", "--x|id"), ("EXTRA_DAEMON_FLAGS", "--x & id"),
@@ -356,6 +462,43 @@ class ControlTests(TempTest):
         self.assertEqual(self.prop.stat().st_mode & 0o777, 0o644)
         self.assertEqual((self.run_dir / "daemon.wanted").read_text(), "stopped\n")
 
+    def test_daemon_pid_requires_an_exact_socket_argument(self) -> None:
+        proc = self.root / "proc"
+        self.control = self.root / "taildroid-ctl"
+        self.control.write_text((MODULE / "bin/taildroid-ctl").read_text().replace('"/proc/', f'"{proc}/'))
+        pid = 12345
+        process = proc / str(pid)
+        process.mkdir(parents=True)
+        (self.run_dir / "tailscaled.pid").write_text(f"{pid}\n")
+        (process / "comm").write_text("tailscaled\n")
+        (process / "stat").write_text(f"{pid} (tailscaled) S 1\n")
+        socket_arg = f"--socket={self.run_dir / 'tailscaled.sock'}"
+        for candidate, expected in (
+            (socket_arg, pid), (socket_arg + ".other", None),
+            ("--other=prefix" + socket_arg, None), ("--socket=/another/tailscaled.sock", None),
+        ):
+            with self.subTest(candidate=candidate):
+                (process / "cmdline").write_bytes(f"tailscaled\0{candidate}\0".encode())
+                self.assertEqual(json.loads(self.ctl("status", "--json").stdout)["daemonPid"], expected)
+
+    def test_stop_cleans_stale_daemon_state_using_configured_tun(self) -> None:
+        pid_file = self.run_dir / "tailscaled.pid"
+        cleanup = self.root / "cleanup"
+        self.env["CLEANUP"] = str(cleanup)
+        self.stub("tailscaled", 'printf "%s\\n" "$@" >>"$CLEANUP"\nexit 1\n')
+        self.ctl("config", "set", "TUN_NAME", "tailtest")
+        for mode, tun in (("kernel", "tailtest"), ("userspace", "userspace-networking")):
+            with self.subTest(mode=mode):
+                self.ctl("config", "set", "TUN_MODE", mode)
+                cleanup.write_text("")
+                pid_file.write_text("invalid\n")
+                self.ctl("stop")
+                self.ctl("stop")
+                self.assertFalse(pid_file.exists())
+                self.assertEqual(cleanup.read_text().splitlines(), [
+                    "--cleanup", f"--state={self.data}/state/tailscaled.state", f"--tun={tun}",
+                ])
+
     def test_disabled_start_and_failed_start_intent(self) -> None:
         disable = self.mod / "disable"
         disable.touch()
@@ -374,12 +517,16 @@ class ControlTests(TempTest):
 
     def test_taildrop_receives_once_with_explicit_socket(self) -> None:
         self.stub("tailscale", "printf '%s\\n' \"$@\"\n")
-        destination = self.root / "download folder"
-        self.ctl("config", "set", "TAILDROP_DIR", str(destination))
+        destination = "/storage/emulated/0/download folder"
+        self.ctl("config", "set", "TAILDROP_DIR", destination)
+        created = self.root / "created"
+        self.env["CREATED"] = str(created)
+        self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
+        self.stub("mkdir", '[ "$1" = "-p" ] && printf "%s\\n" "$2" >"$CREATED"\n')
         self.assertEqual(self.ctl("taildrop", "receive", "--once").stdout.splitlines(), [
-            f"--socket={self.run_dir / 'tailscaled.sock'}", "file", "get", str(destination),
+            f"--socket={self.run_dir / 'tailscaled.sock'}", "file", "get", destination,
         ])
-        self.assertTrue(destination.is_dir())
+        self.assertEqual(created.read_text(), destination + "\n")
 
     def test_inotify_handler_only_dispatches_disable_events(self) -> None:
         self.stub("taildroid-ctl", "printf '%s\\n' \"$@\"\n")
@@ -471,6 +618,45 @@ class ServiceTests(TempTest):
         with (run_dir / "watcher.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertEqual(self.boot(expected=1), [])
+
+
+class CustomizeTests(TempTest):
+    def test_bootmode_aborts_on_package_manager_failure(self) -> None:
+        mod = self.root / "module"
+        (mod / "bin").mkdir(parents=True)
+        ctl = mod / "bin/taildroid-ctl"
+        ctl.write_text("#!/bin/sh\necho AUTO_START=true\n")
+        ctl.chmod(0o755)
+        archive = self.root / "fixture.apk"
+        archive.touch()
+        installer = self.root / "customize.sh"
+        installer.write_text((MODULE / "customize.sh").read_text().replace("/data/adb/taildroid", str(self.root / "data")))
+        wrapper = """
+            ui_print() { printf '%s\\n' "$*"; }
+            abort() { printf '%s\\n' "$*" >&2; exit 1; }
+            unzip() { :; }
+            set_perm_recursive() { :; }
+            set_perm() { :; }
+            pidof() { return 1; }
+            pm() { printf '%s\\n' "$PM_OUTPUT"; return "$PM_STATUS"; }
+            . "$1"
+        """
+        for status, output, expected in (("0", "Success", 0), ("0", "Failure", 1), ("1", "Success", 1)):
+            with self.subTest(status=status, output=output):
+                result = subprocess.run(
+                    ["sh", "-c", wrapper, "installer", str(installer)],
+                    env={
+                        **os.environ, "MODPATH": str(mod), "ZIPFILE": str(archive),
+                        "BOOTMODE": "true", "PM_STATUS": status, "PM_OUTPUT": output,
+                    },
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected:
+                    self.assertIn(f"! Companion app install failed: {output}", result.stderr)
+                    self.assertNotIn("TailDroid installed", result.stdout)
+                else:
+                    self.assertIn("Companion app installed", result.stdout)
 
 
 class ShellSyntaxTests(unittest.TestCase):

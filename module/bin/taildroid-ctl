@@ -49,9 +49,11 @@ config_assign() {
         TAILDROP_DIR)
             case "$2" in
                 *[!a-zA-Z0-9_./+=,@%' '-]*) return 1 ;;
-                /*) TAILDROP_DIR=$2 ;;
+                /sdcard/?*|/storage/emulated/0/?*) ;;
                 *) return 1 ;;
-            esac ;;
+            esac
+            case "${2%/}/" in */../*|*/./*|*//*) return 1 ;; esac
+            TAILDROP_DIR=$2 ;;
         VERBOSE)
             case "$2" in 0|1|2) VERBOSE=$2 ;; *) return 1 ;; esac ;;
         EXTRA_DAEMON_FLAGS)
@@ -157,7 +159,7 @@ is_daemon() {
     IFS= read -r comm 2>/dev/null <"/proc/$1/comm" && [ "$comm" = tailscaled ] || return 1
     IFS= read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
     case "${stat#*) }" in Z\ *|X\ *) return 1 ;; esac
-    return 0
+    tr '\0' '\n' 2>/dev/null <"/proc/$1/cmdline" | grep -Fx -- "--socket=$SOCKET" >/dev/null 2>&1
 }
 
 read_daemon_pid() {
@@ -238,6 +240,13 @@ stop_daemon() {
             done
             if is_daemon "$daemon_pid"; then fail "tailscaled did not stop"; fi
         fi
+    fi
+    if [ -e "$PIDFILE" ] && [ -x "$MODDIR/bin/tailscaled" ]; then
+        tun=$(
+            config_load
+            if [ "$TUN_MODE" = userspace ]; then printf %s userspace-networking; else printf %s "$TUN_NAME"; fi
+        ) || tun=tailscale0
+        "$MODDIR/bin/tailscaled" --cleanup --state="$DATA_DIR/state/tailscaled.state" --tun="$tun" >/dev/null 2>&1 || :
     fi
     rm -f "$PIDFILE" "$SOCKET" || fail "Cannot clear daemon files"
     set_description Stopped
