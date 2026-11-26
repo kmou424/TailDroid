@@ -1,0 +1,331 @@
+package moe.kmou424.taildroid
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import moe.kmou424.taildroid.core.Account
+import moe.kmou424.taildroid.core.CommandFailure
+import moe.kmou424.taildroid.core.ConfigKey
+import moe.kmou424.taildroid.core.DEFAULT_TAILDROP_DIR
+import moe.kmou424.taildroid.core.DoctorReport
+import moe.kmou424.taildroid.core.LibsuRunner
+import moe.kmou424.taildroid.core.LogSource
+import moe.kmou424.taildroid.core.ManagerUnavailable
+import moe.kmou424.taildroid.core.ModuleSelfInstaller
+import moe.kmou424.taildroid.core.ModuleStatus
+import moe.kmou424.taildroid.core.Netcheck
+import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.RootUnavailable
+import moe.kmou424.taildroid.core.TaildroidCtlClient
+import moe.kmou424.taildroid.core.TailscaleClient
+import moe.kmou424.taildroid.core.TailscaleOptions
+import moe.kmou424.taildroid.core.TailscalePreferences
+import moe.kmou424.taildroid.core.TailscaleStatus
+import moe.kmou424.taildroid.transfer.ReceivedFile
+import moe.kmou424.taildroid.transfer.ReceivedFiles
+import moe.kmou424.taildroid.transfer.TaildropTransferService
+import moe.kmou424.taildroid.ui.theme.ColorMode
+import moe.kmou424.taildroid.ui.theme.ThemeSettingsStore
+import moe.kmou424.taildroid.ui.theme.UiMode
+
+enum class ModuleHealth { Loading, Ready, Missing, Mismatch, RootDenied, Error }
+
+data class RuntimeState(
+    val health: ModuleHealth = ModuleHealth.Loading,
+    val module: ModuleStatus? = null,
+    val tailscale: TailscaleStatus? = null,
+    val installable: Boolean = false,
+    val busy: Boolean = false,
+    val refreshing: Boolean = false,
+    val preferences: TailscalePreferences? = null,
+    val netcheck: Netcheck? = null,
+    val accounts: List<Account>? = null,
+    val logs: Map<LogSource, String> = emptyMap(),
+    val doctor: DoctorReport? = null,
+    val ping: Map<String, String> = emptyMap(),
+    val foregroundReceive: Boolean = false,
+    val received: List<ReceivedFile> = emptyList(),
+) {
+    val peers: List<Peer>
+        get() =
+            tailscale?.peers.orEmpty().sortedWith(
+                compareByDescending<Peer> { it.online }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+            )
+    val taildropDir: String get() = module?.config?.taildropDir ?: DEFAULT_TAILDROP_DIR
+}
+
+class TaildroidViewModel(
+    private val app: Application,
+) : AndroidViewModel(app) {
+    private val runner = LibsuRunner()
+    private val ctl = TaildroidCtlClient(runner)
+    private val tailscale = TailscaleClient(runner)
+    private val installer = ModuleSelfInstaller(app, runner)
+    private val receivedFiles = ReceivedFiles(app, runner)
+    private val store = ThemeSettingsStore(app)
+    private val mutex = Mutex()
+    private val updates = MutableStateFlow(RuntimeState())
+    private val messages = Channel<String>(Channel.BUFFERED)
+    val runtime = updates.asStateFlow()
+    val notices = messages.receiveAsFlow()
+    val appearance = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun setUiMode(mode: UiMode) = action { store.setUiMode(mode) }
+
+    fun setColorMode(mode: ColorMode) = action { store.setColorMode(mode) }
+
+    fun setKeyColor(seed: Int) = action { store.setKeyColor(seed) }
+
+    suspend fun poll() {
+        while (true) {
+            if (!updates.value.busy) {
+                mutex.withLock {
+                    refreshSnapshot()
+                    val state = updates.value
+                    if (state.foregroundReceive && state.module?.socketReady == true) {
+                        recover { receiveFiles() }
+                    }
+                }
+            }
+            delay(5_000)
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            updates.update { it.copy(refreshing = true) }
+            try {
+                mutex.withLock { refreshSnapshot() }
+            } finally {
+                updates.update { it.copy(refreshing = false) }
+            }
+        }
+    }
+
+    private suspend fun refreshSnapshot() {
+        val installable = recover { installer.available() } ?: false
+        var module: ModuleStatus? = null
+        val health =
+            try {
+                if (!ctl.installed()) {
+                    ModuleHealth.Missing
+                } else {
+                    module = ctl.status()
+                    if (module.moduleVersionCode == BuildConfig.VERSION_CODE) ModuleHealth.Ready else ModuleHealth.Mismatch
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RootUnavailable) {
+                ModuleHealth.RootDenied
+            } catch (_: Exception) {
+                ModuleHealth.Error
+            }
+        val status = if (module?.socketReady == true) recover { tailscale.status() } else null
+        updates.update {
+            it.copy(
+                health = health,
+                module = module,
+                tailscale = status,
+                installable = installable,
+                preferences = it.preferences.takeIf { module?.socketReady == true },
+            )
+        }
+    }
+
+    fun power() =
+        action(refresh = true) {
+            val module = updates.value.module ?: return@action
+            if (!module.daemonRunning) {
+                ctl.startDaemon()
+            } else if (module.socketReady) {
+                when (updates.value.tailscale?.backendState) {
+                    "Running", "Starting" -> tailscale.down()
+                    else -> tailscale.up()
+                }
+            }
+        }
+
+    fun restartDaemon() = action(refresh = true) { ctl.restartDaemon() }
+
+    fun installModule() =
+        action(refresh = true) {
+            check(updates.value.health in setOf(ModuleHealth.Mismatch, ModuleHealth.Missing))
+            installer.install(updates.value.module)
+            messages.trySend(app.getString(R.string.install_queued))
+        }
+
+    fun setConfig(
+        key: ConfigKey,
+        value: String,
+    ) = action(refresh = true) {
+        ctl.setConfig(key, value)
+        if (key == ConfigKey.TAILDROP_DIR) updates.update { it.copy(received = emptyList()) }
+    }
+
+    fun fetchPreferences() = action { loadPreferences() }
+
+    private suspend fun loadPreferences() {
+        updates.update { it.copy(preferences = tailscale.preferences()) }
+    }
+
+    fun setOptions(options: TailscaleOptions) =
+        action(refresh = true) {
+            tailscale.setOptions(options)
+            loadPreferences()
+        }
+
+    fun netcheck() =
+        action {
+            val report = tailscale.netcheck()
+            updates.update { it.copy(netcheck = report) }
+        }
+
+    fun doctor() =
+        action {
+            val report = ctl.doctor()
+            updates.update { it.copy(doctor = report) }
+        }
+
+    fun logs(source: LogSource) =
+        action {
+            val output = ctl.readLogs(source, 300)
+            updates.update { it.copy(logs = it.logs + (source to output)) }
+        }
+
+    fun ping(peer: Peer) =
+        action {
+            val target = peer.target ?: return@action
+            val result = tailscale.ping(target)
+            updates.update { it.copy(ping = it.ping + (peer.id to result)) }
+        }
+
+    fun accounts() = action { loadAccounts() }
+
+    fun changeAccount(id: String) =
+        action(refresh = true) {
+            tailscale.switchAccount(id)
+            loadAccounts()
+            loadPreferences()
+        }
+
+    fun logout() =
+        action(refresh = true) {
+            tailscale.logout()
+            loadAccounts()
+        }
+
+    fun addAccount(server: String = "") =
+        action(refresh = true) {
+            val flags =
+                server
+                    .takeIf(String::isNotBlank)
+                    ?.let {
+                        val uri = Uri.parse(it)
+                        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null)
+                        listOf("--login-server=$it")
+                    }.orEmpty()
+            tailscale.login(flags)
+        }
+
+    private suspend fun loadAccounts() {
+        val list = tailscale.listAccounts()
+        updates.update { it.copy(accounts = list) }
+    }
+
+    fun receiveOnce() = action { receiveFiles() }
+
+    fun setForegroundReceive(enabled: Boolean) {
+        updates.update { it.copy(foregroundReceive = enabled) }
+    }
+
+    fun recentFiles() =
+        action {
+            if (updates.value.module != null) {
+                val files = receivedFiles.list(updates.value.taildropDir)
+                updates.update { it.copy(received = files) }
+            }
+        }
+
+    private suspend fun receiveFiles() {
+        val folder = updates.value.taildropDir
+        ctl.receiveTaildropOnce()
+        val files = receivedFiles.list(folder)
+        receivedFiles.scan(files.filterNot { file -> updates.value.received.any { it.path == file.path && it.modified == file.modified } })
+        updates.update { it.copy(received = files) }
+    }
+
+    fun send(
+        files: List<Uri>,
+        target: String,
+    ) {
+        runCatching { TaildropTransferService.enqueue(app, files, target) }
+            .onFailure { messages.trySend(app.getString(R.string.transfer_failed)) }
+    }
+
+    fun open(
+        file: ReceivedFile,
+        share: Boolean,
+    ) = action {
+        val intent = receivedFiles.intent(file, share)
+        app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    suspend fun asset(name: String): String =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            app.assets
+                .open(name)
+                .bufferedReader()
+                .use { it.readText() }
+        }
+
+    private fun action(
+        refresh: Boolean = false,
+        block: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            mutex.withLock {
+                updates.update { it.copy(busy = true) }
+                try {
+                    block()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    val text =
+                        when (failure) {
+                            is RootUnavailable -> app.getString(R.string.root_denied)
+                            is ManagerUnavailable -> app.getString(R.string.manager_unavailable)
+                            is IllegalArgumentException -> app.getString(R.string.invalid_value)
+                            is CommandFailure -> failure.result.error.ifBlank { app.getString(R.string.command_failed) }
+                            else -> app.getString(R.string.command_failed)
+                        }
+                    messages.trySend(text)
+                } finally {
+                    if (refresh) refreshSnapshot()
+                    updates.update { it.copy(busy = false) }
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> recover(block: suspend () -> T): T? =
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+}

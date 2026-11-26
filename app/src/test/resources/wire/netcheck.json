@@ -1,0 +1,26 @@
+{
+  "Now": "0001-01-01T00:00:00Z",
+  "UDP": true,
+  "IPv6": false,
+  "IPv4": true,
+  "IPv6CanSend": false,
+  "IPv4CanSend": false,
+  "OSHasIPv6": false,
+  "ICMPv4": false,
+  "MappingVariesByDestIP": false,
+  "UPnP": null,
+  "PMP": null,
+  "PCP": null,
+  "PreferredDERP": 8,
+  "RegionLatency": {
+    "8": 11000000,
+    "9": 37000000
+  },
+  "RegionV4Latency": null,
+  "RegionV6Latency": null,
+  "GlobalV4Counters": null,
+  "GlobalV6Counters": null,
+  "GlobalV4": "",
+  "GlobalV6": "",
+  "CaptivePortal": null
+}

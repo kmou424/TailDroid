@@ -1,0 +1,54 @@
+package moe.kmou424.taildroid.ui.screen.exitnode
+
+import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.core.ExitNode
+import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.TailscaleOptions
+import moe.kmou424.taildroid.core.TailscalePreferences
+import moe.kmou424.taildroid.ui.component.SettingEntry
+import moe.kmou424.taildroid.ui.component.SettingSection
+import moe.kmou424.taildroid.ui.text
+
+data class ExitNodeUiState(
+    val peers: List<Peer>,
+    val active: ExitNode?,
+    val preferences: TailscalePreferences?,
+    val busy: Boolean,
+) {
+    fun sections(actions: ExitNodeActions): List<SettingSection> {
+        val candidates = peers.filter { it.exitNodeOption && it.target != null }
+        val labels = listOf(text(R.string.none), text(R.string.suggested)) + candidates.map { text(it.name) }
+        val index = if (active == null) 0 else candidates.indexOfFirst { it.id == active.id }.takeIf { it >= 0 }?.plus(2) ?: 1
+        val rows =
+            buildList {
+                add(
+                    SettingEntry.Choice(text(R.string.exit_node), labels, index) { selected ->
+                        if (preferences != null && !busy) {
+                            val node =
+                                when (selected) {
+                                    0 -> ""
+                                    1 -> "auto:any"
+                                    else -> candidates[selected - 2].target.orEmpty()
+                                }
+                            actions.set(TailscaleOptions(exitNode = node))
+                        }
+                    },
+                )
+                add(
+                    SettingEntry.Toggle(
+                        text(R.string.allow_lan),
+                        preferences?.allowLanAccess == true,
+                        active != null && preferences != null && !busy,
+                    ) {
+                        actions.set(TailscaleOptions(allowLanAccess = it))
+                    },
+                )
+            }
+        return listOf(SettingSection(null, rows))
+    }
+}
+
+data class ExitNodeActions(
+    val back: () -> Unit,
+    val set: (TailscaleOptions) -> Unit,
+)

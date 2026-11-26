@@ -1,0 +1,77 @@
+package moe.kmou424.taildroid.ui.component.miuix
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+fun MiuixCircleIcon(
+    image: ImageVector,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier.size(48.dp).background(MiuixTheme.colorScheme.primaryContainer, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(image, null, tint = MiuixTheme.colorScheme.onPrimaryContainer)
+    }
+}
+
+@Composable
+fun MiuixSettingGroup(content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) { content() }
+}
+
+@Composable
+fun MiuixLink(
+    title: String,
+    detail: String? = null,
+    action: () -> Unit,
+) {
+    ArrowPreference(title = title, summary = detail, onClick = action)
+}
+
+@Composable
+fun MiuixToggle(
+    title: String,
+    checked: Boolean,
+    change: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    SwitchPreference(checked = checked, onCheckedChange = change, title = title, enabled = enabled)
+}
+
+@Composable
+fun MiuixChoice(
+    title: String,
+    items: List<String>,
+    selected: Int,
+    change: (Int) -> Unit,
+) {
+    if (supportsMiuixGlass()) {
+        GlassDropdownPreference(
+            onSelectedIndexChange = change,
+            items = items,
+            selectedIndex = selected,
+            title = title,
+            backdrop = LocalPageBackdrop.current,
+        )
+    } else {
+        WindowDropdownPreference(items = items, selectedIndex = selected, title = title, onSelectedIndexChange = change)
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "moduleVersion": "0.1.0",
+  "moduleVersionCode": 1,
+  "daemonRunning": false,
+  "daemonPid": null,
+  "daemonWanted": "stopped",
+  "socketReady": false,
+  "tailscaleVersion": "",
+  "wakeMode": "off",
+  "config": {
+    "AUTO_START": "true",
+    "TUN_MODE": "kernel",
+    "TUN_NAME": "tailscale0",
+    "PORT": "41641",
+    "TAILDROP_DIR": "/sdcard/Download/Taildrop",
+    "VERBOSE": "0",
+    "EXTRA_DAEMON_FLAGS": "",
+    "WAKE_MODE": "off"
+  }
+}

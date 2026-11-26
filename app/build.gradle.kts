@@ -1,0 +1,174 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+import org.gradle.process.ExecOperations
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.io.Serializable
+import javax.inject.Inject
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.aboutlibraries)
+}
+
+data class AppVersion(
+    val name: String,
+    val code: Int,
+) : Serializable
+
+interface VersionParameters : ValueSourceParameters {
+    val repository: DirectoryProperty
+}
+
+abstract class AppVersionSource : ValueSource<AppVersion, VersionParameters> {
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    override fun obtain(): AppVersion {
+        val tag = git("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0")
+        return if (tag == null) {
+            AppVersion("0.1.0", 1)
+        } else {
+            AppVersion(tag.removePrefix("v"), git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1)
+        }
+    }
+
+    private fun git(vararg args: String): String? {
+        val output = ByteArrayOutputStream()
+        val result =
+            exec.exec {
+                workingDir(parameters.repository.get().asFile)
+                commandLine("git", *args)
+                standardOutput = output
+                errorOutput = OutputStream.nullOutputStream()
+                isIgnoreExitValue = true
+            }
+        return output.toString(Charsets.UTF_8).trim().takeIf { result.exitValue == 0 && it.isNotEmpty() }
+    }
+}
+
+val appVersion =
+    providers.of(AppVersionSource::class) {
+        parameters.repository.set(rootProject.layout.projectDirectory)
+    }
+
+android {
+    namespace = "moe.kmou424.taildroid"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion = "36.1.0"
+
+    defaultConfig {
+        applicationId = namespace
+        minSdk = 31
+        targetSdk = 37
+        versionName = appVersion.get().name
+        versionCode = appVersion.get().code
+        buildConfigField("boolean", "ALLOW_SELF_MODULE_INSTALL", "true")
+        ndk { abiFilters += "arm64-v8a" }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    androidResources {
+        localeFilters += listOf("en", "zh")
+    }
+    packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/DEPENDENCIES")
+}
+
+abstract class CollectNotices : Sync() {
+    @get:OutputDirectory
+    val output: DirectoryProperty = project.objects.directoryProperty()
+}
+
+val collectNotices by tasks.registering(CollectNotices::class) {
+    from(rootProject.files("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"))
+    output.set(layout.buildDirectory.dir("generated/taildroidNotices"))
+    into(output)
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(collectNotices, CollectNotices::output)
+    }
+    onVariants(selector().withBuildType("release")) { variant ->
+        registerRuntimeAudit(variant.runtimeConfiguration)
+    }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.foundation)
+    implementation(libs.material3)
+    implementation(libs.material.icons)
+    implementation(libs.materialkolor)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.runtime)
+    implementation(libs.lifecycle.viewmodel)
+    implementation(libs.datastore)
+    implementation(libs.serialization)
+    implementation(libs.libsu)
+    implementation(libs.miuix.ui)
+    implementation(libs.miuix.preference)
+    implementation(libs.miuix.icons)
+    implementation(libs.miuix.glass)
+    implementation(libs.miuix.blur)
+    implementation(libs.miuix.nav)
+    testImplementation(libs.junit)
+}
+
+fun Project.registerRuntimeAudit(configuration: Configuration) {
+    tasks.register("verifyRuntimeDependencies") {
+        group = "verification"
+        description = "Checks the resolved Companion release runtime for build-time or unwanted libraries."
+        val coordinates =
+            configuration.incoming.resolutionResult.rootComponent.map { root ->
+                val visited = mutableSetOf<org.gradle.api.artifacts.component.ComponentIdentifier>()
+                val artifacts = sortedSetOf<String>()
+
+                fun walk(component: org.gradle.api.artifacts.result.ResolvedComponentResult) {
+                    if (!visited.add(component.id)) return
+                    (component.id as? ModuleComponentIdentifier)?.let { artifacts += "${it.group}:${it.module}" }
+                    component.dependencies.forEach { dependency ->
+                        when (dependency) {
+                            is org.gradle.api.artifacts.result.ResolvedDependencyResult -> walk(dependency.selected)
+                            is org.gradle.api.artifacts.result.UnresolvedDependencyResult -> throw dependency.failure
+                        }
+                    }
+                }
+                walk(root)
+                artifacts.toList()
+            }
+        inputs.property("coordinates", coordinates)
+        doLast {
+            val forbidden =
+                listOf(
+                    "com.fasterxml.jackson",
+                    "com.mikepenz:aboutlibraries",
+                    "io.github.libxposed:",
+                    "org.jetbrains.kotlin:kotlin-reflect",
+                    "com.pinterest.ktlint:",
+                )
+            val unwanted = coordinates.get().filter { artifact -> forbidden.any(artifact::startsWith) }
+            check(unwanted.isEmpty()) { "Forbidden release runtime dependencies: ${unwanted.joinToString()}" }
+            logger.lifecycle("Verified ${coordinates.get().size} release runtime coordinates.")
+        }
+    }
+}

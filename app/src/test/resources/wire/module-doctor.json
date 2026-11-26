@@ -1,0 +1,11 @@
+{
+  "checks": [
+    {"id":"root","title":"Root access","status":"fail","detail":"Run diagnostics as root"},
+    {"id":"module","title":"Root module","status":"pass","detail":"/data/adb/modules/taildroid"},
+    {"id":"binary","title":"Tailscale binary","status":"fail","detail":"Missing executable or CLI link: /data/adb/modules/taildroid/bin"},
+    {"id":"tun","title":"Kernel TUN","status":"warn","detail":"/dev/net/tun unavailable; userspace mode is available"},
+    {"id":"iptables","title":"Routing tools","status":"warn","detail":"Missing: ip iptables ip6tables"},
+    {"id":"socket","title":"LocalAPI socket","status":"warn","detail":"Socket unavailable: /data/adb/taildroid/run/tailscaled.sock"},
+    {"id":"wireguard","title":"Kernel WireGuard","status":"warn","detail":"Kernel WireGuard support could not be confirmed"}
+  ]
+}

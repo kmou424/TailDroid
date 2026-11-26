@@ -1,0 +1,146 @@
+package moe.kmou424.taildroid.core
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
+
+@Serializable
+data class TailscaleStatus(
+    @SerialName("BackendState") val backendState: String,
+    @SerialName("Self") val self: Peer? = null,
+    @SerialName("Peer") val peerMap: Map<String, Peer>? = null,
+    @SerialName("CurrentTailnet") val tailnet: Tailnet? = null,
+    @SerialName("MagicDNSSuffix") val magicDnsSuffix: String? = null,
+    @SerialName("AuthURL") val authUrl: String = "",
+    @SerialName("Health") val health: List<String>? = null,
+    @SerialName("ExitNodeStatus") val exitNode: ExitNode? = null,
+) {
+    val peers: Collection<Peer> get() = peerMap?.values.orEmpty()
+}
+
+@Serializable
+data class Peer(
+    @SerialName("ID") val id: String = "",
+    @SerialName("HostName") val hostName: String = "",
+    @SerialName("DNSName") val dnsName: String = "",
+    @SerialName("OS") val os: String = "",
+    @SerialName("TailscaleIPs") val ips: List<String>? = null,
+    @SerialName("RxBytes") val rxBytes: Long = 0,
+    @SerialName("TxBytes") val txBytes: Long = 0,
+    @SerialName("CurAddr") val endpoint: String = "",
+    @SerialName("Relay") val relay: String = "",
+    @SerialName("Online") val online: Boolean = false,
+    @SerialName("Active") val active: Boolean = false,
+    @SerialName("ExitNodeOption") val exitNodeOption: Boolean = false,
+    @SerialName("PrimaryRoutes") val primaryRoutes: List<String>? = null,
+    @SerialName("LastSeen") val lastSeen: String? = null,
+) {
+    val name: String get() = hostName.ifBlank { dnsName.trimEnd('.').ifBlank { id } }
+    val target: String? get() = ips?.firstOrNull()?.takeIf(String::isNotBlank)
+}
+
+@Serializable
+data class Tailnet(
+    @SerialName("Name") val name: String,
+    @SerialName("MagicDNSSuffix") val magicDnsSuffix: String = "",
+    @SerialName("MagicDNSEnabled") val magicDnsEnabled: Boolean = false,
+)
+
+@Serializable
+data class ExitNode(
+    @SerialName("ID") val id: String,
+    @SerialName("Online") val online: Boolean = false,
+    @SerialName("TailscaleIPs") val ips: List<String>? = null,
+)
+
+@Serializable
+data class Account(
+    @SerialName("id") val id: String,
+    @SerialName("account") val name: String = "",
+    @SerialName("tailnet") val tailnet: String = "",
+    @SerialName("selected") val active: Boolean = false,
+)
+
+@Serializable
+data class Netcheck(
+    @SerialName("UDP") val udp: Boolean = false,
+    @SerialName("IPv4") val ipv4: Boolean = false,
+    @SerialName("IPv6") val ipv6: Boolean = false,
+    @SerialName("MappingVariesByDestIP") val mappingVaries: JsonPrimitive? = null,
+    @SerialName("HairPinning") val hairpinning: JsonPrimitive? = null,
+    @SerialName("PreferredDERP") val preferredDerp: Int = 0,
+    @SerialName("RegionLatency") val regionLatency: Map<Int, Long>? = null,
+    @SerialName("RegionV4Latency") val regionV4Latency: Map<Int, Long>? = null,
+    @SerialName("RegionV6Latency") val regionV6Latency: Map<Int, Long>? = null,
+)
+
+@Serializable
+data class TailscalePreferences(
+    @SerialName("RouteAll") val acceptRoutes: Boolean = false,
+    @SerialName("CorpDNS") val acceptDns: Boolean = true,
+    @SerialName("RunSSH") val ssh: Boolean = false,
+    @SerialName("ShieldsUp") val shieldsUp: Boolean = false,
+    @SerialName("ExitNodeAllowLANAccess") val allowLanAccess: Boolean = false,
+    @SerialName("AdvertiseRoutes") val advertiseRoutes: List<String>? = null,
+    @SerialName("ControlURL") val controlUrl: String = "",
+)
+
+object TailscaleStatusParser {
+    fun status(payload: String): TailscaleStatus = WireJson.decodeFromString(payload)
+
+    fun netcheck(payload: String): Netcheck = WireJson.decodeFromString(payload)
+}
+
+data class TailscaleOptions(
+    val exitNode: String? = null,
+    val allowLanAccess: Boolean? = null,
+    val acceptRoutes: Boolean? = null,
+    val advertiseRoutes: String? = null,
+    val acceptDns: Boolean? = null,
+    val ssh: Boolean? = null,
+    val shieldsUp: Boolean? = null,
+) {
+    fun flags(): List<String> =
+        listOfNotNull(
+            exitNode?.let { "--exit-node=$it" },
+            allowLanAccess?.let { "--exit-node-allow-lan-access=$it" },
+            acceptRoutes?.let { "--accept-routes=$it" },
+            advertiseRoutes?.let { "--advertise-routes=$it" },
+            acceptDns?.let { "--accept-dns=$it" },
+            ssh?.let { "--ssh=$it" },
+            shieldsUp?.let { "--shields-up=$it" },
+        )
+}
+
+class TailscaleClient(
+    private val runner: CommandRunner,
+) {
+    suspend fun status(): TailscaleStatus = TailscaleStatusParser.status(command("status", "--json"))
+
+    suspend fun up(flags: List<String> = emptyList()): String = command("up", "--timeout=15s", *flags.toTypedArray())
+
+    suspend fun down(): String = command("down")
+
+    suspend fun logout(): String = command("logout")
+
+    suspend fun login(flags: List<String>): String = command("login", "--timeout=15s", *flags.toTypedArray())
+
+    suspend fun switchAccount(id: String): String = command("switch", "--", id)
+
+    suspend fun listAccounts(): List<Account> = WireJson.decodeFromString(command("switch", "--list", "--json"))
+
+    suspend fun preferences(): TailscalePreferences = WireJson.decodeFromString(command("debug", "prefs"))
+
+    suspend fun setOptions(options: TailscaleOptions): String = command("set", *options.flags().toTypedArray())
+
+    suspend fun ping(target: String): String = command("ping", "-c", "1", "--", target)
+
+    suspend fun netcheck(): Netcheck = TailscaleStatusParser.netcheck(command("netcheck", "--format=json"))
+
+    suspend fun sendFile(
+        localPath: String,
+        peerTarget: String,
+    ): String = command("file", "cp", "--", localPath, "$peerTarget:")
+
+    private suspend fun command(vararg args: String): String = runner.run(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
+}

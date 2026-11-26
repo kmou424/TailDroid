@@ -1,0 +1,18 @@
+{
+  "Version": "1.104.7",
+  "TUN": false,
+  "BackendState": "NeedsLogin",
+  "AuthURL": "https://login.tailscale.com/a/example",
+  "TailscaleIPs": null,
+  "Self": null,
+  "Health": [
+    "You are logged out."
+  ],
+  "MagicDNSSuffix": "",
+  "CurrentTailnet": null,
+  "CertDomains": null,
+  "ExtraRecords": null,
+  "Peer": null,
+  "User": null,
+  "ClientVersion": null
+}
