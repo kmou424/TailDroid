@@ -1,0 +1,32 @@
+# taildroid Documentation Profile
+
+This profile maps `taildroid`'s documentation onto the `docs-engineering` homes.
+
+## Homes
+
+| Home | Layer | Purpose |
+| --- | --- | --- |
+| `docs/design/` | Current | Code-grounded system topology, upstream `tailscaled` port, Wake Enhancer, Companion app, and build/packaging pipeline |
+| `docs/reference/` | Current | Exact specifications to look up (paths, CLI/IPC contracts, configuration keys, patch manifest format) |
+| `docs/guides/` | Current | Step-by-step build, verification, and on-device testing procedures |
+| `docs/adr/` | Current | Binding architectural constraints (`NNNN-slug.md`); owner approves every create, edit, or delete |
+| `docs/proposals/` | Record | Three-state change proposals (`proposed/` -> `implemented/` or `archived/`); each proposal is a `YYYY-MM-DD-slug/` directory |
+| `docs/research/<topic>/README.md` | Current | Per-topic research question, live conclusion, and report index |
+| `docs/research/<topic>/YYYY-MM-DD-slug.md` | Record | Frozen dated investigation reports and verbatim sources |
+
+## Outside `docs/`
+
+- **Glossary:** `CONTEXT.md` at repository root
+- **Instruction file:** `AGENTS.md` at repository root
+- **Harness-loaded agent rules:** `.pi/rules/`
+- **Language:** Durable docs (`AGENTS.md`, `CONTEXT.md`, `docs/**/*.md`, `.pi/rules/**/*.md`) are maintained in English per [`.pi/rules/durable-doc-language.md`](../.pi/rules/durable-doc-language.md)
+- **Workspace scratch:** `.scratch/` is the ignored workspace for disposable probes and drafts; it is outside the documentation contract
+
+## Research topics
+
+- [Wake-on-connect and Android deep sleep](research/wake-on-connect-sleep/README.md)
+- [Upstream `tailscaled` Android port and Companion GUI baseline](research/upstream-port-and-companion-gui/README.md)
+
+## Open proposals
+
+- [2026-11-27-taildroid-initial-architecture](proposals/proposed/2026-11-27-taildroid-initial-architecture/proposal.md)

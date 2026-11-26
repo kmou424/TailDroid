@@ -1,0 +1,34 @@
+# Build outputs and packaged artifacts (never commit opaque binaries)
+/build/
+/dist/
+/out/
+/target/
+/app/build/
+/.gradle/
+/.kotlin/
+/local.properties
+*.apk
+*.aab
+*.idsig
+*.zip
+*.zip.sha256
+*.tar.gz
+*.tgz
+
+# Fetched upstream source trees and build caches
+/.cache/
+/vendor/
+/third_party/src/
+
+# Disposable workspace scratch (outside documentation contract)
+/.scratch/
+
+# IDE and OS files
+/.idea/
+/.vscode/
+/.serena/
+*.iml
+.DS_Store
+__pycache__/
+*.py[cod]
+*.log
