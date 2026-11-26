@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Audit the Unified release package's ZIP, native payload, signing, and metadata."""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import re
+import stat
+import struct
+import sys
+import zipfile
+from pathlib import Path
+
+if __package__:
+    from . import package_two_in_one as packaging, toolchain
+else:
+    import package_two_in_one as packaging
+    import toolchain
+
+ELF64_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
+ELF64_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
+PAGE_SIZE = 16 * 1024
+ARM64_LIBRARY = re.compile(r"lib/arm64-v8a/[^/]+\.so")
+HOST_MAGICS = {
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+}
+MODULE_NAMESPACES = ("bin/", "scripts/", "META-INF/com/google/android/")
+
+
+def elf_load_alignments(data: bytes) -> list[int]:
+    """Read AArch64 ELF64 program headers and validate 16 KB loadability."""
+    if len(data) < ELF64_HEADER.size:
+        raise ValueError("truncated ELF64 header")
+    ident, kind, machine, version, _, phoff, _, _, ehsize, phentsize, phnum, *_ = (
+        ELF64_HEADER.unpack_from(data)
+    )
+    if ident[:7] != b"\x7fELF\x02\x01\x01" or machine != 183 or kind not in (2, 3) or version != 1:
+        raise ValueError("expected a little-endian AArch64 ELF64 executable or shared object")
+    if (ehsize != ELF64_HEADER.size or phentsize != ELF64_PROGRAM_HEADER.size or
+            phoff < ehsize or phoff + phnum * phentsize > len(data)):
+        raise ValueError("invalid ELF64 program header table")
+    alignments = []
+    for index in range(phnum):
+        p_type, _, offset, vaddr, _, filesz, memsz, align = ELF64_PROGRAM_HEADER.unpack_from(
+            data, phoff + index * phentsize,
+        )
+        if p_type == 3:  # PT_INTERP
+            if offset + filesz > len(data) or data[offset:offset + filesz] not in (
+                b"/system/bin/linker64\0", b"/apex/com.android.runtime/bin/linker64\0",
+            ):
+                raise ValueError("non-Android ELF interpreter")
+        if p_type != 1:  # PT_LOAD
+            continue
+        if filesz > memsz or offset + filesz > len(data):
+            raise ValueError("invalid PT_LOAD file range")
+        if align < PAGE_SIZE or align & (align - 1) or (vaddr - offset) % align:
+            raise ValueError(f"invalid PT_LOAD alignment {align}; requires at least {PAGE_SIZE} bytes")
+        alignments.append(align)
+    if not alignments:
+        raise ValueError("ELF64 file has no PT_LOAD segments")
+    return alignments
+
+
+def read_module_version(data: bytes) -> tuple[int, str]:
+    fields: dict[str, str] = {}
+    for line in data.decode("utf-8").splitlines():
+        key, _, value = line.partition("=")
+        if key in fields:
+            raise ValueError(f"duplicate module.prop key: {key}")
+        fields[key] = value
+    code, version = fields.get("versionCode", ""), fields.get("version", "")
+    if fields.get("id") != "taildroid" or not re.fullmatch(r"[0-9]+", code) or not version:
+        raise ValueError("module.prop lacks a valid TailDroid id, versionCode, or version")
+    return int(code), version
+
+
+def audit_zip(apk: Path) -> tuple[int, str]:
+    """Verify the ZIP inventory and native binaries, then return module version metadata."""
+    required = set(packaging.PAYLOAD_ENTRIES)
+    with zipfile.ZipFile(apk) as archive:
+        seen: set[str] = set()
+        for info in archive.infolist():
+            name = info.filename
+            components = name.rstrip("/").split("/")
+            if any(part in ("", ".", "..") for part in components) or "\\" in name:
+                raise ValueError(f"unsafe ZIP entry: {name!r}")
+            if name in seen:
+                raise ValueError(f"duplicate ZIP entry: {name}")
+            seen.add(name)
+            if info.is_dir():
+                continue
+            if stat.S_ISLNK(info.external_attr >> 16):
+                raise ValueError(f"unexpected symlink in APK: {name}")
+            if name.startswith(MODULE_NAMESPACES) and name not in required:
+                raise ValueError(f"unexpected Root module entry: {name}")
+            expected_elf = name == "bin/tailscaled" or ARM64_LIBRARY.fullmatch(name) is not None
+            if name.startswith("lib/") and not expected_elf:
+                raise ValueError(f"unexpected native library path or ABI: {name}")
+            with archive.open(info) as stream:
+                prefix = stream.read(4)
+                if expected_elf:
+                    try:
+                        elf_load_alignments(prefix + stream.read())
+                    except ValueError as error:
+                        raise ValueError(f"{name}: {error}") from error
+                elif prefix == b"\x7fELF" or prefix[:2] == b"MZ" or prefix in HOST_MAGICS:
+                    raise ValueError(f"unexpected binary payload: {name}")
+        missing = required - seen
+        if missing:
+            raise ValueError(f"missing Root module entries: {', '.join(sorted(missing))}")
+        return read_module_version(archive.read("module.prop"))
+
+
+def verify_sha256(apk: Path) -> None:
+    text = toolchain.apk_sha256(apk).read_text(encoding="ascii")
+    match = re.fullmatch(r"([0-9a-f]{64})  " + re.escape(apk.name) + r"\n", text)
+    if match is None or not hmac.compare_digest(match[1], toolchain.sha256_digest(apk)):
+        raise ValueError(f"SHA-256 sidecar does not match {apk.name}")
+
+
+def verify(root: Path, apk: Path) -> None:
+    if not apk.name.startswith("TailDroid-") or apk.suffix != ".apk":
+        raise ValueError(f"Expected a TailDroid-*.apk: {apk.name}")
+    verify_sha256(apk)
+    module_version = audit_zip(apk)
+    apk_version = packaging.read_apk_version(root, apk)
+    if module_version != apk_version:
+        raise ValueError(f"module.prop version {module_version!r} differs from APK metadata {apk_version!r}")
+    packaging.verify_alignment_and_signature(root, apk)
+    print(f"Verified {apk} ({apk.stat().st_size} bytes, version {apk_version[1]})")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apk", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        verify(toolchain.repo_root(), args.apk)
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

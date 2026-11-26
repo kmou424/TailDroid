@@ -1,0 +1,6 @@
+id=taildroid
+name=TailDroid
+version=@MODULE_VERSION@
+versionCode=@MODULE_VERSION_CODE@
+author=kmou424
+description=Tailscale root module and Companion app for Android
