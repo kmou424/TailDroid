@@ -1,0 +1,219 @@
+# Rooted Android needs persistent paths, platform CA roots, and device properties.
+
+diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -72,6 +72,10 @@
+ // defaultTunName returns the default tun device name for the platform.
+ func defaultTunName() string {
+ 	switch runtime.GOOS {
++	case "android":
++		if buildfeatures.HasNetstack {
++			return "tailscale0,userspace-networking"
++		}
+ 	case "openbsd":
+ 		return "tun"
+ 	case "windows":
+@@ -199,6 +203,12 @@
+ 
+ func main() {
+ 	envknob.PanicIfAnyEnvCheckedInInit()
++	if runtime.GOOS == "android" && os.Getenv("SSL_CERT_DIR") == "" {
++		// Android 14+ delivers system trust roots via the Conscrypt APEX.
++		if err := os.Setenv("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts"); err != nil {
++			log.Fatal(err)
++		}
++	}
+ 	if shouldRunCLI() {
+ 		beCLI()
+ 		return
+@@ -459,6 +469,10 @@
+ 	}
+ 
+ 	switch goos {
++	case "android":
++		if o.VarRoot == "" && filepath.IsAbs(args.statepath) {
++			o.VarRoot = filepath.Dir(args.statepath)
++		}
+ 	case "js":
+ 		// The js/wasm client has no state storage so for now
+ 		// treat all interactive logins as ephemeral.
+diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
+--- a/feature/taildrop/paths.go
++++ b/feature/taildrop/paths.go
+@@ -7,7 +7,9 @@
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 
++	"tailscale.com/paths"
+ 	"tailscale.com/version/distro"
+ )
+ 
+@@ -22,6 +24,13 @@
+ // to call Android's Storage Access Framework APIs.
+ func (e *Extension) SetFileOps(fileOps FileOps) {
+ 	e.fileOps = fileOps
++}
++
++func bufferedFilesDir(varRoot string) string {
++	if runtime.GOOS == "android" {
++		return paths.AndroidTaildropDir
++	}
++	return filepath.Join(varRoot, "files")
+ }
+ 
+ func (e *Extension) setPlatformDefaultDirectFileRoot() {
+diff --git a/hostinfo/hostinfo_android.go b/hostinfo/hostinfo_android.go
+new file mode 100644
+--- /dev/null
++++ b/hostinfo/hostinfo_android.go
+@@ -0,0 +1,45 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package hostinfo
++
++import (
++	"os/exec"
++	"strings"
++	"sync"
++
++	"tailscale.com/tailcfg"
++)
++
++func init() {
++	properties := sync.OnceValues(func() (model, manufacturer string) {
++		return androidProperty("ro.product.model"), androidProperty("ro.product.manufacturer")
++	})
++	release := sync.OnceValue(func() string { return androidProperty("ro.build.version.release") })
++	RegisterHostinfoNewHook(func(hi *tailcfg.Hostinfo) {
++		model, manufacturer := properties()
++		if hi.DeviceModel == "" {
++			hi.DeviceModel = model
++		}
++		if v := release(); v != "" && hi.OSVersion == "" {
++			hi.OSVersion = v
++		}
++		switch strings.ToLower(hi.Hostname) {
++		case "", "node", "localhost":
++			label := strings.Join(strings.FieldsFunc(strings.ToLower(manufacturer+"-"+model), func(r rune) bool {
++				return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
++			}), "-")
++			hi.Hostname = strings.TrimRight(label[:min(len(label), 63)], "-")
++			if hi.Hostname == "" {
++				hi.Hostname = "android"
++			}
++		}
++	})
++}
++
++func androidProperty(name string) string {
++	out, err := exec.Command("/system/bin/getprop", name).Output()
++	if err != nil {
++		return ""
++	}
++	return strings.TrimSpace(string(out))
++}
+diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -8066,7 +8066,10 @@
+ 	}
+ 	for _, p := range peers {
+ 		if p.StableID() == exitNodeID && peerCanProxyDNS(p) {
+-			return peerAPIBase(nm, p) + "/dns-query", true
++			if base := peerAPIBase(nm, p); base != "" {
++				return base + "/dns-query", true
++			}
++			return "", false
+ 		}
+ 	}
+ 	return "", false
+diff --git a/logpolicy/logpolicy.go b/logpolicy/logpolicy.go
+--- a/logpolicy/logpolicy.go
++++ b/logpolicy/logpolicy.go
+@@ -208,6 +208,9 @@
+ // LogsDir returns the directory to use for log configuration and
+ // buffer storage.
+ func LogsDir(logf logger.Logf) string {
++	if runtime.GOOS == "android" {
++		return paths.AndroidRunDir
++	}
+ 	if d := os.Getenv("TS_LOGS_DIR"); d != "" {
+ 		fi, err := os.Stat(d)
+ 		if err == nil && fi.IsDir() {
+diff --git a/paths/paths.go b/paths/paths.go
+--- a/paths/paths.go
++++ b/paths/paths.go
+@@ -50,6 +50,13 @@
+ 	return `\\.\pipe\tailscale-` + u.Uid
+ }
+ 
++const (
++	AndroidRootDir     = "/data/adb/taildroid"
++	AndroidRunDir      = AndroidRootDir + "/run"
++	AndroidStateDir    = AndroidRootDir + "/state"
++	AndroidTaildropDir = AndroidRootDir + "/taildrop"
++)
++
+ // DefaultTailscaledSocket returns the path to the tailscaled Unix socket
+ // or the empty string if there's no reasonable default.
+ func DefaultTailscaledSocket() string {
+@@ -63,12 +70,7 @@
+ 		return "/srv/tailscaled.sock"
+ 	}
+ 	if runtime.GOOS == "android" {
+-		// Android (e.g. a userspace tailscaled under Termux) has no /var,
+-		// and the cwd-relative fallback below only works when the daemon
+-		// and the CLI happen to be started from the same directory
+-		// (see #21161). Use the shared per-app temp directory so both
+-		// agree on an absolute path.
+-		return filepath.Join(os.TempDir(), "tailscaled.sock")
++		return AndroidRunDir + "/tailscaled.sock"
+ 	}
+ 	switch distro.Get() {
+ 	case distro.Synology:
+diff --git a/paths/paths_unix.go b/paths/paths_unix.go
+--- a/paths/paths_unix.go
++++ b/paths/paths_unix.go
+@@ -39,6 +39,9 @@
+ }
+ 
+ func stateFileUnix() string {
++	if runtime.GOOS == "android" {
++		return AndroidStateDir + "/tailscaled.state"
++	}
+ 	if distro.Get() == distro.Gokrazy {
+ 		return "/perm/tailscaled/tailscaled.state"
+ 	}
+@@ -72,7 +75,7 @@
+ }
+ 
+ func ensureStateDirPermsUnix(dir string) error {
+-	if filepath.Base(dir) != "tailscale" {
++	if filepath.Base(dir) != "tailscale" && (runtime.GOOS != "android" || dir != AndroidStateDir) {
+ 		return nil
+ 	}
+ 	fi, err := os.Stat(dir)
+diff --git a/tsweb/tsweb.go b/tsweb/tsweb.go
+--- a/tsweb/tsweb.go
++++ b/tsweb/tsweb.go
+@@ -32,6 +32,7 @@
+ 	"tailscale.com/envknob"
+ 	"tailscale.com/metrics"
+ 	"tailscale.com/net/tsaddr"
++	"tailscale.com/paths"
+ 	"tailscale.com/tsweb/varz"
+ 	"tailscale.com/types/logger"
+ 	"tailscale.com/util/ctxkey"
+@@ -42,6 +43,9 @@
+ var DevMode bool
+ 
+ func DefaultCertDir(leafDir string) string {
++	if runtime.GOOS == "android" {
++		return filepath.Join(paths.AndroidStateDir, leafDir)
++	}
+ 	cacheDir, err := os.UserCacheDir()
+ 	if err == nil {
+ 		return filepath.Join(cacheDir, "tailscale", leafDir)

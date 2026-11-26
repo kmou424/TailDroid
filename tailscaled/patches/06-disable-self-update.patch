@@ -1,0 +1,41 @@
+# Android binaries are upgraded together through the TailDroid release package.
+
+diff --git a/clientupdate/clientupdate.go b/clientupdate/clientupdate.go
+--- a/clientupdate/clientupdate.go
++++ b/clientupdate/clientupdate.go
+@@ -158,6 +158,9 @@
+ }
+ 
+ func NewUpdater(args Arguments) (*Updater, error) {
++	if err := platformUpdateError(); err != nil {
++		return nil, err
++	}
+ 	up := Updater{
+ 		Arguments:      args,
+ 		currentVersion: version.Short(),
+diff --git a/clientupdate/clientupdate_android.go b/clientupdate/clientupdate_android.go
+new file mode 100644
+--- /dev/null
++++ b/clientupdate/clientupdate_android.go
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package clientupdate
++
++import "errors"
++
++func platformUpdateError() error {
++	return errors.New("in-binary updates are disabled on Android; install the TailDroid release package to update")
++}
+diff --git a/clientupdate/clientupdate_notandroid.go b/clientupdate/clientupdate_notandroid.go
+new file mode 100644
+--- /dev/null
++++ b/clientupdate/clientupdate_notandroid.go
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !android
++
++package clientupdate
++
++func platformUpdateError() error { return nil }

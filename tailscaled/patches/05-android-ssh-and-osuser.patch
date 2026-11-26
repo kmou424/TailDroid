@@ -1,0 +1,95 @@
+# Android's built-in system accounts come from bionic rather than /etc/passwd.
+
+diff --git a/ssh/tailssh/incubator.go b/ssh/tailssh/incubator.go
+--- a/ssh/tailssh/incubator.go
++++ b/ssh/tailssh/incubator.go
+@@ -547,6 +547,10 @@
+ // the incubator to launch the shell.
+ // See http://github.com/tailscale/tailscale/issues/4908.
+ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
++	if runtime.GOOS == "android" {
++		// Android lacks the standard PAM login/su contract.
++		return false
++	}
+ 	if ia.forceV1Behavior && ia.isSFTP {
+ 		// v1 behavior did not run SFTP within a login shell.
+ 		dlogf("Forcing v1 behavior, won't use login shell for SFTP")
+diff --git a/util/osuser/group_ids.go b/util/osuser/group_ids.go
+--- a/util/osuser/group_ids.go
++++ b/util/osuser/group_ids.go
+@@ -7,6 +7,7 @@
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"os/exec"
+ 	"os/user"
+ 	"runtime"
+ 	"strings"
+@@ -21,6 +22,20 @@
+ func GetGroupIds(user *user.User) ([]string, error) {
+ 	if runtime.GOOS == "plan9" {
+ 		return nil, nil
++	}
++	if runtime.GOOS == "android" {
++		if !checkGetentInput(user.Username) {
++			return nil, errors.New("invalid Android username")
++		}
++		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++		defer cancel()
++		if out, err := exec.CommandContext(ctx, "/system/bin/id", "-G", user.Username).Output(); err == nil {
++			if groups := parseGroupIds(out); len(groups) > 0 {
++				return groups, nil
++			}
++		}
++		// The session must never inherit the daemon's supplementary groups.
++		return []string{user.Gid}, nil
+ 	}
+ 
+ 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+diff --git a/util/osuser/user.go b/util/osuser/user.go
+--- a/util/osuser/user.go
++++ b/util/osuser/user.go
+@@ -64,7 +64,12 @@
+ 
+ var getentDoubleDashSupported = sync.OnceValue(probeGetentDoubleDashSupport)
+ 
++var platformLookup func(string, bool) (*user.User, string, error)
++
+ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, string, error) {
++	if platformLookup != nil {
++		return platformLookup(usernameOrUID, wantShell)
++	}
+ 	// Skip getent entirely on Non-Unix platforms that won't ever have it.
+ 	// (Using HasPrefix for "wasip1", anticipating that WASI support will
+ 	// move beyond "preview 1" some day.)
+diff --git a/util/osuser/user_android.go b/util/osuser/user_android.go
+new file mode 100644
+--- /dev/null
++++ b/util/osuser/user_android.go
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package osuser
++
++import "os/user"
++
++func init() {
++	platformLookup = androidLookup
++}
++
++func androidLookup(name string, wantShell bool) (*user.User, string, error) {
++	u := &user.User{HomeDir: "/"}
++	switch name {
++	case "0", "root":
++		u.Uid, u.Gid, u.Username, u.Name = "0", "0", "root", "root"
++	case "2000", "shell":
++		u.Uid, u.Gid, u.Username, u.Name = "2000", "2000", "shell", "shell"
++		u.HomeDir = "/data/local/tmp"
++	default:
++		return nil, "", user.UnknownUserError(name)
++	}
++	if wantShell {
++		return u, "/system/bin/sh", nil
++	}
++	return u, "", nil
++}

@@ -1,0 +1,463 @@
+# Android netd owns the routing tables and low firewall mark bits.
+
+diff --git a/tsconst/linuxfw_android.go b/tsconst/linuxfw_android.go
+new file mode 100644
+--- /dev/null
++++ b/tsconst/linuxfw_android.go
+@@ -0,0 +1,16 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package tsconst
++
++const (
++	// netd owns bits 0–20; TailDroid reserves bits 25–28 for Tailscale.
++	LinuxFwmarkMask    = "0x1e000000"
++	LinuxFwmarkMaskNum = 0x1e000000
++
++	LinuxSubnetRouteMark    = "0x8000000"
++	LinuxSubnetRouteMarkNum = 0x8000000
++
++	// SO_MARK also sets Android's ProtectedFromVPN bit (0x20000).
++	LinuxBypassMark    = "0x10020000"
++	LinuxBypassMarkNum = 0x10020000
++)
+diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
+--- a/util/linuxfw/iptables.go
++++ b/util/linuxfw/iptables.go
+@@ -11,6 +11,7 @@
+ 	"fmt"
+ 	"os"
+ 	"os/exec"
++	"runtime"
+ 	"strings"
+ 	"unicode"
+ 
+@@ -45,9 +46,9 @@
+ func detectIptables() (int, error) {
+ 	// run "iptables -S" to get the list of rules using iptables
+ 	// exec.Command returns an error if the binary is not found
+-	cmd := exec.Command("iptables", "-S")
++	cmd := exec.Command(iptablesPath("iptables"), "-S")
+ 	output, err := cmd.Output()
+-	ip6cmd := exec.Command("ip6tables", "-S")
++	ip6cmd := exec.Command(iptablesPath("ip6tables"), "-S")
+ 	ip6output, ip6err := ip6cmd.Output()
+ 	var allLines []string
+ 	outputStr := string(output)
+@@ -87,7 +88,7 @@
+ // returned. The runner probes for IPv6 support once at initialization time and
+ // if not found, no IPv6 rules will be modified for the lifetime of the runner.
+ func newIPTablesRunner(logf logger.Logf) (*iptablesRunner, error) {
+-	ipt4, err := iptables.NewWithProtocol(iptables.ProtocolIPv4)
++	ipt4, err := openIPTables(iptables.ProtocolIPv4)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -103,7 +104,7 @@
+ 		logf("disabling tunneled IPv6 due to missing ip6tables: %v", ip6terr)
+ 	default:
+ 		supportsV6 = true
+-		ipt6, err = iptables.NewWithProtocol(iptables.ProtocolIPv6)
++		ipt6, err = openIPTables(iptables.ProtocolIPv6)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -117,6 +118,14 @@
+ 		v6Available:       supportsV6,
+ 		v6NATAvailable:    supportsV6NAT,
+ 		v6FilterAvailable: supportsV6Filter}, nil
++}
++
++func openIPTables(proto iptables.Protocol) (*iptables.IPTables, error) {
++	binary := "iptables"
++	if proto == iptables.ProtocolIPv6 {
++		binary = "ip6tables"
++	}
++	return iptables.New(iptables.IPFamily(proto), iptables.Path(iptablesPath(binary)))
+ }
+ 
+ // checkSupportsV6Filter returns whether the system has a "filter" table in the
+@@ -201,7 +210,7 @@
+ // clearRules clears all the iptables rules created by Tailscale
+ // for the given protocol. If error occurs, it's logged but not returned.
+ func clearRules(proto iptables.Protocol, logf logger.Logf) error {
+-	ipt, err := iptables.NewWithProtocol(proto)
++	ipt, err := openIPTables(proto)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -214,6 +223,11 @@
+ 	if err := delTSHook(ipt, "filter", "FORWARD", logf); err != nil {
+ 		errs = append(errs, err)
+ 	}
++	if runtime.GOOS == "android" {
++		if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
++			errs = append(errs, err)
++		}
++	}
+ 	if err := delTSHook(ipt, "nat", "POSTROUTING", logf); err != nil {
+ 		errs = append(errs, err)
+ 	}
+@@ -224,6 +238,11 @@
+ 	if err := delChain(ipt, "filter", "ts-forward"); err != nil {
+ 		errs = append(errs, err)
+ 	}
++	if runtime.GOOS == "android" {
++		if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
++			errs = append(errs, err)
++		}
++	}
+ 
+ 	if err := delChain(ipt, "nat", "ts-postrouting"); err != nil {
+ 		errs = append(errs, err)
+diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
+--- a/util/linuxfw/iptables_runner.go
++++ b/util/linuxfw/iptables_runner.go
+@@ -10,6 +10,7 @@
+ 	"log"
+ 	"net/netip"
+ 	"os/exec"
++	"runtime"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -45,9 +46,16 @@
+ 	v6FilterAvailable bool
+ }
+ 
++func iptablesPath(binary string) string {
++	if runtime.GOOS == "android" {
++		return "/system/bin/" + binary
++	}
++	return binary
++}
++
+ func checkIP6TablesExists() error {
+ 	// Some distros ship ip6tables separately from iptables.
+-	if _, err := exec.LookPath("ip6tables"); err != nil {
++	if _, err := exec.LookPath(iptablesPath("ip6tables")); err != nil {
+ 		return fmt.Errorf("path not found: %w", err)
+ 	}
+ 	return nil
+@@ -164,6 +172,11 @@
+ 		if err := divert(ipt, "filter", "FORWARD"); err != nil {
+ 			return err
+ 		}
++		if runtime.GOOS == "android" {
++			if err := divert(ipt, "mangle", "PREROUTING"); err != nil {
++				return err
++			}
++		}
+ 	}
+ 
+ 	for _, ipt := range i.getNATTables() {
+@@ -197,6 +210,11 @@
+ 		}
+ 		if err := create(ipt, "filter", "ts-forward"); err != nil {
+ 			return err
++		}
++		if runtime.GOOS == "android" {
++			if err := create(ipt, "mangle", "ts-prerouting"); err != nil {
++				return err
++			}
+ 		}
+ 	}
+ 
+@@ -260,6 +278,10 @@
+ 		return fmt.Errorf("adding %v in v4/filter/ts-forward: %w", args, err)
+ 	}
+ 
++	if runtime.GOOS == "android" {
++		return addAndroidBase(i.ipt4, tunname, true)
++	}
++
+ 	return nil
+ }
+ 
+@@ -373,7 +395,33 @@
+ 		return fmt.Errorf("adding %v in v6/filter/ts-forward: %w", args, err)
+ 	}
+ 
+-	return nil
++	if runtime.GOOS == "android" {
++		return addAndroidBase(i.ipt6, tunname, i.v6NATAvailable)
++	}
++
++	return nil
++}
++
++func addAndroidBase(ipt iptablesInterface, tunname string, nat bool) error {
++	// Tag traffic from Tailscale before Android's policy route lookup.
++	if err := ipt.Append("mangle", "ts-prerouting", "-i", tunname, "-j", "MARK",
++		"--set-mark", subnetRouteMark+"/"+fwmarkMask); err != nil {
++		return err
++	}
++	// Keep connections over stacked, low-MTU tunnels usable.
++	if err := ipt.Append("mangle", "ts-prerouting", "-i", tunname, "-p", "tcp",
++		"--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", "1200"); err != nil {
++		return err
++	}
++	if !nat {
++		return nil
++	}
++	// Translate exit node traffic and allow hotspot clients to reach Tailscale.
++	if err := ipt.Append("nat", "ts-postrouting", "-i", tunname, "!", "-o", tunname,
++		"-j", "MASQUERADE"); err != nil {
++		return err
++	}
++	return ipt.Append("nat", "ts-postrouting", "-o", tunname, "-j", "MASQUERADE")
+ }
+ 
+ // DelChains removes the custom Tailscale chains from netfilter via iptables.
+@@ -384,6 +432,11 @@
+ 		}
+ 		if err := delChain(ipt, "filter", "ts-forward"); err != nil {
+ 			return err
++		}
++		if runtime.GOOS == "android" {
++			if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
++				return err
++			}
+ 		}
+ 	}
+ 
+@@ -418,6 +471,11 @@
+ 		if err := del(ipt, "filter", "ts-forward"); err != nil {
+ 			return err
+ 		}
++		if runtime.GOOS == "android" {
++			if err := del(ipt, "mangle", "ts-prerouting"); err != nil {
++				return err
++			}
++		}
+ 	}
+ 	for _, ipt := range i.getNATTables() {
+ 		if err := del(ipt, "nat", "ts-postrouting"); err != nil {
+@@ -437,6 +495,11 @@
+ 		}
+ 		if err := delTSHook(ipt, "filter", "FORWARD", logf); err != nil {
+ 			return err
++		}
++		if runtime.GOOS == "android" {
++			if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
++				return err
++			}
+ 		}
+ 	}
+ 	for _, ipt := range i.getNATTables() {
+diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
+--- a/wgengine/router/osrouter/router_linux.go
++++ b/wgengine/router/osrouter/router_linux.go
+@@ -16,6 +16,7 @@
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
++	"runtime"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -95,6 +96,7 @@
+ 
+ 	// ipPolicyPrefBase is the base priority at which ip rules are installed.
+ 	ipPolicyPrefBase int
++	androidForward   bool // guarded by mu
+ 
+ 	cmd commandRunner
+ 	nfr linuxfw.NetfilterRunner
+@@ -289,6 +291,10 @@
+ 	if r.cmd == nil {
+ 		panic("invalid init")
+ 	}
++	if runtime.GOOS == "android" {
++		// Android's ip tool varies by device; netlink supports the selectors we need.
++		return false
++	}
+ 	if forceIPCommand() {
+ 		return true
+ 	}
+@@ -343,7 +349,11 @@
+ // about the priority number. We could just do this in response to any netlink
+ // change. Filtering by known priority ranges cuts back on some logspam.
+ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
+-	if int(priority) < r.ipPolicyPrefBase || int(priority) >= (r.ipPolicyPrefBase+100) {
++	if runtime.GOOS == "android" {
++		if priority != androidTailnetPriority && (priority < androidForwardPriority || priority > androidFallbackPriority) {
++			return
++		}
++	} else if int(priority) < r.ipPolicyPrefBase || int(priority) >= (r.ipPolicyPrefBase+100) {
+ 		// Not our rule.
+ 		return
+ 	}
+@@ -360,6 +370,8 @@
+ 	r.rulesAddedPub.Publish(AddIPRules{})
+ 
+ 	time.AfterFunc(rr.Delay()+250*time.Millisecond, func() {
++		r.mu.Lock()
++		defer r.mu.Unlock()
+ 		if r.ruleRestorePending.Swap(false) && !r.closed.Load() {
+ 			r.logf("somebody (likely systemd-networkd) deleted ip rules; restoring Tailscale's")
+ 			r.justAddIPRules()
+@@ -378,6 +390,19 @@
+ 	}
+ 	if err := r.upInterface(); err != nil {
+ 		return fmt.Errorf("bringing interface up: %w", err)
++	}
++	if runtime.GOOS == "android" && r.ipRuleAvailable && r.netMon != nil {
++		r.unregNetMon = r.netMon.RegisterChangeCallback(func(*netmon.ChangeDelta) {
++			r.mu.Lock()
++			defer r.mu.Unlock()
++			if !r.closed.Load() && r.androidForward {
++				for _, family := range r.addrFamilies() {
++					if err := syncAndroidExitRule(family, true); err != nil {
++						r.logf("refreshing Android exit route: %v", err)
++					}
++				}
++			}
++		})
+ 	}
+ 
+ 	return nil
+@@ -424,7 +449,10 @@
+ 	r.netfilterKind = kind
+ 
+ 	var err error
+-	r.nfr, err = linuxfw.New(r.logf, r.netfilterKind)
++	if runtime.GOOS == "android" && kind == "" {
++		kind = string(linuxfw.FirewallModeIPTables)
++	}
++	r.nfr, err = linuxfw.New(r.logf, kind)
+ 	if err != nil {
+ 		return fmt.Errorf("could not create new netfilter: %w", err)
+ 	}
+@@ -588,8 +616,16 @@
+ 
+ 	// Issue 11405: enable IP forwarding on gokrazy.
+ 	advertisingRoutes := len(cfg.SubnetRoutes) > 0
+-	if getDistroFunc() == distro.Gokrazy && advertisingRoutes {
++	if (getDistroFunc() == distro.Gokrazy || runtime.GOOS == "android") && advertisingRoutes {
+ 		r.enableIPForwarding()
++	}
++	if runtime.GOOS == "android" && r.ipRuleAvailable {
++		r.androidForward = advertisingRoutes
++		for _, family := range r.addrFamilies() {
++			if err := syncAndroidExitRule(family, advertisingRoutes); err != nil {
++				errs = append(errs, err)
++			}
++		}
+ 	}
+ 
+ 	// Remove the rule to drop off-tailnet CGNAT traffic, if needed.
+@@ -1655,10 +1691,94 @@
+ 	return baseIPRules
+ }
+ 
++const (
++	androidTailnetPriority     = 12500 // before netd's VPN rules
++	androidForwardPriority     = 13001 // main-table downstream routes after the VPN
++	androidExitPriority        = 13002 // current physical network for forwarded packets
++	androidFallbackPriority    = 13003 // table 52 when no VPN rule matched
++	androidNetdDefaultPriority = 22000
++)
++
++func androidIPRules(family addrFamily) []*netlink.Rule {
++	tailnet := netlink.NewRule()
++	tailnet.Family, tailnet.Priority, tailnet.Table = family.netlinkInt(), androidTailnetPriority, tailscaleRouteTable.Num
++	prefix := "100.64.0.0/10"
++	if family == v6 {
++		prefix = "fd7a:115c:a1e0::/48"
++	}
++	tailnet.Dst = netipx.PrefixIPNet(netip.MustParsePrefix(prefix))
++	tailnet.Mask = -1
++
++	forward := androidMarkedRule(family, androidForwardPriority, mainRouteTable.Num)
++	forward.SuppressPrefixlen = 0 // main's default must not shadow netd's current network
++
++	fallback := netlink.NewRule()
++	fallback.Family, fallback.Priority, fallback.Table = family.netlinkInt(), androidFallbackPriority, tailscaleRouteTable.Num
++	fallback.Mark = tsconst.LinuxBypassMarkNum & tsconst.LinuxFwmarkMaskNum
++	fallback.Mask = tsconst.LinuxFwmarkMaskNum
++	fallback.Invert = true
++	return []*netlink.Rule{tailnet, forward, fallback}
++}
++
++func androidMarkedRule(family addrFamily, priority, table int) *netlink.Rule {
++	rule := netlink.NewRule()
++	rule.Family, rule.Priority, rule.Table = family.netlinkInt(), priority, table
++	rule.Mark, rule.Mask = tsconst.LinuxSubnetRouteMarkNum, tsconst.LinuxFwmarkMaskNum
++	return rule
++}
++
++func syncAndroidExitRule(family addrFamily, enable bool) error {
++	rules, err := netlink.RuleList(family.netlinkInt())
++	if err != nil {
++		return err
++	}
++	table := 0
++	if enable {
++		// netd's default rule selects the physical table without traversing table 52.
++		for _, rule := range rules {
++			if rule.Priority == androidNetdDefaultPriority && rule.Table > 0 {
++				table = rule.Table
++				break
++			}
++		}
++	}
++	found := false
++	for _, rule := range rules {
++		if rule.Priority != androidExitPriority || rule.Mark != tsconst.LinuxSubnetRouteMarkNum || rule.Mask != tsconst.LinuxFwmarkMaskNum {
++			continue
++		}
++		if rule.Table == table && !found {
++			found = true
++			continue
++		}
++		if err := netlink.RuleDel(androidMarkedRule(family, androidExitPriority, rule.Table)); err != nil && !errors.Is(err, errENOENT) {
++			return err
++		}
++	}
++	if table == 0 || found {
++		return nil
++	}
++	return netlink.RuleAdd(androidMarkedRule(family, androidExitPriority, table))
++}
++
+ // justAddIPRules adds policy routing rule without deleting any first.
+ func (r *linuxRouter) justAddIPRules() error {
+ 	if !r.ipRuleAvailable {
+ 		return nil
++	}
++	if runtime.GOOS == "android" {
++		var errs []error
++		for _, family := range r.addrFamilies() {
++			for _, rule := range androidIPRules(family) {
++				if err := netlink.RuleAdd(rule); err != nil && !errors.Is(err, errEEXIST) {
++					errs = append(errs, err)
++				}
++			}
++			if r.androidForward {
++				errs = append(errs, syncAndroidExitRule(family, true))
++			}
++		}
++		return errors.Join(errs...)
+ 	}
+ 	if r.useIPCommand() {
+ 		return r.addIPRulesWithIPCommand()
+@@ -1736,6 +1856,18 @@
+ func (r *linuxRouter) delIPRules() error {
+ 	if !r.ipRuleAvailable {
+ 		return nil
++	}
++	if runtime.GOOS == "android" {
++		var errs []error
++		for _, family := range r.addrFamilies() {
++			errs = append(errs, syncAndroidExitRule(family, false))
++			for _, rule := range androidIPRules(family) {
++				if err := netlink.RuleDel(rule); err != nil && !errors.Is(err, errENOENT) {
++					errs = append(errs, err)
++				}
++			}
++		}
++		return errors.Join(errs...)
+ 	}
+ 	if r.useIPCommand() {
+ 		return r.delIPRulesWithIPCommand()

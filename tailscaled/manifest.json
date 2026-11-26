@@ -1,0 +1,20 @@
+{
+  "module": "tailscale.com",
+  "version": "1.104.7",
+  "tag": "v1.104.7",
+  "gitCommit": "cbc74fe48ef1b1649f69a4d9a602319427e25102",
+  "archiveURL": "https://github.com/tailscale/tailscale/archive/refs/tags/v1.104.7.tar.gz",
+  "sha256": "fa1c922b33d0f6db6b073800d7a62fa84081323d247b21547c63a98ed7ecac14",
+  "anet": {
+    "module": "github.com/wlynxg/anet",
+    "version": "v0.0.5",
+    "replace": "github.com/BieHDC/anet",
+    "replaceVersion": "v0.0.6-0.20241226223613-d47f8b766b3c"
+  },
+  "removedFeatureTags": [
+    "aws", "bird", "tap", "kube", "completion", "completion_scripts", "wakeonlan",
+    "capture", "systray", "syspolicy", "appconnectors", "identityfederation",
+    "usermetrics", "logtail", "netlog", "linuxdnsfight", "tpm"
+  ],
+  "addedFeatureTags": ["cli"]
+}

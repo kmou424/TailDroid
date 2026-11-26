@@ -1,0 +1,301 @@
+# Rooted Android configures DNS through netd instead of /etc/resolv.conf.
+
+diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
+new file mode 100644
+--- /dev/null
++++ b/net/dns/manager_android.go
+@@ -0,0 +1,222 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dns
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"os/exec"
++	"slices"
++	"strings"
++	"time"
++
++	"github.com/coreos/go-iptables/iptables"
++	"tailscale.com/control/controlknobs"
++	"tailscale.com/health"
++	"tailscale.com/net/dns/resolvconffile"
++	"tailscale.com/net/tsaddr"
++	"tailscale.com/tsconst"
++	"tailscale.com/types/logger"
++	"tailscale.com/util/eventbus"
++	"tailscale.com/util/syspolicy/policyclient"
++)
++
++const (
++	androidDNSChain      = "ts-android-dns"
++	androidDNSPrerouting = "ts-android-dnspre"
++)
++
++type androidManager struct {
++	logf        logger.Logf
++	tun         string
++	targets     [2]netip.Addr
++	initialized [2]bool
++}
++
++func NewOSConfigurator(logf logger.Logf, _ *health.Tracker, _ *eventbus.Bus, _ policyclient.Client, _ *controlknobs.Knobs, tun string) (OSConfigurator, error) {
++	return &androidManager{logf: logf, tun: tun}, nil
++}
++
++func (*androidManager) SupportsSplitDNS() bool { return false }
++
++func (*androidManager) GetBaseConfig() (OSConfig, error) {
++	if config, err := resolvconffile.ParseFile(resolvConf); err == nil && len(config.Nameservers) > 0 {
++		return OSConfig{Nameservers: config.Nameservers, SearchDomains: config.SearchDomains}, nil
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++	defer cancel()
++	if output, err := exec.CommandContext(ctx, "/system/bin/dumpsys", "connectivity").Output(); err == nil {
++		if ns := androidDefaultNameservers(string(output)); len(ns) > 0 {
++			return OSConfig{Nameservers: ns}, nil
++		}
++	}
++	var ns []netip.Addr
++	for _, prop := range []string{"net.dns1", "net.dns2", "net.dns3", "net.dns4"} {
++		output, err := exec.CommandContext(ctx, "/system/bin/getprop", prop).Output()
++		if err == nil {
++			ns = appendAndroidNameserver(ns, strings.TrimSpace(string(output)))
++		}
++	}
++	if len(ns) == 0 {
++		return OSConfig{}, ErrGetBaseConfigNoResolvers
++	}
++	return OSConfig{Nameservers: ns}, nil
++}
++
++func androidDefaultNameservers(dump string) []netip.Addr {
++	lines := strings.Split(dump, "\n")
++	var network string
++	for _, line := range lines {
++		if id, ok := strings.CutPrefix(strings.TrimSpace(line), "Active default network: "); ok {
++			network = strings.TrimSpace(id)
++			break
++		}
++	}
++	if network == "" {
++		return nil
++	}
++	// NetworkAgentInfo includes the ID and LinkProperties on one line.
++	needle := "network{" + network + "}"
++	for _, line := range lines {
++		if !strings.Contains(line, needle) {
++			continue
++		}
++		_, addrs, ok := strings.Cut(line, "DnsAddresses: [")
++		if !ok {
++			continue
++		}
++		addrs, _, _ = strings.Cut(addrs, "]")
++		var ns []netip.Addr
++		for _, addr := range strings.FieldsFunc(addrs, func(r rune) bool { return r == ' ' || r == ',' }) {
++			ns = appendAndroidNameserver(ns, strings.TrimPrefix(addr, "/"))
++		}
++		return ns
++	}
++	return nil
++}
++
++func appendAndroidNameserver(addrs []netip.Addr, text string) []netip.Addr {
++	addr, err := netip.ParseAddr(text)
++	if err == nil && !addr.IsUnspecified() && addr != tsaddr.TailscaleServiceIP() &&
++		addr != tsaddr.TailscaleServiceIPv6() && !slices.Contains(addrs, addr) {
++		return append(addrs, addr)
++	}
++	return addrs
++}
++
++func (m *androidManager) SetDNS(cfg OSConfig) error {
++	var targets [2]netip.Addr
++	for _, addr := range cfg.Nameservers {
++		i := 0
++		if addr.Is6() {
++			i = 1
++		}
++		if !targets[i].IsValid() {
++			targets[i] = addr
++		}
++	}
++	var v4err error
++	for i, addr := range targets {
++		if m.initialized[i] && m.targets[i] == addr {
++			continue
++		}
++		if err := m.setFamily(i == 1, addr); err != nil {
++			m.initialized[i] = false
++			if i == 0 {
++				v4err = err
++			} else {
++				m.logf("dns: IPv6 redirection unavailable: %v", err)
++			}
++			continue
++		}
++		m.initialized[i], m.targets[i] = true, addr
++	}
++	return v4err
++}
++
++func (m *androidManager) Close() error { return m.SetDNS(OSConfig{}) }
++
++func (m *androidManager) setFamily(ipv6 bool, addr netip.Addr) error {
++	protocol, path := iptables.ProtocolIPv4, "/system/bin/iptables"
++	if ipv6 {
++		protocol, path = iptables.ProtocolIPv6, "/system/bin/ip6tables"
++	}
++	ipt, err := iptables.New(iptables.IPFamily(protocol), iptables.Path(path))
++	if err != nil {
++		return err
++	}
++	const table = "nat"
++	jump := []string{"-j", androidDNSChain}
++	output := append([]string{"!", "-o", "tun+"}, jump...)
++	prerouting := []string{"-j", androidDNSPrerouting}
++	preExists, err := ipt.ChainExists(table, androidDNSPrerouting)
++	if err != nil {
++		return err
++	}
++	if preExists {
++		if err := ipt.DeleteIfExists(table, "PREROUTING", prerouting...); err != nil {
++			return err
++		}
++		if err := ipt.ClearAndDeleteChain(table, androidDNSPrerouting); err != nil {
++			return err
++		}
++	}
++	exists, err := ipt.ChainExists(table, androidDNSChain)
++	if err != nil {
++		return err
++	}
++	if exists {
++		if err := ipt.DeleteIfExists(table, "OUTPUT", output...); err != nil {
++			return err
++		}
++		if err := ipt.ClearChain(table, androidDNSChain); err != nil {
++			return err
++		}
++		if !addr.IsValid() {
++			return ipt.DeleteChain(table, androidDNSChain)
++		}
++	} else if !addr.IsValid() {
++		return nil
++	} else if err := ipt.NewChain(table, androidDNSChain); err != nil {
++		return err
++	}
++
++	// Exclude tailscaled's own upstream DNS and queries arriving from the tailnet.
++	mark := fmt.Sprintf("0x%x/%s", tsconst.LinuxBypassMarkNum&tsconst.LinuxFwmarkMaskNum, tsconst.LinuxFwmarkMask)
++	if err := ipt.Append(table, androidDNSChain, "-m", "mark", "--mark", mark, "-j", "RETURN"); err != nil {
++		return err
++	}
++	for _, proto := range []string{"udp", "tcp"} {
++		if err := ipt.Append(table, androidDNSChain, "!", "-d", addr.String(), "-p", proto,
++			"--dport", "53", "-j", "DNAT", "--to-destination", net.JoinHostPort(addr.String(), "53")); err != nil {
++			return err
++		}
++	}
++	if err := ipt.AppendUnique(table, "OUTPUT", output...); err != nil {
++		return err
++	}
++	if m.tun != "" && m.tun != "userspace-networking" {
++		if err := m.addPrerouting(ipt, table, jump, prerouting); err != nil {
++			return errors.Join(err, ipt.DeleteIfExists(table, "OUTPUT", output...))
++		}
++	}
++	return nil
++}
++
++func (m *androidManager) addPrerouting(ipt *iptables.IPTables, table string, jump, hook []string) error {
++	if err := ipt.NewChain(table, androidDNSPrerouting); err != nil {
++		return err
++	}
++	for _, iface := range []string{m.tun, "tun+"} {
++		if err := ipt.Append(table, androidDNSPrerouting, "-i", iface, "-j", "RETURN"); err != nil {
++			return err
++		}
++	}
++	if err := ipt.Append(table, androidDNSPrerouting, jump...); err != nil {
++		return err
++	}
++	return ipt.Insert(table, "PREROUTING", 1, hook...)
++}
+diff --git a/net/dns/resolvconfpath_android.go b/net/dns/resolvconfpath_android.go
+new file mode 100644
+--- /dev/null
++++ b/net/dns/resolvconfpath_android.go
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dns
++
++import "tailscale.com/paths"
++
++const (
++	resolvConf = paths.AndroidRunDir + "/resolv.conf"
++	backupConf = paths.AndroidRunDir + "/resolv.pre-tailscale-backup.conf"
++)
+diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
+--- a/wgengine/netstack/netstack.go
++++ b/wgengine/netstack/netstack.go
+@@ -15,6 +15,7 @@
+ 	"net"
+ 	"net/netip"
+ 	"runtime"
++	"slices"
+ 	"strconv"
+ 	"sync"
+ 	"sync/atomic"
+@@ -859,6 +860,30 @@
+ 	return false
+ }
+ 
++func (ns *Impl) replyAndroidDNS(query []byte, src, dst netip.AddrPort) {
++	ctx, cancel := context.WithTimeout(ns.ctx, 5*time.Second)
++	defer cancel()
++	reply, err := ns.dns.Query(ctx, query, "udp", src)
++	if err != nil {
++		return
++	}
++	var response []byte
++	if src.Addr().Is4() {
++		response = packet.Generate(&packet.UDP4Header{
++			IP4Header: packet.IP4Header{Src: dst.Addr(), Dst: src.Addr()},
++			SrcPort:   dst.Port(), DstPort: src.Port(),
++		}, reply)
++	} else {
++		response = packet.Generate(&packet.UDP6Header{
++			IP6Header: packet.IP6Header{Src: dst.Addr(), Dst: src.Addr()},
++			SrcPort:   dst.Port(), DstPort: src.Port(),
++		}, reply)
++	}
++	if err := ns.tundev.InjectInboundCopy(response); err != nil && debugPackets {
++		ns.logf("android DNS: inject response: %v", err)
++	}
++}
++
+ // handleLocalPackets is hooked into the tun datapath for packets leaving
+ // the host and arriving at tailscaled. This method returns filter.DropSilently
+ // to intercept a packet for handling, for instance traffic to quad-100.
+@@ -870,6 +895,14 @@
+ 
+ 	// Determine if we care about this local packet.
+ 	dst := p.Dst.Addr()
++	// DNS to an external server may already be routed through the TUN (e.g. an
++	// exit node). Preserve its address in the reply; TCP uses normal forwarding.
++	if runtime.GOOS == "android" && p.IPProto == ipproto.UDP && p.Dst.Port() == 53 &&
++		dst != serviceIP && dst != serviceIPv6 && ns.dns != nil && ns.lb != nil &&
++		ns.lb.Prefs().CorpDNS() && len(p.Payload()) >= 12 {
++		go ns.replyAndroidDNS(slices.Clone(p.Payload()), p.Src, p.Dst)
++		return filter.DropSilently, gro
++	}
+ 	serviceName, isVIPServiceIP := ns.atomicIPVIPServiceMap.Load()[dst]
+ 	switch {
+ 	case dst == serviceIP || dst == serviceIPv6:
