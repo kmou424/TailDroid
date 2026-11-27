@@ -14,6 +14,12 @@
   - Source: <https://github.com/wlynxg/anet> / <https://github.com/BieHDC/anet>
   - Note: Used for Android netlink interface enumeration in the `tailscaled` build.
 
+## Root Module Control Binary Dependencies
+
+- [`libc`](https://crates.io/crates/libc) — MIT OR Apache-2.0
+- [`flate2`](https://crates.io/crates/flate2) — MIT OR Apache-2.0
+- [`miniz_oxide`](https://crates.io/crates/miniz_oxide) — MIT OR Zlib OR Apache-2.0
+
 ## Companion App Dependencies
 
 - **Miuix (`top.yukonga.miuix.kmp`)**

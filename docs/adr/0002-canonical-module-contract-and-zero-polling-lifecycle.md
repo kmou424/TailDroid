@@ -2,7 +2,11 @@
 
 Originating proposal: `2026-11-27-taildroid-initial-architecture`
 
-The **Root module** owns `/data/adb/modules/taildroid` (immutable package files) and `/data/adb/taildroid/` (persistent `runtime.conf`, `state/tailscaled.state`, `run/tailscaled.sock`, `run/daemon.wanted`, logs). All control interactions from `service.sh`, `inotifyd`, and the **Companion app** go through `/data/adb/modules/taildroid/bin/taildroid-ctl` and explicit `--socket=/data/adb/taildroid/run/tailscaled.sock` invocations. Module lifecycle supervision is strictly event-driven (`service.sh` at boot + `inotifyd` watching the module directory for `disable` changes), with no periodic shell polling loops for keepalive, Taildrop, or updates.
+The **Root module** owns `/data/adb/modules/taildroid` (packaged module files) and `/data/adb/taildroid/` (persistent `runtime.conf`, `state/tailscaled.state`, `run/tailscaled.sock`, `run/daemon.wanted`, logs). The **Companion app** controls the Root module through `/data/adb/modules/taildroid/bin/taildroid-ctl`, a statically linked AArch64 Rust binary. Tailscale commands use the explicit `--socket=/data/adb/taildroid/run/tailscaled.sock` argument.
+
+At boot, the minimal `service.sh` wrapper resolves the module directory and uses `exec` to enter `taildroid-ctl supervise`. The supervisor holds an exclusive `flock`, uses logcat activity to trigger checks of `sys.boot_completed`, and watches the module directory for `disable` changes in-process with Linux `inotify_init1` and blocking `poll`. Idle supervision is event-driven.
+
+Taildrop auto-receive runs inside `tailscaled` in `DirectFileMode`. `taildroid-ctl` passes the destination through `TAILDROID_TAILDROP_DIR` at daemon start. Files are saved on arrival with zero background receiver processes or periodic polling.
 
 ## Reason
 

@@ -67,7 +67,7 @@ Designed with **pure vertical native card rhythm (zero Bento grids)** — keepin
 
 - **Transfer Card:** A single `Send Files` CTA with an upload glyph (SAF `OpenMultipleDocuments` → online peer picker → foreground `TaildropTransferService`). The download icon in the top bar checks for pending files (`taildroid-ctl taildrop receive --once` and a MediaStore scan).
 - **Receive Settings Group:**
-  - `Auto-Receive` toggle (**default ON** on supporting Root modules) — event-driven automatic saving on arrival via `tailscale file get --loop`. The toggle is off and disabled if the Root module does not expose the setting. TailDroid adds no periodic receiver polling; the stock CLI renews its long LocalAPI wait and retries transient errors.
+  - `Auto-Receive` toggle (**default ON** on supporting Root modules) — saves files on arrival in `DirectFileMode`. The Root module passes `TAILDROID_TAILDROP_DIR` to `tailscaled`, with zero resident receiver processes or periodic polling. The toggle is off and disabled when the setting is unavailable.
   - `Save Folder` (displays `/sdcard/Download/Taildrop`, opens edit dialog)
 - **Recently Received Group:** File-icon rows show filename, size, and timestamp. Tap a row to open it or its trailing icon to share it. Long-press a row for a quick menu with `Open` and `Share`. An icon-led empty state explains where saved files appear.
 - **Share Sheet (`ShareToTaildropActivity`):** Handles `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with an idiomatic peer-picker sheet matching the active `UiMode`.
