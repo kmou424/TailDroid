@@ -98,6 +98,10 @@ The language selection uses Android's locale storage described below.
 | **Inline Filter / Mode Selectors** | Native `TabRowWithContour`; inline controls are drawn inside the page backdrop source | Official M3 Expressive **Connected Button Group** (`ButtonGroupDefaults.connectedLeading/Middle/TrailingButtonShapes` + `ToggleButton`) |
 | **Dialogs & Sheets** | `GlassDialog` / `GlassBottomSheet` on API 33+, with a progressive blur sheet header where content scrolls; `OverlayDialog` / `OverlayBottomSheet` on API 31–32. Popups mount outside `layerBackdrop`. | `AlertDialog` / `ModalBottomSheet` |
 
+### About Branding
+
+The Miuix About overview uses an edge-to-edge Canvas gradient with slowly drifting radial orbs. Its Light, Dark, and AMOLED palettes fade into the page surface behind the status bar and a fixed transparent top bar. A floating hero sits behind the list; a measured spacer fits its content at the active font scale, and the About details reserve enough scroll range to collapse it on tall screens. Dragging the list fades the gradient and lifts the hero while the version pill, name, and icon shrink and fade in sequence. The top bar title and surface appear together as the hero collapses, with a glass back button where supported. Material 3 Expressive uses a rounded gradient card for the hero.
+
 ## 6. Verified Icon Mapping
 
 | Slot | `UiMode.Miuix` | `UiMode.Material` (`Icons.*`) |

@@ -451,6 +451,85 @@
     background: var(--icon-btn-bg); color: var(--fg-sub);
     font-size: 12px; font-weight: 600;
   }
+  /* Miuix Full-Screen HyperOS Ambient Gradient & Drag-Collapse About */
+  @keyframes hyperosDrift {
+    0% { transform: translate3d(0, 0, 0) scale(1); }
+    50% { transform: translate3d(14px, -10px, 0) scale(1.06); }
+    100% { transform: translate3d(-10px, 8px, 0) scale(1.02); }
+  }
+  .hyperos-about-bg {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    overflow: hidden; transition: opacity .06s linear;
+    background:
+      radial-gradient(120% 72% at 18% 12%, rgba(130, 184, 255, 0.56) 0%, rgba(130, 184, 255, 0) 64%),
+      radial-gradient(100% 66% at 86% 18%, rgba(176, 152, 255, 0.44) 0%, rgba(176, 152, 255, 0) 62%),
+      radial-gradient(95% 58% at 52% 42%, rgba(132, 214, 255, 0.34) 0%, rgba(132, 214, 255, 0) 66%),
+      linear-gradient(180deg, #ddeaff 0%, #edf2fc 48%, var(--bg) 82%);
+  }
+  .hyperos-about-bg::after {
+    content: ""; position: absolute; inset: -24px;
+    background:
+      radial-gradient(65% 48% at 74% 26%, rgba(255, 198, 224, 0.32) 0%, transparent 65%),
+      radial-gradient(70% 52% at 24% 34%, rgba(120, 188, 255, 0.28) 0%, transparent 68%);
+    animation: hyperosDrift 12s ease-in-out infinite alternate;
+  }
+  .phone[data-theme="dark"] .hyperos-about-bg {
+    background:
+      radial-gradient(115% 70% at 18% 12%, rgba(49, 108, 244, 0.48) 0%, rgba(49, 108, 244, 0) 64%),
+      radial-gradient(100% 64% at 84% 18%, rgba(116, 79, 232, 0.40) 0%, rgba(116, 79, 232, 0) 62%),
+      radial-gradient(92% 54% at 50% 42%, rgba(36, 148, 196, 0.28) 0%, rgba(36, 148, 196, 0) 65%),
+      linear-gradient(180deg, #162244 0%, #141927 50%, var(--bg) 84%);
+  }
+  .phone[data-theme="dark"] .hyperos-about-bg::after {
+    background:
+      radial-gradient(65% 48% at 72% 24%, rgba(154, 92, 240, 0.24) 0%, transparent 65%),
+      radial-gradient(70% 52% at 24% 34%, rgba(56, 140, 255, 0.22) 0%, transparent 68%);
+  }
+  .phone[data-theme="amoled"] .hyperos-about-bg {
+    background:
+      radial-gradient(115% 68% at 18% 12%, rgba(42, 94, 222, 0.42) 0%, rgba(42, 94, 222, 0) 62%),
+      radial-gradient(100% 62% at 84% 18%, rgba(102, 66, 214, 0.34) 0%, rgba(102, 66, 214, 0) 60%),
+      radial-gradient(90% 50% at 50% 40%, rgba(28, 128, 178, 0.22) 0%, rgba(28, 128, 178, 0) 64%),
+      linear-gradient(180deg, #101933 0%, #090c14 48%, #000000 82%);
+  }
+  .phone[data-theme="amoled"] .hyperos-about-bg::after {
+    background:
+      radial-gradient(65% 48% at 72% 24%, rgba(132, 76, 224, 0.18) 0%, transparent 65%),
+      radial-gradient(70% 52% at 24% 34%, rgba(48, 124, 240, 0.18) 0%, transparent 68%);
+  }
+  .hyperos-about-hero {
+    position: absolute; top: 96px; left: 0; right: 0; z-index: 3;
+    pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    padding: 28px 24px 12px;
+    will-change: transform;
+  }
+  .hyperos-about-hero .about-icon-frame {
+    width: 88px; height: 88px; border-radius: 24px;
+    box-shadow: 0 16px 36px rgba(39, 67, 166, 0.28);
+    will-change: transform, opacity;
+  }
+  .hyperos-about-hero .about-app-name {
+    font-size: 28px; font-weight: 700; margin-top: 16px;
+    will-change: transform, opacity;
+  }
+  .hyperos-about-hero .about-ver-pill {
+    margin-top: 8px; padding: 5px 14px; font-size: 12.5px;
+    background: rgba(17, 19, 24, 0.06);
+    will-change: transform, opacity;
+  }
+  .phone[data-theme="dark"] .hyperos-about-hero .about-ver-pill,
+  .phone[data-theme="amoled"] .hyperos-about-hero .about-ver-pill {
+    background: rgba(255, 255, 255, 0.10);
+  }
+  .phone.hyperos-about-mode .status-bar { position: relative; z-index: 25; background: transparent; }
+  .phone.hyperos-about-mode .topbar {
+    position: relative; z-index: 25;
+    background: transparent;
+    transition: background-color .14s ease, backdrop-filter .14s ease;
+  }
+  .phone.hyperos-about-mode .scroll-area { position: relative; z-index: 6; background: transparent; }
+  .hyperos-about-spacer { height: 274px; flex-shrink: 0; }
   .author-card {
     background: var(--card); border-radius: var(--card-radius);
     padding: 14px 16px; display: flex; align-items: center; gap: 14px;
@@ -459,7 +538,10 @@
     width: 44px; height: 44px; border-radius: 999px; flex-shrink: 0;
     background: linear-gradient(135deg, #2743a6 0%, #4c6ef5 100%);
     color: #ffffff; font-weight: 700; font-size: 18px;
-    display: grid; place-items: center;
+    display: grid; place-items: center; overflow: hidden; position: relative;
+  }
+  .author-avatar img {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
   }
 
   /* Switch */
@@ -659,8 +741,10 @@
 
 <div class="workspace">
   <div class="phone" id="phone" data-mode="miuix" data-theme="light">
+    <div id="about-bg-host"></div>
     <div class="status-bar"><span>13:50</span><span>5G · 100%</span></div>
     <div class="topbar" id="topbar"></div>
+    <div id="about-hero-host"></div>
     <div class="scroll-area" id="content"></div>
     <div id="nav-host"></div>
     <div id="popup-host"></div>
@@ -673,7 +757,7 @@
       <ul>
         <li><b>Material 3 悬浮底栏固定宽度：</b>点击切换 Material 3 + Floating，连续点击 4 个底部 Tab —— 胶囊宽度固定 <code>332dp</code>，四槽 <code>weight(1f)</code> 纵向等宽排版，零宽度弹跳、文案居中平衡。</li>
         <li><b>首页顶部两张卡片告别“直挺挺纯文字”：</b>把 Overview State 切到 <b>告警 + 未运行 / 需登录 / 已连接</b> —— Root/模块告警改为语义淡色底 + 圆角图标徽章 + 整卡点击跳转（去掉生硬的灰底大按钮）；状态主卡在全部状态下都有柔和渐变底色、图标徽章和清晰视觉重点。</li>
-        <li><b>HyperCeiler 风格关于页（可实操滚动缩放）：</b>切到 <b>About</b> 并在手机框里上下滑动 —— 居中 76dp 图标 + 名称 + 版本胶囊 + 渐变背景会随滚动平滑缩放淡出；下方独立展示 <b>kmou424</b> 作者卡片；原有版本与许可条目完整保留。</li>
+        <li><b>分风格关于页（Miuix 全屏 HyperOS 渐变拖动收缩 / Material 3 卡片式）：</b>切到 <b>About</b> 并切换风格拖动滑动 —— <b>Miuix</b> 为 HyperCeiler 同款全屏 HyperOS 多层流光渐变背景（延伸至状态栏与透明顶栏下，无卡片框），居中 88dp 图标、名称与版本随拖动按阶梯收缩淡出、全屏背景同步淡出，顶栏标题随之浮现；<b>Material 3</b> 保留 Expressive 圆角渐变卡片；下方独立展示 <b>kmou424</b> 作者卡片与原有版本/许可条目。</li>
         <li><b>收拢大按钮，改用顶栏菜单 / 图标 / 长按：</b>切到 <b>Logs / Netcheck / Accounts / Taildrop / Runtime / Peer Detail</b>，点击右上角 <b>··· / 刷新 / + / 下载</b> 即可体验交互菜单；Taildrop 已接收文件改为点击直接打开、右侧分享图标 + 点击/长按菜单。</li>
         <li><b>外观与全项目归类纠偏：</b>切到 <b>Appearance</b> —— <b>颜色模式</b>已改为下拉菜单（可点开选），<b>应用语言</b>已从导航栏分组迁出至独立 <b>语言</b> 分组；Miuix 下无 Monet 主题色块；Runtime 去掉重复的 Taildrop 目录；DNS 与访问控制拆出独立的控制服务器分组。</li>
       </ul>
@@ -880,11 +964,17 @@ function render() {
   const phone = document.getElementById('phone');
   phone.dataset.mode = state.mode;
   phone.dataset.theme = state.theme;
+  const isMiuixAbout = state.screen === 'about' && state.mode === 'miuix';
+  phone.classList.toggle('hyperos-about-mode', isMiuixAbout);
+  document.getElementById('about-bg-host').innerHTML = '';
+  document.getElementById('about-hero-host').innerHTML = '';
   document.getElementById('ov-state-wrap').style.display = state.screen === 'overview' ? 'flex' : 'none';
 
   const topTabs = ['overview', 'peers', 'taildrop', 'settings'];
   const isSub = !topTabs.includes(state.screen);
   const topbar = document.getElementById('topbar');
+  topbar.style.background = '';
+  topbar.style.backdropFilter = '';
 
   let actionsHtml = '';
   if (state.screen === 'overview') actionsHtml = `<button class="topbar-btn" title="${t.appearance}" onclick="nav('appearance')">${ic('theme')}</button>`;
@@ -897,7 +987,7 @@ function render() {
   topbar.className = 'topbar' + (actionsHtml ? ' has-actions' : '');
   const backTarget = state.screen === 'peerdetail' ? 'peers' : (state.screen === 'runtime' ? 'overview' : 'settings');
   topbar.innerHTML = isSub
-    ? `<button class="topbar-btn" onclick="nav('${backTarget}')">${ic('back')}</button><div class="topbar-title sub">${t[state.screen]}</div>${actionsHtml}`
+    ? `<button class="topbar-btn" onclick="nav('${backTarget}')">${ic('back')}</button><div class="topbar-title sub" id="topbar-title-text" style="${isMiuixAbout ? 'opacity:0' : ''}">${t[state.screen]}</div>${actionsHtml}`
     : `<div class="topbar-title">${t[state.screen]}</div>${actionsHtml}`;
 
   const content = document.getElementById('content');
@@ -973,18 +1063,12 @@ function render() {
         <div class="list-row" onclick="nav('runtime')"><span class="row-ic">${ic('daemon')}</span><div class="row-text"><div class="row-title">${t.daemonRow}</div><div class="row-sub mono">${state.ovState==='running'?'v1.104.7 · Running':'Unavailable'}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>`;
   } else if (state.screen === 'about') {
-    content.innerHTML = `
-      <div class="about-hero">
-        <div class="about-hero-inner" id="about-hero-inner">
-          <div class="about-icon-frame">${appIconSvg()}</div>
-          <div class="about-app-name">TailDroid</div>
-          <div class="about-ver-pill mono">v0.1.0 (12)</div>
-        </div>
-      </div>
+    const cardsHtml = `
       <div class="section-label">${t.authorSec}</div>
-      <div class="author-card">
-        <div class="author-avatar">K</div>
-        <div class="row-text"><div class="row-title">kmou424</div><div class="row-sub">${t.authorRole}</div></div>
+      <div class="author-card" style="cursor:pointer" onclick="showToast('https://github.com/kmou424')">
+        <div class="author-avatar"><span>椛</span><img src="https://avatars.githubusercontent.com/kmou424?size=160" alt="椛" loading="lazy" onerror="this.remove()"></div>
+        <div class="row-text"><div class="row-title">椛</div><div class="row-sub mono">Github@kmou424</div></div>
+        <span class="chev">${ic('chevron')}</span>
       </div>
       <div class="section-label">${t.verSec}</div>
       <div class="group">
@@ -999,15 +1083,63 @@ function render() {
         <div class="list-row"><div class="row-text"><div class="row-title">${t.lic3}</div></div><span class="chev">${ic('chevron')}</span></div>
         <div class="list-row"><div class="row-text"><div class="row-title">${t.lic4}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
-      <div style="height:40px"></div>`;
-    content.onscroll = () => {
-      const inner = document.getElementById('about-hero-inner');
-      if (!inner) return;
-      const p = Math.min(1, Math.max(0, content.scrollTop / 160));
-      const s = 1 - 0.18 * p;
-      inner.style.transform = `translateY(${content.scrollTop * 0.22}px) scale(${s})`;
-      inner.style.opacity = String(1 - 0.55 * p);
-    };
+      <div style="height:220px"></div>`;
+    if (isMiuixAbout) {
+      document.getElementById('about-bg-host').innerHTML = `<div class="hyperos-about-bg" id="hyperos-about-bg"></div>`;
+      document.getElementById('about-hero-host').innerHTML = `
+        <div class="hyperos-about-hero" id="hyperos-about-hero">
+          <div class="about-icon-frame" id="hyperos-hero-icon">${appIconSvg()}</div>
+          <div class="about-app-name" id="hyperos-hero-name">TailDroid</div>
+          <div class="about-ver-pill mono" id="hyperos-hero-ver">v0.1.0 (12)</div>
+        </div>`;
+      content.innerHTML = `<div class="hyperos-about-spacer"></div>${cardsHtml}`;
+      content.onscroll = () => {
+        const p = Math.min(1, Math.max(0, content.scrollTop / 260));
+        const bg = document.getElementById('hyperos-about-bg');
+        const hero = document.getElementById('hyperos-about-hero');
+        const hIcon = document.getElementById('hyperos-hero-icon');
+        const hName = document.getElementById('hyperos-hero-name');
+        const hVer = document.getElementById('hyperos-hero-ver');
+        const barTitle = document.getElementById('topbar-title-text');
+        if (!hero) return;
+        const clamp = v => Math.min(1, Math.max(0, v));
+        const vProg = clamp((p - 0.05) / 0.15);
+        const nProg = clamp((p - 0.20) / 0.15);
+        const iProg = clamp((p - 0.35) / 0.15);
+        const titleAlpha = clamp((p - 0.35) / 0.65);
+        if (bg) bg.style.opacity = String(1 - p);
+        hero.style.transform = `translateY(${-28 * p}px)`;
+        hVer.style.opacity = String(1 - vProg);
+        hVer.style.transform = `scale(${1 - 0.08 * vProg})`;
+        hName.style.opacity = String(1 - nProg);
+        hName.style.transform = `scale(${1 - 0.08 * nProg})`;
+        hIcon.style.opacity = String(1 - iProg);
+        hIcon.style.transform = `scale(${1 - 0.10 * iProg})`;
+        if (barTitle) barTitle.style.opacity = String(titleAlpha);
+        topbar.style.background = titleAlpha > 0.02
+          ? (state.theme === 'light' ? `rgba(247,247,249,${(titleAlpha * 0.88).toFixed(2)})` : `rgba(17,18,22,${(titleAlpha * 0.88).toFixed(2)})`)
+          : 'transparent';
+        topbar.style.backdropFilter = titleAlpha > 0.1 ? 'blur(16px)' : 'none';
+      };
+    } else {
+      content.innerHTML = `
+        <div class="about-hero">
+          <div class="about-hero-inner" id="about-hero-inner">
+            <div class="about-icon-frame">${appIconSvg()}</div>
+            <div class="about-app-name">TailDroid</div>
+            <div class="about-ver-pill mono">v0.1.0 (12)</div>
+          </div>
+        </div>
+        ${cardsHtml}`;
+      content.onscroll = () => {
+        const inner = document.getElementById('about-hero-inner');
+        if (!inner) return;
+        const p = Math.min(1, Math.max(0, content.scrollTop / 160));
+        const s = 1 - 0.18 * p;
+        inner.style.transform = `translateY(${content.scrollTop * 0.22}px) scale(${s})`;
+        inner.style.opacity = String(1 - 0.55 * p);
+      };
+    }
   } else if (state.screen === 'logs') {
     content.innerHTML = `
       <div class="filter-strip">
