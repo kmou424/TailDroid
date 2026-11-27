@@ -1,10 +1,98 @@
 # Rooted Android configures DNS through netd instead of /etc/resolv.conf.
 
+diff --git a/cmd/tailscaled/resolver_android.go b/cmd/tailscaled/resolver_android.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/tailscaled/resolver_android.go
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build android
++
++package main
++
++import (
++	"context"
++	"net"
++	"os"
++	"syscall"
++	"time"
++
++	"golang.org/x/sys/unix"
++	"tailscale.com/net/dns"
++	"tailscale.com/net/dnscache"
++	"tailscale.com/tsconst"
++)
++
++// configureAndroidResolver wires Go's pure-Go resolver and Tailscale's
++// dnscache to Android's active upstream nameservers using bypass-marked
++// sockets, falling back to feature/androiddns (dnsproxyd) when direct
++// nameservers are unavailable. This avoids both missing /etc/resolv.conf
++// failures under CGO_ENABLED=0 and re-entrant loops through ts-android-dns.
++func configureAndroidResolver() {
++	fallbackDial := net.DefaultResolver.Dial
++	bypassDialer := &net.Dialer{
++		Timeout: 5 * time.Second,
++		Control: func(network, address string, c syscall.RawConn) error {
++			if os.Getuid() != 0 {
++				return nil
++			}
++			return c.Control(func(fd uintptr) {
++				_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, tsconst.LinuxBypassMarkNum)
++			})
++		},
++	}
++	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
++		if ns := dns.AndroidNameservers(); len(ns) > 0 {
++			target := address
++			if address == "127.0.0.1:53" || address == "[::1]:53" {
++				picked := ns[0]
++				if address == "[::1]:53" && len(ns) > 1 {
++					picked = ns[1]
++				}
++				target = net.JoinHostPort(picked.String(), "53")
++			}
++			return bypassDialer.DialContext(ctx, network, target)
++		}
++		if fallbackDial != nil {
++			return fallbackDial(ctx, network, address)
++		}
++		d := net.Dialer{Timeout: 5 * time.Second}
++		return d.DialContext(ctx, network, address)
++	}
++	net.DefaultResolver.PreferGo = true
++	net.DefaultResolver.Dial = dial
++	dnscache.Get().Forward = net.DefaultResolver
++}
+diff --git a/cmd/tailscaled/resolver_notandroid.go b/cmd/tailscaled/resolver_notandroid.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/tailscaled/resolver_notandroid.go
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !android
++
++package main
++
++func configureAndroidResolver() {}
+diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -208,7 +208,8 @@
+ 		if err := os.Setenv("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts"); err != nil {
+ 			log.Fatal(err)
+ 		}
+ 	}
++	configureAndroidResolver()
+ 	if shouldRunCLI() {
+ 		beCLI()
+ 		return
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 new file mode 100644
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,263 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package dns
@@ -18,6 +106,7 @@ new file mode 100644
 +	"os/exec"
 +	"slices"
 +	"strings"
++	"sync"
 +	"time"
 +
 +	"github.com/coreos/go-iptables/iptables"
@@ -36,6 +125,35 @@ new file mode 100644
 +	androidDNSPrerouting = "ts-android-dnspre"
 +)
 +
++var androidNameserverCache struct {
++	mu      sync.Mutex
++	addrs   []netip.Addr
++	expires time.Time
++}
++
++// AndroidNameservers returns Android's current upstream nameservers with a short
++// cache TTL so Go's pure-Go resolver and dnscache avoid shelling out per lookup.
++func AndroidNameservers() []netip.Addr {
++	now := time.Now()
++	androidNameserverCache.mu.Lock()
++	if now.Before(androidNameserverCache.expires) && len(androidNameserverCache.addrs) > 0 {
++		cached := slices.Clone(androidNameserverCache.addrs)
++		androidNameserverCache.mu.Unlock()
++		return cached
++	}
++	androidNameserverCache.mu.Unlock()
++
++	cfg, err := readAndroidBaseConfig()
++	if err != nil || len(cfg.Nameservers) == 0 {
++		return nil
++	}
++	androidNameserverCache.mu.Lock()
++	androidNameserverCache.addrs = slices.Clone(cfg.Nameservers)
++	androidNameserverCache.expires = time.Now().Add(5 * time.Second)
++	androidNameserverCache.mu.Unlock()
++	return cfg.Nameservers
++}
++
 +type androidManager struct {
 +	logf        logger.Logf
 +	tun         string
@@ -50,6 +168,17 @@ new file mode 100644
 +func (*androidManager) SupportsSplitDNS() bool { return false }
 +
 +func (*androidManager) GetBaseConfig() (OSConfig, error) {
++	cfg, err := readAndroidBaseConfig()
++	if err == nil && len(cfg.Nameservers) > 0 {
++		androidNameserverCache.mu.Lock()
++		androidNameserverCache.addrs = slices.Clone(cfg.Nameservers)
++		androidNameserverCache.expires = time.Now().Add(5 * time.Second)
++		androidNameserverCache.mu.Unlock()
++	}
++	return cfg, err
++}
++
++func readAndroidBaseConfig() (OSConfig, error) {
 +	if config, err := resolvconffile.ParseFile(resolvConf); err == nil && len(config.Nameservers) > 0 {
 +		return OSConfig{Nameservers: config.Nameservers, SearchDomains: config.SearchDomains}, nil
 +	}

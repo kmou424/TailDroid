@@ -275,13 +275,14 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  	if forceIPCommand() {
  		return true
  	}
-@@ -343,7 +349,11 @@
+@@ -343,7 +349,12 @@
  // about the priority number. We could just do this in response to any netlink
  // change. Filtering by known priority ranges cuts back on some logspam.
  func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
 -	if int(priority) < r.ipPolicyPrefBase || int(priority) >= (r.ipPolicyPrefBase+100) {
 +	if runtime.GOOS == "android" {
-+		if priority != androidTailnetPriority && (priority < androidForwardPriority || priority > androidFallbackPriority) {
++		if priority != androidTailnetPriority && priority != androidForwardPriority &&
++			priority != androidExitPriority && priority != androidFallbackPriority {
 +			return
 +		}
 +	} else if int(priority) < r.ipPolicyPrefBase || int(priority) >= (r.ipPolicyPrefBase+100) {
@@ -347,16 +348,17 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  	}
  
  	// Remove the rule to drop off-tailnet CGNAT traffic, if needed.
-@@ -1655,10 +1691,94 @@
+@@ -1655,10 +1692,119 @@
  	return baseIPRules
  }
  
 +const (
-+	androidTailnetPriority     = 12500 // before netd's VPN rules
-+	androidForwardPriority     = 13001 // main-table downstream routes after the VPN
-+	androidExitPriority        = 13002 // current physical network for forwarded packets
-+	androidFallbackPriority    = 13003 // table 52 when no VPN rule matched
-+	androidNetdDefaultPriority = 22000
++	androidTailnetPriority           = 12500 // before netd's VPN rules
++	androidForwardPriority           = 13001 // main-table downstream routes after the VPN
++	androidExitPriority              = 13002 // current physical network for forwarded packets
++	androidFallbackPriority          = 18500 // after explicit/oif rules (13k–17k), before implicit/default (19k–31k)
++	androidNetdDefaultPriorityLegacy = 22000 // Android 10–13 RULE_PRIORITY_DEFAULT_NETWORK
++	androidNetdDefaultPriorityV14    = 31000 // Android 14–17 RULE_PRIORITY_DEFAULT_NETWORK
 +)
 +
 +func androidIPRules(family addrFamily) []*netlink.Rule {
@@ -387,6 +389,36 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 +	return rule
 +}
 +
++func androidDefaultNetdTable(rules []netlink.Rule) int {
++	// netd's default rule selects the physical table without traversing table 52.
++	// Android 14–17 place it at 31000; Android 10–13 placed it at 22000.
++	bestPrio := -1
++	bestTable := 0
++	legacyTable := 0
++	for _, rule := range rules {
++		if rule.Table <= 0 || rule.Table == tailscaleRouteTable.Num || rule.Table == mainRouteTable.Num {
++			continue
++		}
++		if rule.Priority == androidNetdDefaultPriorityV14 {
++			return rule.Table
++		}
++		if rule.Priority >= 20000 && rule.Priority < 32000 &&
++			rule.IifName == "lo" && rule.Mark == 0 && rule.Mask == 0xffff {
++			if rule.Priority > bestPrio {
++				bestPrio = rule.Priority
++				bestTable = rule.Table
++			}
++		}
++		if rule.Priority == androidNetdDefaultPriorityLegacy && legacyTable == 0 {
++			legacyTable = rule.Table
++		}
++	}
++	if bestTable > 0 {
++		return bestTable
++	}
++	return legacyTable
++}
++
 +func syncAndroidExitRule(family addrFamily, enable bool) error {
 +	rules, err := netlink.RuleList(family.netlinkInt())
 +	if err != nil {
@@ -394,13 +426,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 +	}
 +	table := 0
 +	if enable {
-+		// netd's default rule selects the physical table without traversing table 52.
-+		for _, rule := range rules {
-+			if rule.Priority == androidNetdDefaultPriority && rule.Table > 0 {
-+				table = rule.Table
-+				break
-+			}
-+		}
++		table = androidDefaultNetdTable(rules)
 +	}
 +	found := false
 +	for _, rule := range rules {
