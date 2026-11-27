@@ -1,6 +1,7 @@
 package moe.kmou424.taildroid.ui.component.miuix
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
@@ -58,6 +60,7 @@ fun MiuixPageScaffold(
     refresh: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     overlay: @Composable () -> Unit = {},
+    itemSpacing: Dp = TaildroidDesignTokens.MiuixGutter,
     content: LazyListScope.() -> Unit,
 ) {
     val scroll = MiuixScrollBehavior()
@@ -93,6 +96,8 @@ fun MiuixPageScaffold(
                         title = title,
                         expandable = back == null,
                         scrollBehavior = scroll,
+                        navigationIconPadding = 12.dp,
+                        actionIconPadding = 12.dp,
                         navigationIcon = {
                             if (back != null) {
                                 IconButton(onClick = back) {
@@ -135,9 +140,7 @@ fun MiuixPageScaffold(
                     state = list,
                     modifier = if (refresh == null) modifier.nestedScroll(scroll.nestedScrollConnection) else modifier,
                     contentPadding = padding,
-                    verticalArrangement =
-                        androidx.compose.foundation.layout.Arrangement
-                            .spacedBy(gutter),
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
                     overscrollEffect = null,
                     content = content,
                 )

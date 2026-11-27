@@ -4,11 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -18,6 +21,7 @@ import moe.kmou424.taildroid.ui.component.miuix.MiuixLink
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSheet
+import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -29,6 +33,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.File
 import top.yukonga.miuix.kmp.icon.extended.Folder
+import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
@@ -59,7 +64,7 @@ fun TaildropMiuix(
         }
         item {
             Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         actions.pick,
                         Modifier.fillMaxWidth(),
@@ -67,14 +72,24 @@ fun TaildropMiuix(
                         minHeight = 48.dp,
                         cornerRadius = ButtonDefaults.CornerRadius,
                         colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) { Text(stringResource(R.string.pick_files)) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(MiuixTaildroidIcons.UploadArrow, null, Modifier.size(18.dp))
+                            Text(stringResource(R.string.pick_files))
+                        }
+                    }
                     Button(
                         actions.receive,
                         Modifier.fillMaxWidth(),
                         enabled = state.receiveEnabled && !state.busy,
                         minHeight = 48.dp,
                         cornerRadius = ButtonDefaults.CornerRadius,
-                    ) { Text(stringResource(R.string.receive_waiting)) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(MiuixTaildroidIcons.DownloadArrow, null, Modifier.size(18.dp))
+                            Text(stringResource(R.string.receive_waiting))
+                        }
+                    }
                 }
             }
         }
@@ -86,6 +101,7 @@ fun TaildropMiuix(
                     onCheckedChange = actions.setAutoReceive,
                     title = stringResource(R.string.auto_receive),
                     summary = stringResource(R.string.auto_receive_hint),
+                    startAction = { Icon(MiuixIcons.Refresh, null) },
                     enabled = state.autoReceiveSupported && !state.busy,
                 )
                 ArrowPreference(
@@ -98,7 +114,11 @@ fun TaildropMiuix(
             }
         }
         item { SmallTitle(stringResource(R.string.received_files)) }
-        if (state.files.isEmpty()) item { Text(stringResource(R.string.no_received_files)) }
+        if (state.files.isEmpty()) {
+            item {
+                Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) { Text(stringResource(R.string.no_received_files)) }
+            }
+        }
         if (state.files.isNotEmpty()) {
             item {
                 MiuixSettingGroup {

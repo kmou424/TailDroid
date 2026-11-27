@@ -15,7 +15,7 @@ This document is the authoritative project-level UI/UX design system for the `Ta
 
 ## 2. Dependency Alignment & Runtime Safety Contract
 
-The [version catalog](../../gradle/libs.versions.toml) pins the compatible Compose, stable Material 3 Expressive, MaterialKolor, and HyperOS 4 Miuix releases. The [Android manifest](../../app/src/main/AndroidManifest.xml) overrides the Miuix blur library's minimum API; `supportsMiuixGlass()` gates glass components at API 33, with native non-glass Miuix components on API 31–32.
+The [version catalog](../../gradle/libs.versions.toml) pins compatible Compose, Material 3 Expressive, and HyperOS 4 Miuix releases. Material 3 generates Tonal Spot seed schemes directly with `com.materialkolor:material-color-utilities` 6.0.0 (`SPEC_2025`); the separate `material-kolor` wrapper is absent from the runtime classpath. The [Android manifest](../../app/src/main/AndroidManifest.xml) overrides the Miuix blur library's minimum API; `supportsMiuixGlass()` gates glass components at API 33, with native non-glass Miuix components on API 31–32.
 
 ### Zero Cross-Toolkit Contamination (`ToolkitIsolationTest`)
 
@@ -27,12 +27,12 @@ A JVM unit test (`ToolkitIsolationTest`) enforces source-level toolkit boundarie
 
 ## 3. Adaptive Launcher Icon & System Glyphs
 
-The `TailDroid` emblem is a **3×3 Mesh Constellation** inside Android's `66dp` Adaptive Icon safe zone (`108dp` viewport): the top row and center column illuminate as a crisp geometric **`T`** joined by rounded capsule bridges, flanked by softer translucent peer nodes representing a Tailscale mesh network.
+The `TailDroid` emblem is a **3×3 Mesh Constellation** centered in the Adaptive Icon's `72dp` visible window (`18..90` on the `108dp` layer). Its full silhouette fits inside the central `66dp` safe circle: the top row and center column illuminate as a geometric **`T`**, flanked by softer peer nodes representing a Tailscale mesh network.
 
 - `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` & `ic_launcher_round.xml`:
-  - `<background android:drawable="@drawable/ic_launcher_background" />` — Deep midnight-to-royal-indigo gradient (`#141F42` → `#2743A6` → `#4C6EF5`) with subtle top-right ambient cyan highlight (`#38BDF8` at 16% alpha).
-  - `<foreground android:drawable="@drawable/ic_launcher_foreground" />` — Pure white `#FFFFFF` active `T` bridges (`strokeWidth=5.5`, rounded caps) and nodes (`r=7.5`) at `(34,36)`, `(54,36)`, `(74,36)`, `(54,56)`, `(54,76)`, flanked by translucent ice-blue (`#93C5FD`) passive mesh nodes (`r=6.5`, 42%/28% alpha) and subtle horizontal link lines.
-  - `<monochrome android:drawable="@drawable/ic_launcher_monochrome" />` — Single-color Android 13+ themed icon preserving the exact active/passive hierarchy through opacity tiers (`1.0` vs `0.38`/`0.28`).
+  - [`ic_launcher_background`](../../app/src/main/res/drawable/ic_launcher_background.xml) — Midnight-to-royal-indigo gradient across the visible window, with a cyan highlight near its upper-right corner.
+  - [`ic_launcher_foreground`](../../app/src/main/res/drawable/ic_launcher_foreground.xml) — White active nodes and rounded bridges with translucent ice-blue peer nodes and horizontal links.
+  - [`ic_launcher_monochrome`](../../app/src/main/res/drawable/ic_launcher_monochrome.xml) — Android 13+ themed icon using the same geometry and opacity to distinguish active and passive nodes.
 - `app/src/main/res/drawable/ic_qs_taildroid.xml` (`24×24`): High-contrast monochrome 3×3 mesh `T` glyph used for `TailscaleTileService` (Quick Settings tile) and `TaildropTransferService` foreground notifications.
 - `AndroidManifest.xml` references `android:icon="@mipmap/ic_launcher"`, `android:roundIcon="@mipmap/ic_launcher_round"`, and `android:icon="@drawable/ic_qs_taildroid"` on `TailscaleTileService`.
 
@@ -55,6 +55,8 @@ The `TailDroid` emblem is a **3×3 Mesh Constellation** inside Android's `66dp` 
 
 ### WCAG AA Verified Semantic Status Tones (`>= 4.5:1`, tested by `TaildroidContrastTest`)
 
+Both renderers show a foreground-colored dot before each `StatusTag` label.
+
 | `StatusTone` | Light (`fg` on `bg`) | Dark (`fg` on `bg`) | Semantic Meaning |
 | --- | --- | --- | --- |
 | `POSITIVE` | `#0E4F28` on `#D8F5E2` | `#A6F4C5` on `#143524` | Connected, Direct P2P, Daemon Running, Healthy |
@@ -70,7 +72,9 @@ Persisted in Jetpack DataStore (`appearance`):
 - `uiMode`: `Miuix("miuix")` | `Material("material")` (first-launch default: `Miuix` when `ro.miui.ui.version.name` is non-empty, otherwise `Material`)
 - `floatingBottomBar`: `Boolean` (default **`true`**) — controls floating vs docked bottom navigation across **both** themes
 - `colorMode`: `System` | `Light` | `Dark` | `Amoled`
-- `keyColor`: `0` (Dynamic Wallpaper / Monet) or curated seed palette (`#3B5BDB` Indigo default, `#007D68` Teal, `#0284C7` Ocean, `#8D4386` Orchid, `#B45116` Terracotta)
+- `keyColor` (Material 3 only): `0` follows Android's wallpaper colors; other choices use the curated `AppThemeSettings.seeds` palette. Both sources receive the same pure-black AMOLED surface overrides.
+
+Miuix uses fixed HyperOS Light, Dark, and AMOLED palettes without Monet. Light cards are brighter than the page, and AMOLED uses a pure-black page with raised card surfaces. `TaildroidContrastTest` verifies WCAG AA (`≥ 4.5:1`) for Miuix primary and secondary buttons, their disabled states, and card text, plus key foreground/background roles across all Material 3 seeds and color modes.
 
 The language selection uses Android's locale storage described below.
 
@@ -78,7 +82,7 @@ The language selection uses Android's locale storage described below.
 
 | Pattern | `UiMode.Miuix` (`compose-miuix-ui/miuix`) | `UiMode.Material` (Material 3 Expressive) |
 | --- | --- | --- |
-| **Theme Wrapper** | `MiuixTheme(ThemeController)` + `GlassDefaults.style(dark)` on API 33+ | `MaterialExpressiveTheme(colorScheme = animateColorScheme(...), motionScheme = MotionScheme.expressive())` |
+| **Theme Wrapper** | `MiuixTheme(ThemeController)` + `GlassDefaults.style(dark)` on API 33+ | `MaterialExpressiveTheme(colorScheme = …, motionScheme = MotionScheme.expressive())` |
 | **Top App Bar** | `GlassTopAppBar(expandable = true, progressiveBlur = true)` on API 33+; `TopAppBar` on API 31–32; wired to `MiuixScrollBehavior` | `LargeFlexibleTopAppBar` (top-level tabs) / `TopAppBar` (drill-down) with `TopAppBarDefaults.exitUntilCollapsedScrollBehavior()` |
 | **Pull to Refresh** | Miuix `PullToRefresh(topAppBarScrollBehavior = scroll)` + `overScrollVertical()` + `scrollEndHaptic()` | M3 `PullToRefreshBox` with custom `Indicator` offset by `innerPadding.calculateTopPadding()` |
 | **Bottom Navigation (`floatingBottomBar = true`, default)** | API 33+: centered `GlassNavigationBar` capsule (`widthIn(max = 320.dp)`, `24.dp` horizontal inset, `10.dp` bottom gap) over opaque `layerBackdrop`. API 31–32: `FloatingNavigationBar` + `FloatingNavigationBarItem` (`FloatingNavigationBarDefaults`) | Official M3 Expressive **`HorizontalFloatingToolbar`** (`expanded = true`, `CircleShape` pill container floating `16.dp` above navigation bar insets, `FloatingToolbarDefaults.standardFloatingToolbarColors()`, hosting 4 destination pill toggles with Filled/Outlined icons and `secondaryContainer` active pill) |
@@ -92,23 +96,24 @@ The language selection uses Android's locale storage described below.
 
 ## 6. Verified Icon Mapping
 
-| Slot | `UiMode.Miuix` (`MiuixIcons.*`) | `UiMode.Material` (`Icons.*`) |
+| Slot | `UiMode.Miuix` | `UiMode.Material` (`Icons.*`) |
 | --- | --- | --- |
-| Tab: Overview | `MiuixIcons.Home` | `Icons.Filled.Home` / `Icons.Outlined.Home` |
-| Tab: Peers | `MiuixIcons.MindMap` | `Icons.Filled.Hub` / `Icons.Outlined.Hub` |
+| Tab: Overview | `MiuixTaildroidIcons.Home` | `Icons.Filled.Home` / `Icons.Outlined.Home` |
+| Tab: Peers | `MiuixTaildroidIcons.MeshNodes` | `Icons.Filled.Hub` / `Icons.Outlined.Hub` |
 | Tab: Taildrop | `MiuixIcons.Send` | `Icons.Filled.SwapVert` / `Icons.Outlined.SwapVert` |
 | Tab: Settings | `MiuixIcons.Settings` | `Icons.Filled.Settings` / `Icons.Outlined.Settings` |
-| Topbar Appearance | `MiuixIcons.Theme` | `Icons.Outlined.Palette` |
-| Exit Node | `MiuixIcons.Location` | `Icons.Rounded.Public` |
-| Network Path / Netcheck | `MiuixIcons.CloudFill` | `Icons.Rounded.Bolt` |
-| Daemon & Runtime | `MiuixIcons.Tasks` | `Icons.Rounded.Memory` |
-| Standby / Wake Seam | `MiuixIcons.Alarm` | `Icons.Rounded.Bedtime` |
-| Accounts | `MiuixIcons.ContactsCircle` | `Icons.Rounded.ManageAccounts` |
-| Subnets / Routing | `MiuixIcons.Link` | `Icons.Rounded.Route` |
-| Logs | `MiuixIcons.File` | `Icons.Rounded.Terminal` |
+| Topbar Appearance | `MiuixTaildroidIcons.Palette` | `Icons.Outlined.Palette` |
+| Exit Node | `MiuixTaildroidIcons.Globe` | `Icons.Rounded.Public` |
+| Network Path / Netcheck | `MiuixTaildroidIcons.Bolt` | `Icons.Rounded.Bolt` |
+| Daemon & Runtime | `MiuixTaildroidIcons.Chip` | `Icons.Rounded.Memory` |
+| Session Traffic / Standby | `MiuixTaildroidIcons.Traffic` / `Standby` | `Icons.Rounded.SwapVert` / `Nightlight` |
+| Accounts | `MiuixTaildroidIcons.AccountCircle` | `Icons.Rounded.ManageAccounts` |
+| Subnets / Routing | `MiuixTaildroidIcons.Route` | `Icons.Rounded.Route` |
+| Network & Access | `MiuixTaildroidIcons.Shield` | `Icons.Rounded.Shield` |
+| Logs | `MiuixTaildroidIcons.Terminal` | `Icons.Rounded.Terminal` |
 | Language | `MiuixIcons.Translate` | `Icons.Rounded.Translate` |
 | About | `MiuixIcons.Info` | `Icons.Rounded.Info` |
-| Device OS (Android / Desktop / Server) | `MiuixIcons.Phone` / `ScreenMirroring` / `CloudFill` | `Icons.Rounded.Smartphone` / `Laptop` / `Dns` |
+| Device OS (Mobile / Desktop / Server) | `MiuixIcons.Phone` / `MiuixTaildroidIcons.Laptop` / `MiuixTaildroidIcons.ServerRack` | `Icons.Rounded.Smartphone` / `Laptop` / `Dns` |
 
 ## 7. Multi-Language (i18n) Architecture
 

@@ -2,9 +2,11 @@ package moe.kmou424.taildroid.ui.screen.about
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -26,5 +28,5 @@ internal fun AboutIcon() {
         remember(resources, configuration, theme, pixels) {
             resources.getDrawable(R.mipmap.ic_launcher, theme).toBitmap(pixels, pixels).asImageBitmap()
         }
-    Image(icon, stringResource(R.string.app_name), Modifier.size(iconSize))
+    Image(icon, stringResource(R.string.app_name), Modifier.size(iconSize).clip(RoundedCornerShape(16.dp)))
 }

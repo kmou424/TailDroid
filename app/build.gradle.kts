@@ -134,7 +134,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.material3)
     implementation(libs.material.icons)
-    implementation(libs.materialkolor)
+    implementation(libs.material.color.utilities)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

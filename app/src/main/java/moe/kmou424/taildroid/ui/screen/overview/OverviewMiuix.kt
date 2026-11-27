@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,11 +24,15 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
+import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
+import moe.kmou424.taildroid.ui.component.miuix.supportsMiuixGlass
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.theme.ColorMode
+import moe.kmou424.taildroid.ui.theme.ContrastPair
+import moe.kmou424.taildroid.ui.theme.LocalTaildroidColorMode
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.StatusTone
-import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -37,16 +42,11 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.CloudFill
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Link
-import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.MindMap
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.Tasks
-import top.yukonga.miuix.kmp.icon.extended.Theme
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -61,7 +61,22 @@ fun OverviewMiuix(
         title = stringResource(R.string.overview),
         refreshing = state.runtime.refreshing,
         refresh = actions.refresh,
-        actions = { IconButton(onClick = actions.appearance) { Icon(MiuixIcons.Theme, stringResource(R.string.appearance)) } },
+        actions = {
+            val icon: @Composable () -> Unit = { Icon(MiuixTaildroidIcons.Palette, stringResource(R.string.appearance)) }
+            if (supportsMiuixGlass()) {
+                GlassIconButton(onClick = actions.appearance, content = icon)
+            } else {
+                val colors = MiuixTheme.colorScheme
+                IconButton(
+                    onClick = actions.appearance,
+                    backgroundColor = colors.onSurface.copy(alpha = 0.07f),
+                    cornerRadius = 24.dp,
+                    minWidth = 48.dp,
+                    minHeight = 48.dp,
+                    content = icon,
+                )
+            }
+        },
         overlay = {
             if (confirm) ConfirmDialog(install, stringResource(R.string.confirm_install), install, actions.dismissInstall, actions.install)
         },
@@ -87,22 +102,29 @@ fun OverviewMiuix(
         item {
             val peers = state.runtime.peers
             val ips = state.self?.ips.orEmpty()
-            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 18.dp, insideMargin = PaddingValues(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SummaryMiuix(
-                        MiuixIcons.Link,
+                        MiuixTaildroidIcons.IpStack,
                         stringResource(R.string.tailscale_ip),
                         ips.joinToString("\n").ifEmpty { stringResource(R.string.unavailable) },
                         action = if (ips.isEmpty()) null else ({ actions.copy(ips.joinToString("\n")) }),
                         copy = true,
+                        monospace = true,
                     )
                     SummaryMiuix(
-                        MiuixIcons.MindMap,
+                        MiuixTaildroidIcons.MeshNodes,
                         stringResource(R.string.online_peers),
                         stringResource(R.string.online_ratio, peers.count { it.online }, peers.size),
                         actions.peers,
+                        monospace = true,
                     )
-                    SummaryMiuix(MiuixIcons.Location, stringResource(R.string.exit_node), exitNodeSummary(state.runtime), actions.exitNode)
+                    SummaryMiuix(
+                        MiuixTaildroidIcons.Globe,
+                        stringResource(R.string.exit_node),
+                        exitNodeSummary(state.runtime),
+                        actions.exitNode,
+                    )
                 }
             }
         }
@@ -112,13 +134,13 @@ fun OverviewMiuix(
                 ArrowPreference(
                     stringResource(R.string.network_path),
                     summary = networkPath(state),
-                    startAction = { Icon(MiuixIcons.CloudFill, null) },
+                    startAction = { Icon(MiuixTaildroidIcons.Bolt, null) },
                     onClick = actions.netcheck,
                 )
                 ArrowPreference(
                     stringResource(R.string.runtime),
                     summary = daemonSummary(state.runtime),
-                    startAction = { Icon(MiuixIcons.Tasks, null) },
+                    startAction = { Icon(MiuixTaildroidIcons.Chip, null) },
                     onClick = actions.runtime,
                 )
             }
@@ -133,19 +155,33 @@ private fun SummaryMiuix(
     value: String,
     action: (() -> Unit)?,
     copy: Boolean = false,
+    monospace: Boolean = false,
 ) {
+    val colors = MiuixTheme.colorScheme
     val modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Row(
         if (action == null) modifier else modifier.clickable(onClick = action),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(24.dp))
+        Icon(icon, null, Modifier.size(24.dp), tint = colors.onSurface.copy(alpha = 0.82f))
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(value, style = MiuixTheme.textStyles.body2.merge(TaildroidDesignTokens.Numerals))
+            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                value,
+                color = colors.onSurfaceVariantSummary,
+                fontSize = 13.sp,
+                fontFamily = if (monospace) FontFamily.Monospace else null,
+            )
         }
-        if (copy && action != null) Icon(MiuixIcons.Copy, stringResource(R.string.copy), Modifier.size(20.dp))
+        if (action != null) {
+            Icon(
+                if (copy) MiuixIcons.Copy else MiuixIcons.ChevronForward,
+                if (copy) stringResource(R.string.copy) else null,
+                Modifier.size(20.dp),
+                tint = colors.onSurfaceVariantSummary,
+            )
+        }
     }
 }
 
@@ -156,9 +192,25 @@ private fun StatusCardMiuix(
 ) {
     val running = state.backend == "Running"
     val dark = LocalTaildroidDarkTheme.current
+    val amoled = LocalTaildroidColorMode.current == ColorMode.Amoled
     val colors = MiuixTheme.colorScheme
-    val container = if (running) Color(if (dark) 0xFF1A3825 else 0xFFDFFAE4) else colors.surfaceContainer
+    val container =
+        when {
+            !running -> colors.surfaceContainer
+            amoled -> Color(0xFF132C1D)
+            dark -> Color(0xFF1A3825)
+            else -> Color(0xFFDFFAE4)
+        }
     val foreground = if (running) Color(if (dark) 0xFFD7F9E2 else 0xFF0F3D20) else colors.onSurfaceContainer
+    val summary = if (running) Color(if (dark) 0xFF8DD1A6 else 0xFF2D6641) else colors.onSurfaceVariantSummary
+    val buttonColors = ButtonDefaults.buttonColorsPrimary()
+    val powerColors =
+        if (running) {
+            val pair = runningStatusButtonColors(dark)
+            buttonColors.copy(color = Color(pair.background), contentColor = Color(pair.foreground))
+        } else {
+            buttonColors
+        }
     Card(
         Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(18.dp),
@@ -168,30 +220,41 @@ private fun StatusCardMiuix(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val icon =
-                    if (running) {
-                        MiuixIcons.Ok
-                    } else if (state.needsLogin) {
-                        MiuixIcons.Lock
-                    } else {
-                        MiuixIcons.CloudFill
+                    when {
+                        running -> MiuixTaildroidIcons.CheckCircle
+                        state.needsLogin -> MiuixIcons.Lock
+                        else -> MiuixTaildroidIcons.CloudOff
                     }
                 Icon(icon, null, Modifier.size(30.dp), tint = foreground)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(state.title), color = foreground, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    state.self?.dnsName?.trimEnd('.')?.takeIf(String::isNotBlank)?.let {
-                        Text(it, color = foreground, style = MiuixTheme.textStyles.body2)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            stringResource(state.title),
+                            Modifier.weight(1f),
+                            color = foreground,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        StatusTagMiuix(state.path.label.resolve(), state.path.tone)
                     }
-                    StatusTagMiuix(state.path.label.resolve(), state.path.tone)
+                    state.self?.dnsName?.trimEnd('.')?.takeIf(String::isNotBlank)?.let {
+                        Text(it, color = summary, style = MiuixTheme.textStyles.body2, fontFamily = FontFamily.Monospace)
+                    }
                 }
             }
             Button(
                 actions.power,
                 Modifier.fillMaxWidth(),
                 enabled = state.powerEnabled,
-                cornerRadius = ButtonDefaults.CornerRadius,
-                minHeight = 48.dp,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(stringResource(state.powerLabel)) }
+                cornerRadius = 16.dp,
+                minHeight = 46.dp,
+                colors = powerColors,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(MiuixTaildroidIcons.Power, null, Modifier.size(18.dp))
+                    Text(stringResource(state.powerLabel))
+                }
+            }
             state.authUrl?.let { auth ->
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(stringResource(R.string.open_auth), { actions.open(auth) })
@@ -201,3 +264,10 @@ private fun StatusCardMiuix(
         }
     }
 }
+
+internal fun runningStatusButtonColors(dark: Boolean): ContrastPair =
+    if (dark) {
+        ContrastPair(foreground = 0xFF072110.toInt(), background = 0xFF4ADE80.toInt())
+    } else {
+        ContrastPair(foreground = 0xFFFFFFFF.toInt(), background = 0xFF148040.toInt())
+    }

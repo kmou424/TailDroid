@@ -26,17 +26,34 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import moe.kmou424.taildroid.ui.theme.ColorMode
+import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.UiMode
 
 @Composable
 internal fun StyleWireframe(
     mode: UiMode,
     floating: Boolean,
-    background: Color,
-    primary: Color,
-    row: Color,
+    colorMode: ColorMode,
 ) {
     val material = mode == UiMode.Material
+    val dark = LocalTaildroidDarkTheme.current
+    val amoled = colorMode == ColorMode.Amoled
+    val (background, header, row) =
+        if (material) {
+            when {
+                amoled -> Triple(Color.Black, Color(0xFF223269), Color(0xFF161820))
+                dark -> Triple(Color(0xFF121318), Color(0xFF25387A), Color(0xFF282B38))
+                else -> Triple(Color(0xFFF9F9FF), Color(0xFFDCE2FF), Color(0xFFE8EAF5))
+            }
+        } else {
+            when {
+                amoled -> Triple(Color.Black, Color(0xFF132C1D), Color(0xFF14151A))
+                dark -> Triple(Color(0xFF111216), Color(0xFF1A3825), Color(0xFF1D1F26))
+                else -> Triple(Color(0xFFF7F7F7), Color(0xFFDFFAE4), Color.White)
+            }
+        }
+    val detail = if (dark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.14f)
     Column(
         Modifier
             .fillMaxWidth()
@@ -46,12 +63,36 @@ internal fun StyleWireframe(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.fillMaxWidth().height(22.dp).background(primary, RoundedCornerShape(if (material) 12.dp else 7.dp)))
-        Column(verticalArrangement = Arrangement.spacedBy(if (material) 2.dp else 4.dp)) {
-            val top = if (material) RoundedCornerShape(7.dp, 7.dp, 2.dp, 2.dp) else RoundedCornerShape(4.dp)
-            val bottom = if (material) RoundedCornerShape(2.dp, 2.dp, 7.dp, 7.dp) else RoundedCornerShape(4.dp)
-            Box(Modifier.fillMaxWidth().height(9.dp).background(row, top))
-            Box(Modifier.fillMaxWidth().height(9.dp).background(row, bottom))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(
+                    22.dp,
+                ).background(header, RoundedCornerShape(if (material) 12.dp else 7.dp))
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(6.dp).background(detail, CircleShape))
+            Box(Modifier.fillMaxWidth(0.48f).height(3.dp).background(detail, CircleShape))
+        }
+        if (material) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(Modifier.fillMaxWidth().height(9.dp).background(row, RoundedCornerShape(7.dp, 7.dp, 2.dp, 2.dp)))
+                Box(Modifier.fillMaxWidth().height(9.dp).background(row, RoundedCornerShape(2.dp, 2.dp, 7.dp, 7.dp)))
+            }
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .background(row, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp),
+                verticalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                Box(Modifier.fillMaxWidth(0.42f).height(2.dp).background(detail, CircleShape))
+                Box(Modifier.fillMaxWidth(0.62f).height(2.dp).background(detail, CircleShape))
+            }
         }
         Box(
             Modifier

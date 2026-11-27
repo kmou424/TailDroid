@@ -4,16 +4,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -23,6 +28,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -79,15 +85,30 @@ fun TaildropMaterial(
         }
         item {
             TonalCard {
-                Button(actions.pick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = state.receiveEnabled, shape = CircleShape) {
-                    Text(stringResource(R.string.pick_files))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        actions.pick,
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        enabled = state.receiveEnabled,
+                        shape = CircleShape,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Upload, null, Modifier.size(18.dp))
+                            Text(stringResource(R.string.pick_files))
+                        }
+                    }
+                    FilledTonalButton(
+                        actions.receive,
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        enabled = state.receiveEnabled && !state.busy,
+                        shape = CircleShape,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                            Text(stringResource(R.string.receive_waiting))
+                        }
+                    }
                 }
-                FilledTonalButton(
-                    actions.receive,
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    enabled = state.receiveEnabled && !state.busy,
-                    shape = CircleShape,
-                ) { Text(stringResource(R.string.receive_waiting)) }
             }
         }
         item {
@@ -98,6 +119,7 @@ fun TaildropMaterial(
                         ExpressiveRow(
                             0,
                             2,
+                            leading = { Icon(Icons.Rounded.Sync, null) },
                             supporting = { Text(stringResource(R.string.auto_receive_hint)) },
                             trailing = {
                                 ExpressiveSwitch(
@@ -121,7 +143,7 @@ fun TaildropMaterial(
             }
         }
         item { Text(stringResource(R.string.received_files), style = MaterialTheme.typography.titleLarge) }
-        if (state.files.isEmpty()) item { Text(stringResource(R.string.no_received_files)) }
+        if (state.files.isEmpty()) item { TonalCard { Text(stringResource(R.string.no_received_files)) } }
         if (state.files.isNotEmpty()) {
             item {
                 SegmentedList(state.files.size) { index ->

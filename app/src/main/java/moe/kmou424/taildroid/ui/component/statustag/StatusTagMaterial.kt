@@ -1,11 +1,17 @@
 package moe.kmou424.taildroid.ui.component.statustag
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -19,7 +25,15 @@ fun StatusTagMaterial(
     tone: StatusTone,
 ) {
     val pair = TaildroidDesignTokens.colors(tone, LocalTaildroidDarkTheme.current)
-    Surface(shape = CircleShape, color = Color(pair.background), contentColor = Color(pair.foreground)) {
-        Text(label, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+    val foreground = Color(pair.foreground)
+    Surface(shape = CircleShape, color = Color(pair.background), contentColor = foreground) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.size(6.5.dp).background(foreground, CircleShape))
+            Text(label, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }

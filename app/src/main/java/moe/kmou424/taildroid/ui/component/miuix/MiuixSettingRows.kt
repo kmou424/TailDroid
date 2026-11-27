@@ -53,8 +53,9 @@ fun MiuixToggle(
     checked: Boolean,
     change: (Boolean) -> Unit,
     enabled: Boolean = true,
+    summary: String? = null,
 ) {
-    SwitchPreference(checked = checked, onCheckedChange = change, title = title, enabled = enabled)
+    SwitchPreference(checked = checked, onCheckedChange = change, title = title, enabled = enabled, summary = summary)
 }
 
 @Composable
@@ -62,6 +63,7 @@ fun MiuixChoice(
     title: String,
     items: List<String>,
     selected: Int,
+    leading: @Composable (() -> Unit)? = null,
     change: (Int) -> Unit,
 ) {
     if (supportsMiuixGlass()) {
@@ -70,10 +72,17 @@ fun MiuixChoice(
             items = items,
             selectedIndex = selected,
             title = title,
+            startAction = leading,
             backdrop = LocalPageBackdrop.current,
         )
     } else {
-        WindowDropdownPreference(items = items, selectedIndex = selected, title = title, onSelectedIndexChange = change)
+        WindowDropdownPreference(
+            items = items,
+            selectedIndex = selected,
+            title = title,
+            startAction = leading,
+            onSelectedIndexChange = change,
+        )
     }
 }
 

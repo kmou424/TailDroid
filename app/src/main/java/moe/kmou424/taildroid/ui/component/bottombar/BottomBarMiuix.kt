@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.miuix.supportsMiuixGlass
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidGlass
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
@@ -21,8 +22,6 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.MindMap
 import top.yukonga.miuix.kmp.icon.extended.Send
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -30,8 +29,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 private fun Tab.miuixIcon() =
     when (this) {
-        Tab.Overview -> MiuixIcons.Home
-        Tab.Peers -> MiuixIcons.MindMap
+        Tab.Overview -> MiuixTaildroidIcons.Home
+        Tab.Peers -> MiuixTaildroidIcons.MeshNodes
         Tab.Taildrop -> MiuixIcons.Send
         Tab.Settings -> MiuixIcons.Settings
     }

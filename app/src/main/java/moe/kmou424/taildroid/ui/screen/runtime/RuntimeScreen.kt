@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.core.ConfigKey
@@ -33,23 +34,13 @@ data class RuntimeUiState(
     val daemonTone get() = if (running) StatusTone.POSITIVE else StatusTone.NEUTRAL
 
     @Composable
-    fun session(): SettingSection {
+    fun sessionTraffic(): String {
         val context = LocalContext.current
-        val self = runtime.tailscale?.self
-        val traffic =
-            self?.let {
-                text(
-                    R.string.traffic_summary,
-                    Formatter.formatShortFileSize(context, it.rxBytes),
-                    Formatter.formatShortFileSize(context, it.txBytes),
-                )
-            } ?: text(R.string.unavailable)
-        return SettingSection(
-            text(R.string.session_standby),
-            listOf(
-                SettingEntry.Value(text(R.string.traffic), traffic),
-                SettingEntry.Badge(text(R.string.standby), null, text(R.string.standard_always_on), StatusTone.NEUTRAL),
-            ),
+        val self = runtime.tailscale?.self ?: return stringResource(R.string.unavailable)
+        return stringResource(
+            R.string.traffic_summary,
+            Formatter.formatShortFileSize(context, self.rxBytes),
+            Formatter.formatShortFileSize(context, self.txBytes),
         )
     }
 

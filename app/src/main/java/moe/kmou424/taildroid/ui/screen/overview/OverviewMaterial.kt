@@ -24,8 +24,8 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
@@ -60,7 +61,7 @@ fun OverviewMaterial(
         refreshing = state.runtime.refreshing,
         refresh = actions.refresh,
         actions = {
-            IconButton(onClick = actions.appearance) { Icon(Icons.Outlined.Palette, stringResource(R.string.appearance)) }
+            FilledTonalIconButton(onClick = actions.appearance) { Icon(Icons.Outlined.Palette, stringResource(R.string.appearance)) }
         },
         overlay = {
             if (confirm) ConfirmDialog(install, stringResource(R.string.confirm_install), install, actions.dismissInstall, actions.install)
@@ -209,18 +210,20 @@ private fun StatusCardMaterial(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(state.title), style = MaterialTheme.typography.headlineSmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(state.title), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    StatusTagMaterial(state.path.label.resolve(), state.path.tone)
+                }
                 state.self
                     ?.dnsName
                     ?.trimEnd('.')
                     ?.takeIf(String::isNotBlank)
-                    ?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                StatusTagMaterial(state.path.label.resolve(), state.path.tone)
+                    ?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
             }
         }
-        Button(actions.power, enabled = state.powerEnabled, shape = CircleShape, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+        Button(actions.power, enabled = state.powerEnabled, shape = CircleShape, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.PowerSettingsNew, null)
+                Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
                 Text(stringResource(state.powerLabel))
             }
         }

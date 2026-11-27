@@ -5,18 +5,11 @@ import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
+import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.CloudFill
-import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
-import top.yukonga.miuix.kmp.icon.extended.File
 import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Link
-import top.yukonga.miuix.kmp.icon.extended.Location
-import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.Tasks
-import top.yukonga.miuix.kmp.icon.extended.Theme
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 @Composable
@@ -45,13 +38,13 @@ fun SettingsMiuix(
 
 private fun SettingsPage.miuixIcon() =
     when (this) {
-        SettingsPage.Appearance -> MiuixIcons.Theme
-        SettingsPage.Accounts -> MiuixIcons.ContactsCircle
-        SettingsPage.ExitNode -> MiuixIcons.Location
-        SettingsPage.Subnets -> MiuixIcons.Link
-        SettingsPage.NetworkAccess -> MiuixIcons.Lock
-        SettingsPage.Runtime -> MiuixIcons.Tasks
-        SettingsPage.Netcheck -> MiuixIcons.CloudFill
-        SettingsPage.Logs -> MiuixIcons.File
+        SettingsPage.Appearance -> MiuixTaildroidIcons.Palette
+        SettingsPage.Accounts -> MiuixTaildroidIcons.AccountCircle
+        SettingsPage.ExitNode -> MiuixTaildroidIcons.Globe
+        SettingsPage.Subnets -> MiuixTaildroidIcons.Route
+        SettingsPage.NetworkAccess -> MiuixTaildroidIcons.Shield
+        SettingsPage.Runtime -> MiuixTaildroidIcons.Chip
+        SettingsPage.Netcheck -> MiuixTaildroidIcons.Bolt
+        SettingsPage.Logs -> MiuixTaildroidIcons.Terminal
         SettingsPage.About -> MiuixIcons.Info
     }

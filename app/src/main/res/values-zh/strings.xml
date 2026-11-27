@@ -97,12 +97,12 @@
     <string name="appearance">外观</string>
     <string name="ui_style">界面风格</string>
     <string name="miuix">Miuix</string>
-    <string name="material">Material 3 Expressive</string>
+    <string name="material">Material 3</string>
     <string name="color_mode">颜色模式</string>
     <string name="follow_system">跟随系统</string>
     <string name="light">浅色</string>
     <string name="dark">深色</string>
-    <string name="amoled">AMOLED 纯黑</string>
+    <string name="amoled">纯黑</string>
     <string name="accent_color">主题色</string>
     <string name="dynamic_wallpaper">壁纸动态取色</string>
     <string name="seed_indigo">岩石靛蓝</string>
@@ -154,6 +154,7 @@
     <string name="author_notice">作者声明</string>
     <string name="dependency_licenses">依赖许可</string>
     <string name="floating_bottom_bar">悬浮底栏</string>
+    <string name="floating_bottom_bar_hint">关闭后在两套主题下均切换为各自原生贴底导航栏</string>
     <string name="navigation_layout">导航栏</string>
     <string name="app_language">应用语言</string>
     <string name="language_chinese">简体中文</string>

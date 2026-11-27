@@ -11,16 +11,19 @@ import androidx.core.view.WindowCompat
 
 val LocalUiMode = staticCompositionLocalOf { UiMode.Material }
 val LocalTaildroidDarkTheme = staticCompositionLocalOf { false }
+internal val LocalTaildroidColorMode = staticCompositionLocalOf { ColorMode.System }
 
 @Composable
 fun TaildroidTheme(
     settings: AppThemeSettings,
     content: @Composable () -> Unit,
 ) {
-    key(settings.uiMode) {
-        when (settings.uiMode) {
-            UiMode.Miuix -> MiuixTaildroidTheme(settings, content)
-            UiMode.Material -> MaterialTaildroidTheme(settings, content)
+    CompositionLocalProvider(LocalTaildroidColorMode provides settings.colorMode) {
+        key(settings.uiMode) {
+            when (settings.uiMode) {
+                UiMode.Miuix -> MiuixTaildroidTheme(settings, content)
+                UiMode.Material -> MaterialTaildroidTheme(settings, content)
+            }
         }
     }
 }

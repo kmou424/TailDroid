@@ -35,7 +35,7 @@ fun MiuixSettingsGroup(section: SettingSection) {
                         entry.title.resolve(),
                         entry.labels.map { it.resolve() },
                         entry.selected,
-                        entry.select,
+                        change = entry.select,
                     )
                 is SettingEntry.Badge ->
                     BasicComponent(

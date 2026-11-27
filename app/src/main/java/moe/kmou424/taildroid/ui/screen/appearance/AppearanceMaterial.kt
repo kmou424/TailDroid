@@ -2,9 +2,13 @@ package moe.kmou424.taildroid.ui.screen.appearance
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -21,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.material.ExpressiveMenu
@@ -44,25 +49,34 @@ fun AppearanceMaterial(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.ui_style), style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     for (mode in UiMode.entries) {
                         val selected = state.settings.uiMode == mode
                         TonalCard(
                             Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .then(if (selected) Modifier.border(2.dp, colors.primary, RoundedCornerShape(20.dp)) else Modifier)
                                 .selectable(selected, role = Role.RadioButton) { actions.ui(mode) },
                         ) {
                             StyleWireframe(
                                 mode,
                                 state.settings.floatingBottomBar,
-                                colors.surface,
-                                colors.primaryContainer,
-                                colors.surfaceContainerHighest,
+                                state.settings.colorMode,
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(stringResource(if (mode == UiMode.Miuix) R.string.miuix else R.string.material), Modifier.weight(1f))
-                                if (selected) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = colors.primary)
+                                Text(
+                                    stringResource(if (mode == UiMode.Miuix) R.string.miuix else R.string.material),
+                                    Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(Modifier.size(18.dp)) {
+                                    if (selected) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = colors.primary)
+                                }
                             }
                         }
                     }
@@ -74,7 +88,12 @@ fun AppearanceMaterial(
                 Text(stringResource(R.string.navigation_layout), style = MaterialTheme.typography.labelLarge)
                 SegmentedList(2) { index ->
                     if (index == 0) {
-                        ExpressiveRow(0, 2, trailing = { ExpressiveSwitch(state.settings.floatingBottomBar, actions.floating) }) {
+                        ExpressiveRow(
+                            0,
+                            2,
+                            supporting = { Text(stringResource(R.string.floating_bottom_bar_hint)) },
+                            trailing = { ExpressiveSwitch(state.settings.floatingBottomBar, actions.floating) },
+                        ) {
                             Text(stringResource(R.string.floating_bottom_bar))
                         }
                     } else {
@@ -103,7 +122,13 @@ fun AppearanceMaterial(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.accent_color), style = MaterialTheme.typography.labelLarge)
-                AccentSwatches(state, actions, colors.primary) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = Color.White) }
+                TonalCard {
+                    AccentSwatches(
+                        state,
+                        actions,
+                        colors.primary,
+                    ) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = Color.White) }
+                }
             }
         }
     }
