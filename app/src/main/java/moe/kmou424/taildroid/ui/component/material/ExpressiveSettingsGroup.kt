@@ -28,7 +28,12 @@ import moe.kmou424.taildroid.ui.resolve
 @Composable
 fun ExpressiveSettingsGroup(section: SettingSection) {
     section.title?.let {
-        Text(it.resolve(), Modifier.padding(start = 12.dp, bottom = 8.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium)
+        Text(
+            it.resolve(),
+            Modifier.padding(bottom = 8.dp),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
     SegmentedList(section.entries.size) { index ->
         when (val entry = section.entries[index]) {

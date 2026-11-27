@@ -72,7 +72,11 @@ fun RuntimeMaterial(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.session_standby), style = MaterialTheme.typography.labelLarge)
+                Text(
+                    stringResource(R.string.session_standby),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
                 SegmentedList(2) { index ->
                     if (index == 0) {
                         ExpressiveRow(

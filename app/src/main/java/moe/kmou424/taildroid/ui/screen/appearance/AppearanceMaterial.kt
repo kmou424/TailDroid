@@ -48,7 +48,7 @@ fun AppearanceMaterial(
     ExpressiveScaffold(stringResource(R.string.appearance), back = actions.back) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.ui_style), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.ui_style), color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 Row(
                     Modifier.fillMaxWidth().height(IntrinsicSize.Max).selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -85,7 +85,7 @@ fun AppearanceMaterial(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.navigation_layout), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.navigation_layout), color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 SegmentedList(2) { index ->
                     if (index == 0) {
                         ExpressiveRow(
@@ -113,7 +113,7 @@ fun AppearanceMaterial(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.color_mode), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.color_mode), color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 ExpressiveSegments(state.colorModes.map { stringResource(it) }, state.settings.colorMode.ordinal) {
                     actions.color(ColorMode.entries[it])
                 }
@@ -121,7 +121,7 @@ fun AppearanceMaterial(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.accent_color), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.accent_color), color = colors.primary, style = MaterialTheme.typography.labelLarge)
                 TonalCard {
                     AccentSwatches(
                         state,

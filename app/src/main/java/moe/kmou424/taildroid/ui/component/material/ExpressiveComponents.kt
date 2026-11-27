@@ -52,7 +52,7 @@ fun TonalCard(
         colors =
             CardDefaults.cardColors(
                 containerColor =
-                    container ?: if (hero) scheme.primaryContainer else scheme.surfaceContainerLow,
+                    container ?: if (hero) scheme.primaryContainer else scheme.surfaceContainer,
                 contentColor = foreground ?: if (hero) scheme.onPrimaryContainer else scheme.onSurface,
             ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (hero) 2.dp else 0.dp),
@@ -88,7 +88,7 @@ fun ExpressiveRow(
     content: @Composable () -> Unit,
 ) {
     val shapes = ListItemDefaults.segmentedShapes(index, count)
-    val colors = ListItemDefaults.segmentedColors()
+    val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     if (onClick == null) {
         ListItem(
             modifier = Modifier.fillMaxWidth(),

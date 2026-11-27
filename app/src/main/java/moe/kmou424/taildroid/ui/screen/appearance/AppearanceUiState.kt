@@ -9,7 +9,7 @@ import moe.kmou424.taildroid.ui.theme.UiMode
 data class AppearanceUiState(
     val settings: AppThemeSettings,
 ) {
-    val colorModes = listOf(R.string.follow_system, R.string.light, R.string.dark, R.string.amoled)
+    val colorModes = listOf(R.string.color_mode_system, R.string.light, R.string.dark, R.string.amoled)
     val swatches =
         listOf(0 to R.string.dynamic_wallpaper) +
             AppThemeSettings.seeds.zip(

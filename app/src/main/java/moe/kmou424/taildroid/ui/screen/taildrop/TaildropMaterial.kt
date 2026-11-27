@@ -113,7 +113,11 @@ fun TaildropMaterial(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.receive_settings), style = MaterialTheme.typography.labelLarge)
+                Text(
+                    stringResource(R.string.receive_settings),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
                 SegmentedList(2) { index ->
                     if (index == 0) {
                         ExpressiveRow(
@@ -142,7 +146,13 @@ fun TaildropMaterial(
                 }
             }
         }
-        item { Text(stringResource(R.string.received_files), style = MaterialTheme.typography.titleLarge) }
+        item {
+            Text(
+                stringResource(R.string.received_files),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
         if (state.files.isEmpty()) item { TonalCard { Text(stringResource(R.string.no_received_files)) } }
         if (state.files.isNotEmpty()) {
             item {

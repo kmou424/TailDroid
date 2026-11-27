@@ -211,7 +211,7 @@ private fun StatusCardMaterial(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(state.title), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(state.title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     StatusTagMaterial(state.path.label.resolve(), state.path.tone)
                 }
                 state.self
