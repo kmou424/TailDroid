@@ -61,6 +61,8 @@ class ReceivedFiles(
                     val timestamp = stats[0].toLongOrNull() ?: return@mapNotNull null
                     val size = stats.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
                     val path = fields.getOrNull(1)?.takeIf { it.startsWith("$shared/") } ?: return@mapNotNull null
+                    val name = path.substringAfterLast('/')
+                    if (name.endsWith(".partial") || name.endsWith(".deleted")) return@mapNotNull null
                     ReceivedFile(path, timestamp, size)
                 }
         val added = files.filterNot(seen::contains)
