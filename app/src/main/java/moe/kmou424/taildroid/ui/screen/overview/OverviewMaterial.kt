@@ -144,7 +144,7 @@ fun OverviewMaterial(
                             index,
                             2,
                             Icons.Rounded.Bolt,
-                            stringResource(R.string.network_path),
+                            stringResource(R.string.netcheck),
                             networkPath(state),
                             actions.netcheck,
                         )

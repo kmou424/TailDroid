@@ -164,6 +164,12 @@
     <string name="control_server">自定义控制服务器</string>
     <string name="control_server_hint">Headscale URL，留空则使用 Tailscale</string>
     <string name="netcheck">网络检测</string>
+    <string name="netcheck_running">正在检测网络…</string>
+    <string name="netcheck_running_hint">正在探测 NAT 与 DERP 延迟。</string>
+    <string name="netcheck_unavailable">网络检测不可用</string>
+    <string name="netcheck_unavailable_hint">启动守护进程后即可运行网络检测。</string>
+    <string name="netcheck_empty">暂无检测结果</string>
+    <string name="netcheck_empty_hint">点击刷新即可运行网络检测。</string>
     <string name="udp">UDP</string>
     <string name="ipv4">IPv4</string>
     <string name="ipv6">IPv6</string>
@@ -208,7 +214,6 @@
     <string name="dns_access">DNS 与访问</string>
     <string name="control_server_section">控制服务器</string>
     <string name="network_service">服务与网络</string>
-    <string name="network_path">网络路径</string>
     <string name="tailscale_ip">Tailscale 地址</string>
     <string name="session_standby">会话与待机</string>
     <string name="module_behavior">模块行为</string>

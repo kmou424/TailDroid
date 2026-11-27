@@ -118,7 +118,7 @@ fun OverviewMiuix(
             SmallTitle(stringResource(R.string.network_service))
             MiuixSettingGroup {
                 ArrowPreference(
-                    stringResource(R.string.network_path),
+                    stringResource(R.string.netcheck),
                     summary = networkPath(state),
                     startAction = { Icon(MiuixTaildroidIcons.Bolt, null) },
                     onClick = actions.netcheck,

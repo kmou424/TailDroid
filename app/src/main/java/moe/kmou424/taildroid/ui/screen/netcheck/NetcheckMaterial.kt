@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +18,7 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSettingsGroup
+import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
 import moe.kmou424.taildroid.ui.component.material.MaterialPageIconButton
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
@@ -43,7 +45,7 @@ fun NetcheckMaterial(
         val section = state.section()
         item {
             if (section == null) {
-                Text(stringResource(if (state.busy) R.string.loading else R.string.unavailable))
+                state.emptyState?.let { (title, hint) -> MaterialEmptyState(Icons.Rounded.Bolt, title, hint) }
             } else {
                 ExpressiveSettingsGroup(section)
             }

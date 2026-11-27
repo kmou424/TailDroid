@@ -164,6 +164,12 @@
     <string name="control_server">Custom control server</string>
     <string name="control_server_hint">Headscale URL, or leave blank for Tailscale</string>
     <string name="netcheck">Netcheck</string>
+    <string name="netcheck_running">Checking network…</string>
+    <string name="netcheck_running_hint">Probing NAT and DERP latency.</string>
+    <string name="netcheck_unavailable">Netcheck unavailable</string>
+    <string name="netcheck_unavailable_hint">Start the daemon to run netcheck.</string>
+    <string name="netcheck_empty">No netcheck report</string>
+    <string name="netcheck_empty_hint">Refresh to run a network check.</string>
     <string name="udp">UDP</string>
     <string name="ipv4">IPv4</string>
     <string name="ipv6">IPv6</string>
@@ -208,7 +214,6 @@
     <string name="dns_access">DNS &amp; Access</string>
     <string name="control_server_section">Control Server</string>
     <string name="network_service">Network &amp; Service</string>
-    <string name="network_path">Network Path</string>
     <string name="tailscale_ip">Tailscale IP</string>
     <string name="session_standby">Session &amp; Standby</string>
     <string name="module_behavior">Module Behavior</string>

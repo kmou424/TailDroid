@@ -19,6 +19,17 @@ data class NetcheckUiState(
             .toList()
             .sortedBy { it.second }
     val maxLatency = regions.maxOfOrNull { it.second }?.coerceAtLeast(1L) ?: 1L
+    internal val emptyState: Pair<Int, Int>?
+        get() =
+            if (report != null) {
+                null
+            } else if (busy) {
+                R.string.netcheck_running to R.string.netcheck_running_hint
+            } else if (!available) {
+                R.string.netcheck_unavailable to R.string.netcheck_unavailable_hint
+            } else {
+                R.string.netcheck_empty to R.string.netcheck_empty_hint
+            }
 
     fun section() =
         report?.let {

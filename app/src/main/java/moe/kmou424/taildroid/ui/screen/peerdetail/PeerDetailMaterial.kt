@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AssistChip
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
+import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.material.TonalCard
 import moe.kmou424.taildroid.ui.component.statustag.StatusTag
@@ -33,7 +35,7 @@ fun PeerDetailMaterial(
     val peer = state.peer
     ExpressiveScaffold(peer?.name ?: stringResource(R.string.peer_details), back = actions.back) {
         if (peer == null) {
-            item { Text(stringResource(R.string.peer_gone)) }
+            item { MaterialEmptyState(Icons.Rounded.Hub, R.string.peer_gone, R.string.empty_peers_hint) }
             return@ExpressiveScaffold
         }
         item {

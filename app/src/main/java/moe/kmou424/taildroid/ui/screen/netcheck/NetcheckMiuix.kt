@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
@@ -43,7 +44,7 @@ fun NetcheckMiuix(
         val section = state.section()
         item {
             if (section == null) {
-                Text(stringResource(if (state.busy) R.string.loading else R.string.unavailable))
+                state.emptyState?.let { (title, hint) -> MiuixEmptyState(MiuixTaildroidIcons.Bolt, title, hint) }
             } else {
                 MiuixSettingsGroup(section)
             }

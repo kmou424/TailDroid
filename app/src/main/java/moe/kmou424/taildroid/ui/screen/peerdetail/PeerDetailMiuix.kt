@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
 import moe.kmou424.taildroid.ui.component.miuix.MiuixLink
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
@@ -31,7 +32,7 @@ fun PeerDetailMiuix(
     val peer = state.peer
     MiuixPageScaffold(peer?.name ?: stringResource(R.string.peer_details), back = actions.back) {
         if (peer == null) {
-            item { Text(stringResource(R.string.peer_gone)) }
+            item { MiuixEmptyState(MiuixTaildroidIcons.MeshNodes, R.string.peer_gone, R.string.empty_peers_hint) }
             return@MiuixPageScaffold
         }
         item {
