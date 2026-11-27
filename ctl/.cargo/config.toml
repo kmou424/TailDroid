@@ -1,0 +1,14 @@
+[target.aarch64-unknown-linux-musl]
+linker = "mold"
+rustflags = [
+    "-C", "linker-flavor=ld",
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=-z",
+    "-C", "link-arg=max-page-size=16384",
+    "-C", "link-arg=-z",
+    "-C", "link-arg=common-page-size=16384",
+]
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))']
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]

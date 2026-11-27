@@ -1,0 +1,257 @@
+use std::{
+    fs::{self, File},
+    io,
+    path::PathBuf,
+    process::{Child, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::{
+    Config, DIRECT_TAILDROP_ENV, Result, Runtime, atomic_write, command, decimal, path_arg,
+    remove_file, sys,
+};
+
+const CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+impl Runtime {
+    pub(crate) fn daemon_bin(&self) -> PathBuf {
+        self.module.join("bin/tailscaled")
+    }
+
+    fn pidfile(&self) -> PathBuf {
+        self.run.join("tailscaled.pid")
+    }
+
+    pub(crate) fn daemon_log(&self) -> PathBuf {
+        self.run.join("tailscaled.log")
+    }
+
+    fn state_arg(&self) -> std::ffi::OsString {
+        path_arg("--state=", &self.data.join("state/tailscaled.state"))
+    }
+
+    pub(crate) fn blocked(&self) -> bool {
+        self.module.join("disable").exists() || self.module.join("remove").exists()
+    }
+
+    pub(crate) fn is_daemon(&self, pid: i32) -> bool {
+        if pid <= 0 {
+            return false;
+        }
+        let proc = self.proc.join(pid.to_string());
+        if !fs::read(proc.join("comm")).is_ok_and(|comm| comm == b"tailscaled\n") {
+            return false;
+        }
+        let Ok(stat) = fs::read_to_string(proc.join("stat")) else {
+            return false;
+        };
+        let Some((_, state)) = stat.rsplit_once(") ") else {
+            return false;
+        };
+        if state.is_empty() || state.starts_with("Z ") || state.starts_with("X ") {
+            return false;
+        }
+        let socket = self.socket_arg();
+        fs::read(proc.join("cmdline")).is_ok_and(|line| {
+            line.split(|b| *b == 0)
+                .any(|arg| arg == socket.as_encoded_bytes())
+        })
+    }
+
+    pub(crate) fn read_daemon_pid(&self) -> Option<i32> {
+        let text = fs::read_to_string(self.pidfile()).ok()?;
+        let (pid, _) = text.split_once('\n')?;
+        if pid.starts_with('0') {
+            return None;
+        }
+        let pid = decimal(pid)?.parse().ok()?;
+        self.is_daemon(pid).then_some(pid)
+    }
+
+    pub(crate) fn daemon_taildrop_dir(&self, pid: i32) -> Option<Vec<u8>> {
+        let env = fs::read(self.proc.join(pid.to_string()).join("environ")).ok()?;
+        env.split(|b| *b == 0)
+            .filter_map(|entry| {
+                let rest = entry.strip_prefix(DIRECT_TAILDROP_ENV.as_bytes())?;
+                rest.strip_prefix(b"=").filter(|value| !value.is_empty())
+            })
+            .next()
+            .map(<[u8]>::to_vec)
+    }
+
+    pub(crate) fn set_description(&self, tag: &str) -> io::Result<()> {
+        let path = self.prop();
+        if !path.is_file() {
+            return Ok(());
+        }
+        let input = fs::read(&path)?;
+        let mut output = Vec::with_capacity(input.len() + tag.len() + 3);
+        for line in input.split_inclusive(|b| *b == b'\n') {
+            if let Some(description) = line.strip_prefix(b"description=") {
+                output.extend_from_slice(b"description=[");
+                output.extend_from_slice(tag.as_bytes());
+                output.extend_from_slice(b"] ");
+                output.extend_from_slice(
+                    description
+                        .strip_prefix(b"[Running] ")
+                        .or_else(|| description.strip_prefix(b"[Stopped] "))
+                        .unwrap_or(description),
+                );
+            } else {
+                output.extend_from_slice(line);
+            }
+            if !line.ends_with(b"\n") {
+                output.push(b'\n');
+            }
+        }
+        atomic_write(&path, &output, 0o644)
+    }
+
+    fn set_wanted(&self, value: &[u8]) -> Result<()> {
+        atomic_write(&self.run.join("daemon.wanted"), value, 0o600)
+            .map_err(|error| format!("Cannot record daemon intent: {error}").into())
+    }
+
+    pub(crate) fn start_daemon(&self) -> Result<Option<Child>> {
+        if self.blocked() {
+            return Err("Module is disabled or marked for removal".into());
+        }
+        let config = self.config()?;
+        self.set_wanted(b"running\n")?;
+        if self.read_daemon_pid().is_some() {
+            self.set_description("Running")?;
+            return Ok(None);
+        }
+        let binary = self.daemon_bin();
+        if !sys::executable(&binary) {
+            return Err("tailscaled is missing or not executable".into());
+        }
+        fs::create_dir_all(self.data.join("state"))?;
+        fs::create_dir_all(self.data.join("taildrop"))?;
+        fs::create_dir_all(&self.run)?;
+        remove_file(&self.pidfile())?;
+        remove_file(&self.socket())?;
+        let log_path = self.daemon_log();
+        if log_path.is_file() {
+            fs::rename(&log_path, self.run.join("tailscaled.log.bak"))?;
+        }
+        let log = File::create(&log_path)?;
+        let mut cmd = command(binary);
+        cmd.arg(self.state_arg())
+            .arg(self.socket_arg())
+            .arg(format!("--tun={}", config.tun()))
+            .arg(format!("--port={}", &config["PORT"]))
+            .arg(format!("--verbose={}", &config["VERBOSE"]))
+            .args(config["EXTRA_DAEMON_FLAGS"].split_ascii_whitespace())
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        if let Some(dir) = config.direct_taildrop() {
+            let _ = fs::create_dir_all(dir);
+            cmd.env(DIRECT_TAILDROP_ENV, dir);
+        } else {
+            cmd.env_remove(DIRECT_TAILDROP_ENV);
+        }
+        sys::detach(&mut cmd);
+
+        let child = match cmd.spawn() {
+            Ok(mut child) => {
+                let pid = child.id() as i32;
+                let started = wait_for(Duration::from_secs(2), || {
+                    Ok(match child.try_wait()? {
+                        Some(_) => Some(false),
+                        None if self.is_daemon(pid) => Some(true),
+                        None => None,
+                    })
+                });
+                if matches!(started, Ok(Some(true))) {
+                    if let Err(error) =
+                        atomic_write(&self.pidfile(), format!("{pid}\n").as_bytes(), 0o600)
+                    {
+                        sys::signal(pid, libc::SIGTERM);
+                        return Err(format!("Cannot record tailscaled PID: {error}").into());
+                    }
+                    Some(child)
+                } else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    None
+                }
+            }
+            Err(error) => {
+                eprintln!("Cannot spawn tailscaled: {error}");
+                None
+            }
+        };
+        if child.is_none() {
+            self.set_description("Stopped")?;
+            return Err(format!("tailscaled failed to start; see {}", log_path.display()).into());
+        }
+        if self.blocked() {
+            self.stop_daemon()?;
+        } else {
+            self.set_description("Running")?;
+        }
+        Ok(child)
+    }
+
+    pub(crate) fn stop_daemon(&self) -> Result<()> {
+        self.set_wanted(b"stopped\n")?;
+        let pidfile = self.pidfile();
+        let had_pidfile = pidfile.exists();
+        if let Some(pid) = self.read_daemon_pid() {
+            sys::signal(pid, libc::SIGTERM);
+            if !self.wait_until_stopped(pid, Duration::from_secs(5))? {
+                if self.is_daemon(pid) {
+                    sys::signal(pid, libc::SIGKILL);
+                }
+                if !self.wait_until_stopped(pid, Duration::from_secs(1))? {
+                    return Err("tailscaled did not stop".into());
+                }
+            }
+        }
+        let binary = self.daemon_bin();
+        if had_pidfile && sys::executable(&binary) {
+            let config = match self.config() {
+                Ok(config) => config,
+                Err(error) => {
+                    eprintln!("{error}");
+                    Config::default()
+                }
+            };
+            let _ = command(binary)
+                .arg("--cleanup")
+                .arg(self.state_arg())
+                .arg(format!("--tun={}", config.tun()))
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        remove_file(&pidfile)?;
+        remove_file(&self.socket())?;
+        self.set_description("Stopped")?;
+        Ok(())
+    }
+
+    fn wait_until_stopped(&self, pid: i32, timeout: Duration) -> io::Result<bool> {
+        Ok(wait_for(timeout, || Ok((!self.is_daemon(pid)).then_some(())))?.is_some())
+    }
+}
+
+fn wait_for<T>(
+    timeout: Duration,
+    mut check: impl FnMut() -> io::Result<Option<T>>,
+) -> io::Result<Option<T>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(result) = check()? {
+            return Ok(Some(result));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(CHECK_INTERVAL.min(remaining));
+    }
+}

@@ -3,6 +3,7 @@
 /dist/
 /out/
 /target/
+/ctl/target/
 /app/build/
 /.gradle/
 /.kotlin/

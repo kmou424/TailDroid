@@ -1,0 +1,169 @@
+use std::{fs, io, path::Path};
+
+use crate::{Result, atomic_write, decimal};
+
+const DEFAULTS: [(&str, &str); 9] = [
+    ("AUTO_START", "true"),
+    ("TUN_MODE", "kernel"),
+    ("TUN_NAME", "tailscale0"),
+    ("PORT", "41641"),
+    ("TAILDROP_DIR", "/sdcard/Download/Taildrop"),
+    ("TAILDROP_AUTO_RECEIVE", "true"),
+    ("VERBOSE", "0"),
+    ("EXTRA_DAEMON_FLAGS", ""),
+    ("WAKE_MODE", "off"),
+];
+
+pub(crate) struct Config([String; DEFAULTS.len()]);
+
+impl Default for Config {
+    fn default() -> Self {
+        Self(DEFAULTS.map(|(_, value)| value.to_owned()))
+    }
+}
+
+impl Config {
+    pub(crate) fn load(path: &Path) -> Result<Self> {
+        let mut config = Self::default();
+        let text = match fs::metadata(path) {
+            Ok(meta) if meta.is_file() => fs::read_to_string(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(config),
+            _ => return Err("Cannot read runtime.conf".into()),
+        }
+        .map_err(|error| format!("Cannot read runtime.conf: {error}"))?;
+        let mut seen = [false; DEFAULTS.len()];
+        for line in text.split('\n') {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, value) = line
+                .split_once('=')
+                .ok_or("Expected KEY=VALUE in runtime.conf")?;
+            let index = Self::index(key)
+                .ok_or_else(|| format!("Invalid key or value in runtime.conf: {key}"))?;
+            if seen[index] {
+                return Err(format!("Duplicate key in runtime.conf: {key}").into());
+            }
+            config.0[index] = validate(key, value)
+                .ok_or_else(|| format!("Invalid key or value in runtime.conf: {key}"))?
+                .to_owned();
+            seen[index] = true;
+        }
+        Ok(config)
+    }
+
+    fn index(key: &str) -> Option<usize> {
+        DEFAULTS.iter().position(|(name, _)| *name == key)
+    }
+
+    pub(crate) fn set(&mut self, key: &str, value: &str) -> Result<()> {
+        if let Some((index, value)) = Self::index(key).zip(validate(key, value)) {
+            self.0[index] = value.to_owned();
+            Ok(())
+        } else {
+            Err(format!("Unknown config key or invalid value: {key}").into())
+        }
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
+        Self::index(key).map(|i| self.0[i].as_str())
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        DEFAULTS
+            .iter()
+            .zip(&self.0)
+            .map(|((key, _), value)| (*key, value.as_str()))
+    }
+
+    pub(crate) fn text(&self) -> String {
+        use std::fmt::Write;
+        let mut text = String::new();
+        for (key, value) in self.iter() {
+            let _ = writeln!(text, "{key}={value}");
+        }
+        text
+    }
+
+    pub(crate) fn write(&self, path: &Path) -> Result<()> {
+        atomic_write(path, self.text().as_bytes(), 0o600)
+            .map_err(|error| format!("Cannot write runtime.conf: {error}").into())
+    }
+
+    pub(crate) fn tun(&self) -> &str {
+        if self["TUN_MODE"] == *"userspace" {
+            "userspace-networking"
+        } else {
+            &self["TUN_NAME"]
+        }
+    }
+
+    pub(crate) fn direct_taildrop(&self) -> Option<&str> {
+        (&self["TAILDROP_AUTO_RECEIVE"] == "true").then(|| &self["TAILDROP_DIR"])
+    }
+}
+
+impl std::ops::Index<&str> for Config {
+    type Output = str;
+
+    fn index(&self, key: &str) -> &Self::Output {
+        self.get(key).expect("known runtime config key")
+    }
+}
+
+fn validate<'a>(key: &str, value: &'a str) -> Option<&'a str> {
+    fn allowed(value: &str, symbols: &[u8]) -> bool {
+        value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || symbols.contains(&b))
+    }
+
+    let valid = match key {
+        "AUTO_START" | "TAILDROP_AUTO_RECEIVE" => matches!(value, "true" | "false"),
+        "TUN_MODE" => matches!(value, "kernel" | "userspace"),
+        "TUN_NAME" => (1..=15).contains(&value.len()) && allowed(value, b"_-"),
+        "PORT" => {
+            let value = decimal(value)?;
+            value.parse::<u16>().ok()?;
+            return Some(value);
+        }
+        "TAILDROP_DIR" => {
+            allowed(value, b"_./+=,@%' -")
+                && ["/sdcard/", "/storage/emulated/0/"].iter().any(|prefix| {
+                    value
+                        .strip_prefix(prefix)
+                        .is_some_and(|rest| !rest.is_empty())
+                })
+                && value[1..]
+                    .strip_suffix('/')
+                    .unwrap_or(&value[1..])
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
+        }
+        "VERBOSE" => matches!(value, "0" | "1" | "2"),
+        "EXTRA_DAEMON_FLAGS" => {
+            allowed(value, b"_./:=,+@%' -")
+                && value.split_ascii_whitespace().all(|flag| {
+                    !matches!(
+                        flag.split('=').next().unwrap_or_default(),
+                        "--" | "-"
+                            | "--socket"
+                            | "-socket"
+                            | "--state"
+                            | "-state"
+                            | "--statedir"
+                            | "-statedir"
+                            | "--tun"
+                            | "-tun"
+                            | "--port"
+                            | "-port"
+                            | "--verbose"
+                            | "-verbose"
+                    )
+                })
+        }
+        "WAKE_MODE" => value == "off",
+        _ => false,
+    };
+    valid.then_some(value)
+}

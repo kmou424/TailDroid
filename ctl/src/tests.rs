@@ -1,0 +1,575 @@
+use std::{
+    fs,
+    io::Write,
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        net::UnixListener,
+    },
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use flate2::{Compression, write::GzEncoder};
+
+use super::*;
+
+struct Fixture {
+    rt: Runtime,
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        fs::create_dir_all(&base).unwrap();
+        let root = loop {
+            let root = base.join(format!(
+                "ctl-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&root) {
+                Ok(()) => break root,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("{error}"),
+            }
+        };
+        let rt = Runtime::new(
+            root.join("mod \"q\"\\dir"),
+            root.join("data"),
+            root.join("proc"),
+        );
+        fs::create_dir_all(rt.module.join("bin")).unwrap();
+        fs::create_dir_all(&rt.run).unwrap();
+        fs::create_dir_all(&rt.proc).unwrap();
+        fs::write(
+            rt.prop(),
+            "id=taildroid\nversion=1.2.3\nversionCode=00042\ndescription=TailDroid",
+        )
+        .unwrap();
+        Self { rt, root }
+    }
+
+    fn ctl(&self, args: &[&str]) -> Result<(u8, String)> {
+        let mut out = Vec::new();
+        let code = run(&self.rt, args, &mut out)?;
+        Ok((code, String::from_utf8(out)?))
+    }
+
+    fn stub(&self, name: &str, script: &str) -> PathBuf {
+        let path = self.rt.module.join("bin").join(name);
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+const DEFAULT_CONF: &str = concat!(
+    "AUTO_START=true\nTUN_MODE=kernel\nTUN_NAME=tailscale0\nPORT=41641\n",
+    "TAILDROP_DIR=/sdcard/Download/Taildrop\nTAILDROP_AUTO_RECEIVE=true\n",
+    "VERBOSE=0\nEXTRA_DAEMON_FLAGS=\nWAKE_MODE=off\n",
+);
+
+#[test]
+fn config_defaults_and_normalized_updates() {
+    let f = Fixture::new();
+    assert_eq!(f.ctl(&["config", "get"]).unwrap(), (0, DEFAULT_CONF.into()));
+    assert!(!f.rt.config_path().exists());
+
+    for (key, value, expected) in [
+        ("AUTO_START", "false", "false"),
+        ("TUN_MODE", "userspace", "userspace"),
+        ("TUN_NAME", "ab_AB-123456789", "ab_AB-123456789"),
+        ("PORT", "65535", "65535"),
+        ("PORT", "00000", "0"),
+        ("PORT", "00000123", "123"),
+        ("TAILDROP_AUTO_RECEIVE", "false", "false"),
+        ("VERBOSE", "2", "2"),
+        (
+            "EXTRA_DAEMON_FLAGS",
+            "--no-logs-no-support --debug=127.0.0.1:4000",
+            "--no-logs-no-support --debug=127.0.0.1:4000",
+        ),
+        ("WAKE_MODE", "off", "off"),
+    ] {
+        assert_eq!(f.ctl(&["config", "set", key, value]).unwrap().0, 0);
+        assert_eq!(
+            f.ctl(&["config", "get", key]).unwrap().1,
+            format!("{expected}\n")
+        );
+    }
+    for dir in [
+        "/sdcard/My+Files =,@%' -/",
+        "/storage/emulated/0/download folder",
+    ] {
+        let mut config = f.rt.config().unwrap();
+        config.set("TAILDROP_DIR", dir).unwrap();
+        config.write(&f.rt.config_path()).unwrap();
+        assert_eq!(
+            f.ctl(&["config", "get", "TAILDROP_DIR"]).unwrap().1,
+            format!("{dir}\n")
+        );
+    }
+    assert_eq!(
+        fs::metadata(f.rt.config_path()).unwrap().mode() & 0o777,
+        0o600
+    );
+    fs::write(f.rt.config_path(), "# comment\n\nPORT=00012").unwrap();
+    assert_eq!(f.rt.config().unwrap()["PORT"], *"12");
+}
+
+#[test]
+fn config_rejects_invalid_or_injected_values_without_writing() {
+    let f = Fixture::new();
+    let path = f.rt.config_path();
+    fs::write(&path, "PORT=4096\n").unwrap();
+    for (key, value) in [
+        ("UNKNOWN", "x"),
+        ("AUTO_START", "yes"),
+        ("TAILDROP_AUTO_RECEIVE", "TRUE"),
+        ("TUN_MODE", "auto"),
+        ("TUN_NAME", ""),
+        ("TUN_NAME", "0123456789abcdef"),
+        ("TUN_NAME", "bad/name"),
+        ("TUN_NAME", "测试"),
+        ("PORT", "65536"),
+        ("PORT", "-1"),
+        ("PORT", "+1"),
+        ("PORT", ""),
+        ("PORT", " 12"),
+        ("PORT", "12\nAUTO_START=false"),
+        ("PORT", "999999999999999999999"),
+        ("VERBOSE", "3"),
+        ("VERBOSE", "01"),
+        ("WAKE_MODE", "on"),
+        ("TAILDROP_DIR", "relative"),
+        ("TAILDROP_DIR", "/data/local/Download"),
+        ("TAILDROP_DIR", "/storage/emulated/10/Download"),
+        ("TAILDROP_DIR", "/sdcard/"),
+        ("TAILDROP_DIR", "/storage/emulated/0/"),
+        ("TAILDROP_DIR", "/sdcard//"),
+        ("TAILDROP_DIR", "/sdcard/../data"),
+        ("TAILDROP_DIR", "/storage/emulated/0/Download/.."),
+        ("TAILDROP_DIR", "/sdcard/./"),
+        ("TAILDROP_DIR", "/storage/emulated/0//abc"),
+        ("TAILDROP_DIR", "/sdcard/dir//"),
+        ("TAILDROP_DIR", "/sdcard/x\nPORT=99"),
+        ("TAILDROP_DIR", "/sdcard/x; touch /tmp/bad"),
+        ("TAILDROP_DIR", "/sdcard/\"bad\""),
+        ("EXTRA_DAEMON_FLAGS", "$(touch /tmp/bad)"),
+        ("EXTRA_DAEMON_FLAGS", "`id`"),
+        ("EXTRA_DAEMON_FLAGS", "--x|id"),
+        ("EXTRA_DAEMON_FLAGS", "--x & id"),
+        ("EXTRA_DAEMON_FLAGS", "--x > /tmp/y"),
+        ("EXTRA_DAEMON_FLAGS", "--x\t--y"),
+        ("EXTRA_DAEMON_FLAGS", "--x\nPORT=99"),
+        ("EXTRA_DAEMON_FLAGS", "--x=\"y\""),
+        ("EXTRA_DAEMON_FLAGS", "--x=y\\z"),
+    ] {
+        assert!(
+            f.ctl(&["config", "set", key, value]).is_err(),
+            "{key}={value:?}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "PORT=4096\n");
+    }
+    for flag in [
+        "--",
+        "-",
+        "--socket",
+        "-socket",
+        "--state",
+        "-state",
+        "--statedir",
+        "-statedir",
+        "--tun",
+        "-tun",
+        "--port",
+        "-port",
+        "--verbose",
+        "-verbose",
+    ] {
+        for value in [flag.to_owned(), format!("--good {flag}=test")] {
+            assert!(
+                f.ctl(&["config", "set", "EXTRA_DAEMON_FLAGS", &value])
+                    .is_err(),
+                "{value}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "PORT=4096\n");
+        }
+    }
+    for invalid in [
+        "PORT=0\nPORT=1",
+        "PORT",
+        "UNKNOWN=x",
+        "PORT=5\r",
+        "PORT=not-a-number",
+        "PORT =1",
+        " #comment",
+        "PORT=3\0",
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert!(f.ctl(&["config", "get"]).is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
+fn module_description_is_atomically_replaced_without_double_tags() {
+    let f = Fixture::new();
+    let path = f.rt.prop();
+    let mut old = File::open(&path).unwrap();
+    f.rt.set_description("Running").unwrap();
+    assert_ne!(
+        fs::metadata(&path).unwrap().ino(),
+        old.metadata().unwrap().ino()
+    );
+    let mut text = String::new();
+    old.read_to_string(&mut text).unwrap();
+    assert!(text.ends_with("description=TailDroid"));
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("description=[Running] TailDroid\n")
+    );
+    f.rt.set_description("Running").unwrap();
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("description=[Running] TailDroid\n")
+    );
+    f.rt.set_description("Stopped").unwrap();
+    f.rt.set_description("Stopped").unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "id=taildroid\nversion=1.2.3\nversionCode=00042\ndescription=[Stopped] TailDroid\n"
+    );
+    assert_eq!(fs::metadata(path).unwrap().mode() & 0o777, 0o644);
+}
+
+#[test]
+fn status_exact_schema_and_socket_presence() {
+    let f = Fixture::new();
+    f.stub(
+        "tailscaled",
+        r#"printf '1.2.3 "nightly"\\dev\tbuild\nother metadata\n'"#,
+    );
+    let expected = concat!(
+        r#"{"moduleVersion":"1.2.3","moduleVersionCode":42,"daemonRunning":false,"daemonPid":null,"#,
+        r#""daemonWanted":"stopped","socketReady":false,"taildropAutoReceiveRunning":false,"#,
+        r#""tailscaleVersion":"1.2.3 \"nightly\"\\dev\tbuild","wakeMode":"off","config":{"#,
+        r#""AUTO_START":"true","TUN_MODE":"kernel","TUN_NAME":"tailscale0","PORT":"41641","#,
+        r#""TAILDROP_DIR":"/sdcard/Download/Taildrop","TAILDROP_AUTO_RECEIVE":"true","VERBOSE":"0","#,
+        r#""EXTRA_DAEMON_FLAGS":"","WAKE_MODE":"off"}}"#,
+        "\n",
+    );
+    assert_eq!(f.ctl(&["status", "--json"]).unwrap().1, expected);
+    let path = f.rt.socket();
+    let cwd = std::env::current_dir().unwrap();
+    let _socket = UnixListener::bind(path.strip_prefix(&cwd).unwrap_or(&path)).unwrap();
+    assert_eq!(
+        f.ctl(&["status", "--json"]).unwrap().1,
+        expected.replace(r#""socketReady":false"#, r#""socketReady":true"#)
+    );
+}
+
+#[test]
+fn doctor_exact_schema_titles_and_escaping() {
+    let f = Fixture::new();
+    let content = f.ctl(&["doctor", "--json"]).unwrap().1;
+    let checks = content
+        .strip_prefix(r#"{"checks":["#)
+        .unwrap()
+        .strip_suffix("]}\n")
+        .unwrap();
+    let mut checks = checks
+        .strip_prefix('{')
+        .unwrap()
+        .strip_suffix('}')
+        .unwrap()
+        .split("},{");
+    for (id, title) in [
+        ("root", "Root access"),
+        ("module", "Root module"),
+        ("binary", "Tailscale binary"),
+        ("tun", "Kernel TUN"),
+        ("iptables", "Routing tools"),
+        ("socket", "LocalAPI socket"),
+        ("wireguard", "Kernel WireGuard"),
+    ] {
+        let prefix = format!(r#""id":"{id}","title":"{title}","status":""#);
+        let check = checks.next().unwrap().strip_prefix(&prefix).unwrap();
+        let (status, detail) = check.split_once(r#"","detail":""#).unwrap();
+        assert!(matches!(status, "pass" | "warn" | "fail"));
+        assert!(detail.ends_with('"'));
+        if id == "module" {
+            assert_eq!(status, "pass");
+            assert!(detail.ends_with(r#"/mod \"q\"\\dir""#));
+        } else if id == "binary" {
+            assert_eq!(status, "fail");
+        }
+    }
+    assert!(checks.next().is_none());
+}
+
+#[test]
+fn wireguard_config_decompresses_and_matches_exact_lines() {
+    let f = Fixture::new();
+    let path = f.rt.proc.join("config.gz");
+    assert!(!report::wireguard_config(&path));
+    for (config, expected) in [
+        ("OTHER=bar\nCONFIG_WIREGUARD=m\n", true),
+        ("CONFIG_WIREGUARD=y", true),
+        (
+            "# CONFIG_WIREGUARD is not set\nCONFIG_WIREGUARD=yfoo\nXCONFIG_WIREGUARD=m",
+            false,
+        ),
+        ("CONFIG_WIREGUARD=n\nCONFIG_WIREGUARD=y\r\n", false),
+    ] {
+        let mut encoder = GzEncoder::new(File::create(&path).unwrap(), Compression::fast());
+        encoder.write_all(config.as_bytes()).unwrap();
+        encoder.finish().unwrap();
+        assert_eq!(report::wireguard_config(&path), expected);
+    }
+}
+
+#[test]
+fn tailscale_version_cache_is_used_and_invalidates_on_binary_change() {
+    let f = Fixture::new();
+    let binary = f.stub(
+        "tailscaled",
+        r#"
+        [ "$1" = --version ] || exit 1
+        printf 'call\n' >> "$0.calls"
+        printf 'first\nmeta\n'
+    "#,
+    );
+    let calls = binary.with_extension("calls");
+    assert_eq!(f.rt.tailscale_version(), "first");
+    assert_eq!(f.rt.tailscale_version(), "first");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "call\n");
+    let cache = f.rt.run.join("tailscaled.version.cache");
+    fs::write(&cache, "invalid\nwrong").unwrap();
+    assert_eq!(f.rt.tailscale_version(), "first");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "call\ncall\n");
+    f.stub("tailscaled", "printf 'different version\\nmeta\\n'");
+    assert_eq!(f.rt.tailscale_version(), "different version");
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(f.rt.tailscale_version(), "");
+    fs::remove_file(binary).unwrap();
+    assert_eq!(f.rt.tailscale_version(), "");
+}
+
+#[test]
+fn daemon_detection_requires_exact_identity_and_reads_proc_environ() {
+    let f = Fixture::new();
+    let pidfile = f.rt.run.join("tailscaled.pid");
+    let proc = f.rt.proc.join("12345");
+    fs::create_dir(&proc).unwrap();
+    fs::write(&pidfile, "12345\n").unwrap();
+    fs::write(proc.join("comm"), "tailscaled\n").unwrap();
+    fs::write(proc.join("stat"), "12345 (tailscaled) S 0\n").unwrap();
+    let socket_arg = f.rt.socket_arg().into_string().unwrap();
+    for (arg, expected) in [
+        (socket_arg.clone(), Some(12345)),
+        (format!("{socket_arg}.other"), None),
+        (format!("--other=prefix{socket_arg}"), None),
+        ("--socket=/other/tailscaled.sock".into(), None),
+    ] {
+        fs::write(proc.join("cmdline"), format!("tailscaled\0{arg}\0")).unwrap();
+        assert_eq!(f.rt.read_daemon_pid(), expected);
+    }
+    fs::write(proc.join("cmdline"), format!("tailscaled\0{socket_arg}\0")).unwrap();
+    fs::write(f.rt.run.join("daemon.wanted"), "wake-standby\n").unwrap();
+    for (environ, expected) in [
+        ("TAILDROID_TAILDROP_DIR=\0", None),
+        ("OTHER_TAILDROID_TAILDROP_DIR=/wrong\0", None),
+        (
+            "FOO=bar\0TAILDROID_TAILDROP_DIR=/sdcard/My Files\0",
+            Some(&b"/sdcard/My Files"[..]),
+        ),
+    ] {
+        fs::write(proc.join("environ"), environ).unwrap();
+        assert_eq!(f.rt.daemon_taildrop_dir(12345).as_deref(), expected);
+        let status = f.rt.status_json().unwrap();
+        assert!(
+            status.contains(
+                r#""daemonRunning":true,"daemonPid":12345,"daemonWanted":"wake-standby""#
+            )
+        );
+        assert!(status.contains(&format!(
+            r#""taildropAutoReceiveRunning":{}"#,
+            expected.is_some()
+        )));
+    }
+    for state in ['X', 'Z'] {
+        fs::write(proc.join("stat"), format!("12345 (tailscaled) {state} 0\n")).unwrap();
+        assert_eq!(f.rt.read_daemon_pid(), None);
+    }
+    fs::write(proc.join("stat"), "12345 (tailscaled) S 0\n").unwrap();
+    for invalid in ["012345\n", "0\n", "-12345\n", "12345", "12345 \n"] {
+        fs::write(&pidfile, invalid).unwrap();
+        assert_eq!(f.rt.read_daemon_pid(), None);
+    }
+}
+
+#[test]
+fn stop_cleans_stale_files_and_runs_cleanup_with_configured_tun() {
+    let f = Fixture::new();
+    let binary = f.stub(
+        "tailscaled",
+        "printf '%s\\n' \"$@\" > \"$0.cleanup\"\nexit 1",
+    );
+    f.ctl(&["config", "set", "TUN_NAME", "tailtest"]).unwrap();
+    for (mode, tun) in [
+        ("kernel", "tailtest"),
+        ("userspace", "userspace-networking"),
+    ] {
+        f.ctl(&["config", "set", "TUN_MODE", mode]).unwrap();
+        let pidfile = f.rt.run.join("tailscaled.pid");
+        fs::write(&pidfile, "invalid\n").unwrap();
+        fs::write(f.rt.socket(), "").unwrap();
+        f.ctl(&["stop"]).unwrap();
+        assert!(!pidfile.exists());
+        assert!(!f.rt.socket().exists());
+        assert_eq!(
+            fs::read_to_string(f.rt.run.join("daemon.wanted")).unwrap(),
+            "stopped\n"
+        );
+        assert_eq!(
+            fs::read_to_string(binary.with_extension("cleanup")).unwrap(),
+            format!(
+                "--cleanup\n--state={}/state/tailscaled.state\n--tun={tun}\n",
+                f.rt.data.display()
+            )
+        );
+    }
+}
+
+#[test]
+fn blocked_start_leaves_intent_and_failed_start_records_running() {
+    let f = Fixture::new();
+    for name in ["disable", "remove"] {
+        let marker = f.rt.module.join(name);
+        fs::write(&marker, "").unwrap();
+        assert!(f.ctl(&["start"]).is_err());
+        assert!(!f.rt.run.join("daemon.wanted").exists());
+        fs::remove_file(marker).unwrap();
+    }
+    assert!(f.ctl(&["start"]).is_err());
+    assert_eq!(
+        fs::read_to_string(f.rt.run.join("daemon.wanted")).unwrap(),
+        "running\n"
+    );
+}
+
+#[test]
+fn log_reader_handles_bounds_missing_files_and_incomplete_final_lines() {
+    let f = Fixture::new();
+    let log = f.rt.daemon_log();
+    let text: String = (0..2501).map(|i| format!("{i}\n")).collect();
+    fs::write(&log, &text).unwrap();
+    for (args, expected) in [
+        (&["logs", "daemon"][..], 200),
+        (&["logs", "service"], 0),
+        (&["logs", "daemon", "--lines", "00000"], 0),
+        (&["logs", "daemon", "--lines", "02000"], 2000),
+    ] {
+        assert_eq!(f.ctl(args).unwrap().1.lines().count(), expected);
+    }
+    for value in ["-1", "+1", "1 ", "", "2001", "9999999999999999999999"] {
+        assert!(
+            f.ctl(&["logs", "daemon", "--lines", value]).is_err(),
+            "{value:?}"
+        );
+    }
+    fs::write(&log, format!("{text}last line")).unwrap();
+    assert_eq!(
+        f.ctl(&["logs", "daemon", "--lines", "002"]).unwrap().1,
+        "2500\nlast line"
+    );
+    fs::write(&log, b"").unwrap();
+    assert_eq!(f.ctl(&["logs", "daemon"]).unwrap().1, "");
+}
+
+#[test]
+fn control_lock_is_exclusive_and_close_on_exec() {
+    let f = Fixture::new();
+    let lock = f.rt.control_lock().unwrap();
+    let path = f.rt.run.join("control.lock");
+    assert_eq!(
+        sys::lock(&path, true).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "exec sleep 30"])
+        .spawn()
+        .unwrap();
+    drop(lock);
+    let result = sys::lock(&path, true);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(result.is_ok(), "exec must close inherited lock descriptors");
+}
+
+#[test]
+fn taildrop_once_passes_exact_arguments_and_exit_status() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.ctl(&["taildrop", "receive", "--twice"])
+            .unwrap_err()
+            .to_string(),
+        USAGE,
+    );
+    fs::write(f.rt.config_path(), "invalid").unwrap();
+    assert_eq!(
+        f.ctl(&["taildrop", "receive", "--once"])
+            .unwrap_err()
+            .to_string(),
+        "Expected KEY=VALUE in runtime.conf",
+    );
+    let binary = f.stub("tailscale", "printf '%s\\n' \"$@\" > \"$0.args\"\nexit 47");
+    let destination = f.root.join("My Downloads");
+    let code =
+        f.rt.with_control_lock(|| f.rt.receive(&destination))
+            .unwrap();
+    assert!(destination.is_dir());
+    assert_eq!(code, 47);
+    assert_eq!(
+        fs::read_to_string(binary.with_extension("args")).unwrap(),
+        format!(
+            "--socket={}\nfile\nget\n--conflict=rename\n{}\n",
+            f.rt.socket().display(),
+            destination.display(),
+        )
+    );
+}
+
+#[test]
+fn invalid_command_shapes_report_usage_without_side_effects() {
+    let f = Fixture::new();
+    for args in [
+        &[][..],
+        &["start", "extra"],
+        &["stop", "extra"],
+        &["restart", "extra"],
+        &["status"],
+        &["status", "--json", "extra"],
+        &["config", "get", "PORT", "extra"],
+        &["config", "set", "PORT"],
+        &["logs", "other"],
+        &["logs", "daemon", "5"],
+        &["taildrop"],
+        &["doctor"],
+        &["supervise", "extra"],
+    ] {
+        assert_eq!(f.ctl(args).unwrap_err().to_string(), USAGE, "{args:?}");
+    }
+    assert!(!f.rt.run.join("daemon.wanted").exists());
+    assert!(!f.rt.run.join("control.lock").exists());
+}

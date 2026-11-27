@@ -1,0 +1,172 @@
+use std::{
+    ffi::CString,
+    fs::{File, OpenOptions},
+    io,
+    os::{
+        fd::AsRawFd,
+        unix::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt},
+    },
+    path::Path,
+    process::Command,
+};
+
+pub(crate) fn private_umask() {
+    // SAFETY: umask takes a mode value and is called at process startup.
+    unsafe { libc::umask(0o077) };
+}
+
+pub(crate) fn lock(path: &Path, nonblocking: bool) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(path)?;
+    let flags = libc::LOCK_EX | if nonblocking { libc::LOCK_NB } else { 0 };
+    loop {
+        // SAFETY: file owns a live descriptor and flags are valid flock options.
+        if unsafe { libc::flock(file.as_raw_fd(), flags) } == 0 {
+            return Ok(file);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+pub(crate) fn executable(path: &Path) -> bool {
+    CString::new(path.as_os_str().as_bytes()).is_ok_and(|path| {
+        // SAFETY: path is a live NUL-terminated C string.
+        unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
+    })
+}
+
+pub(crate) fn is_root() -> bool {
+    // SAFETY: geteuid has no arguments or preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
+
+pub(crate) fn detach(cmd: &mut Command) {
+    // SAFETY: setsid is async-signal-safe; the closure only uses it and returns its result.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+}
+
+pub(crate) fn signal(pid: i32, sig: libc::c_int) {
+    debug_assert!(pid > 0);
+    // SAFETY: pid is a positive, validated process ID and sig is a standard signal.
+    unsafe { libc::kill(pid, sig) };
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) mod linux {
+    use super::*;
+    use std::{
+        os::fd::{BorrowedFd, FromRawFd, OwnedFd},
+        sync::{
+            OnceLock,
+            atomic::{AtomicBool, AtomicI32, Ordering},
+        },
+    };
+
+    static TERMINATED: AtomicBool = AtomicBool::new(false);
+    static SIGNAL_WRITE: AtomicI32 = AtomicI32::new(-1);
+    static SIGNAL_PIPE: OnceLock<(OwnedFd, OwnedFd)> = OnceLock::new();
+
+    extern "C" fn terminate(_: libc::c_int) {
+        TERMINATED.store(true, Ordering::Relaxed);
+        let fd = SIGNAL_WRITE.load(Ordering::Relaxed);
+        let byte = 1_u8;
+        // SAFETY: the pipe descriptor lives until process exit; write is async-signal-safe.
+        // Preserve errno in case the handler interrupted a failing syscall.
+        unsafe {
+            let errno = libc::__errno_location();
+            let saved = *errno;
+            libc::write(fd, (&raw const byte).cast(), 1);
+            *errno = saved;
+        }
+    }
+
+    pub(crate) fn terminated() -> bool {
+        TERMINATED.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn signal_pipe() -> io::Result<&'static OwnedFd> {
+        let mut fds = [-1, -1];
+        // SAFETY: fds has storage for the two descriptors pipe2 returns.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: pipe2 succeeded and returned two distinct owned descriptors.
+        let pair = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        SIGNAL_PIPE
+            .set(pair)
+            .map_err(|_| io::Error::other("Signal pipe already installed"))?;
+        let pair = SIGNAL_PIPE.get().expect("installed signal pipe");
+        SIGNAL_WRITE.store(pair.1.as_raw_fd(), Ordering::Relaxed);
+        // SAFETY: a zeroed sigaction is valid; the mask is explicitly initialized below.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = terminate as *const () as usize;
+        // SAFETY: action contains a valid handler; the old disposition is unused.
+        unsafe {
+            libc::sigemptyset(&mut action.sa_mask);
+            for sig in [libc::SIGTERM, libc::SIGINT] {
+                if libc::sigaction(sig, &action, std::ptr::null_mut()) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+        }
+        Ok(&pair.0)
+    }
+
+    pub(crate) fn inotify(path: &Path) -> io::Result<File> {
+        let path = CString::new(path.as_os_str().as_bytes())?;
+        // SAFETY: both flags are valid inotify_init1 options.
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        if fd == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the descriptor is newly owned by this call.
+        let file = unsafe { File::from_raw_fd(fd) };
+        let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO | libc::IN_MOVED_FROM;
+        // SAFETY: fd stays open and path is a live NUL-terminated C string.
+        if unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask | libc::IN_ONLYDIR) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn poll<const N: usize>(
+        fds: [BorrowedFd<'_>; N],
+        timeout_ms: i32,
+    ) -> io::Result<[libc::c_short; N]> {
+        let mut pollfds = fds.map(|fd| libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        // SAFETY: pollfds contains N initialized entries; the descriptors remain borrowed.
+        if unsafe { libc::poll(pollfds.as_mut_ptr(), N as libc::nfds_t, timeout_ms) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(pollfds.map(|fd| fd.revents))
+    }
+
+    pub(crate) fn redirect_stdio(log: &File) -> io::Result<()> {
+        for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            // SAFETY: log is open; this is called before starting any supervisor child or thread.
+            if unsafe { libc::dup2(log.as_raw_fd(), fd) } == -1 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+}
