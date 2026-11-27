@@ -284,7 +284,7 @@ fn run(rt: &Runtime, args: &[&str], out: &mut impl Write) -> Result<u8> {
             logs(&rt.run.join(file), lines, out)?;
         }
         ["taildrop", "receive"] | ["taildrop", "receive", "--once"] => {
-            return rt.with_control_lock(|| rt.receive(Path::new(&rt.config()?["TAILDROP_DIR"])));
+            return rt.receive(Path::new(&rt.config()?["TAILDROP_DIR"]));
         }
         ["supervise"] => supervise::run(rt)?,
         _ => return Err(USAGE.into()),

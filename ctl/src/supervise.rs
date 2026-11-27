@@ -68,14 +68,28 @@ mod linux {
     }
 
     fn start(rt: &Runtime) -> Result<()> {
-        if let Some(mut child) = rt.start_daemon()? {
-            thread::Builder::new()
+        if let Some(mut child) = rt.start_daemon()?
+            && let Err(error) = thread::Builder::new()
                 .name("tailscaled-reaper".into())
                 .spawn(move || {
                     let _ = child.wait();
-                })?;
+                })
+        {
+            let _ = rt.stop_daemon();
+            return Err(error.into());
         }
         Ok(())
+    }
+
+    fn sync_module_state(rt: &Runtime) -> Result<()> {
+        rt.with_control_lock(|| {
+            if rt.blocked() {
+                rt.stop_daemon()?;
+            } else if rt.read_daemon_pid().is_none() && &rt.config()?["AUTO_START"] == "true" {
+                start(rt)?;
+            }
+            Ok(())
+        })
     }
 
     fn handle_events(rt: &Runtime, watch: &mut File) -> Result<()> {
@@ -106,6 +120,10 @@ mod linux {
             events = rest;
             if mask & libc::IN_IGNORED != 0 {
                 return Err("Module watch was removed".into());
+            }
+            if mask & libc::IN_Q_OVERFLOW != 0 {
+                report(sync_module_state(rt));
+                continue;
             }
             if name.split(|byte| *byte == 0).next() != Some(b"disable") {
                 continue;

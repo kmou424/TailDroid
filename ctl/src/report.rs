@@ -60,7 +60,16 @@ impl Runtime {
 
     pub(crate) fn tailscale_version(&self) -> String {
         fn stamp(meta: &Metadata) -> String {
-            format!("{} {} {}", meta.mtime(), meta.mtime_nsec(), meta.size())
+            format!(
+                "{} {} {} {} {} {} {}",
+                meta.dev(),
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+                meta.mtime(),
+                meta.mtime_nsec(),
+                meta.size(),
+            )
         }
 
         let binary = self.daemon_bin();
@@ -249,7 +258,7 @@ fn on_path(name: &str) -> bool {
     })
 }
 
-fn socket_ready(socket: &Path) -> bool {
+pub(crate) fn socket_ready(socket: &Path) -> bool {
     fs::metadata(socket).is_ok_and(|m| m.file_type().is_socket())
 }
 

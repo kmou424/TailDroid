@@ -169,9 +169,17 @@ impl Runtime {
                     if let Err(error) =
                         atomic_write(&self.pidfile(), format!("{pid}\n").as_bytes(), 0o600)
                     {
-                        sys::signal(pid, libc::SIGTERM);
+                        let _ = child.kill();
+                        let _ = child.wait();
                         return Err(format!("Cannot record tailscaled PID: {error}").into());
                     }
+                    let _ = wait_for(Duration::from_secs(2), || {
+                        Ok(match child.try_wait()? {
+                            Some(_) => Some(()),
+                            None if crate::report::socket_ready(&self.socket()) => Some(()),
+                            None => None,
+                        })
+                    });
                     Some(child)
                 } else {
                     let _ = child.kill();
@@ -184,16 +192,22 @@ impl Runtime {
                 None
             }
         };
-        if child.is_none() {
+        let Some(mut child) = child else {
             self.set_description("Stopped")?;
             return Err(format!("tailscaled failed to start; see {}", log_path.display()).into());
-        }
+        };
         if self.blocked() {
-            self.stop_daemon()?;
-        } else {
-            self.set_description("Running")?;
+            let stop_result = self.stop_daemon();
+            let _ = child.wait();
+            stop_result?;
+            return Ok(None);
         }
-        Ok(child)
+        if let Err(error) = self.set_description("Running") {
+            let _ = self.stop_daemon();
+            let _ = child.wait();
+            return Err(error.into());
+        }
+        Ok(Some(child))
     }
 
     pub(crate) fn stop_daemon(&self) -> Result<()> {
