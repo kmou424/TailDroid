@@ -10,10 +10,11 @@ RUN_DIR=$DATA_DIR/run
 CONFIG=$DATA_DIR/runtime.conf
 PROP=$MODDIR/module.prop
 PIDFILE=$RUN_DIR/tailscaled.pid
+RECEIVER_PIDFILE=$RUN_DIR/taildrop-receiver.pid
 WANTED=$RUN_DIR/daemon.wanted
 SOCKET=$RUN_DIR/tailscaled.sock
 DAEMON_LOG=$RUN_DIR/tailscaled.log
-KEYS='AUTO_START TUN_MODE TUN_NAME PORT TAILDROP_DIR VERBOSE EXTRA_DAEMON_FLAGS WAKE_MODE'
+KEYS='AUTO_START TUN_MODE TUN_NAME PORT TAILDROP_DIR TAILDROP_AUTO_RECEIVE VERBOSE EXTRA_DAEMON_FLAGS WAKE_MODE'
 
 fail() {
     printf '%s\n' "$*" >&2
@@ -54,6 +55,8 @@ config_assign() {
             esac
             case "${2%/}/" in */../*|*/./*|*//*) return 1 ;; esac
             TAILDROP_DIR=$2 ;;
+        TAILDROP_AUTO_RECEIVE)
+            case "$2" in true|false) TAILDROP_AUTO_RECEIVE=$2 ;; *) return 1 ;; esac ;;
         VERBOSE)
             case "$2" in 0|1|2) VERBOSE=$2 ;; *) return 1 ;; esac ;;
         EXTRA_DAEMON_FLAGS)
@@ -79,6 +82,7 @@ config_value() {
         TUN_NAME) printf '%s' "$TUN_NAME" ;;
         PORT) printf '%s' "$PORT" ;;
         TAILDROP_DIR) printf '%s' "$TAILDROP_DIR" ;;
+        TAILDROP_AUTO_RECEIVE) printf '%s' "$TAILDROP_AUTO_RECEIVE" ;;
         VERBOSE) printf '%s' "$VERBOSE" ;;
         EXTRA_DAEMON_FLAGS) printf '%s' "$EXTRA_DAEMON_FLAGS" ;;
         WAKE_MODE) printf '%s' "$WAKE_MODE" ;;
@@ -92,6 +96,7 @@ config_load() {
     TUN_NAME=tailscale0
     PORT=41641
     TAILDROP_DIR=/sdcard/Download/Taildrop
+    TAILDROP_AUTO_RECEIVE=true
     VERBOSE=0
     EXTRA_DAEMON_FLAGS=
     WAKE_MODE=off
@@ -167,6 +172,110 @@ read_daemon_pid() {
     [ -r "$PIDFILE" ] && IFS= read -r daemon_pid <"$PIDFILE" && is_daemon "$daemon_pid"
 }
 
+is_receiver() {
+    is_digits "$1" || return 1
+    case "$1" in 0*) return 1 ;; esac
+    [ -r "/proc/$1/cmdline" ] || return 1
+    tr '\0' '\n' 2>/dev/null <"/proc/$1/cmdline" |
+        RECEIVER_BIN="$MODDIR/bin/tailscale" RECEIVER_SOCKET="--socket=$SOCKET" awk '
+            NR == 1 { executable = ($0 == ENVIRON["RECEIVER_BIN"]) }
+            NR == 2 { own_socket = ($0 == ENVIRON["RECEIVER_SOCKET"]) }
+            NR == 3 { file = ($0 == "file") }
+            NR == 4 { get = ($0 == "get") }
+            NR == 5 { loop = ($0 == "--loop") }
+            NR == 6 { conflict = ($0 == "--conflict=rename") }
+            END { exit !(NR == 7 && executable && own_socket && file && get && loop && conflict) }
+        '
+}
+
+read_receiver_pid() {
+    receiver_pid=
+    [ -r "$RECEIVER_PIDFILE" ] && IFS= read -r receiver_pid <"$RECEIVER_PIDFILE" && is_receiver "$receiver_pid"
+}
+
+stop_receiver_pid() {
+    kill -TERM "$1" 2>/dev/null || :
+    receiver_tries=0
+    while is_receiver "$1" && [ "$receiver_tries" -lt 20 ]; do
+        sleep 0.1
+        receiver_tries=$((receiver_tries + 1))
+    done
+    if is_receiver "$1"; then
+        kill -KILL "$1" 2>/dev/null || :
+        receiver_tries=0
+        while is_receiver "$1" && [ "$receiver_tries" -lt 10 ]; do
+            sleep 0.1
+            receiver_tries=$((receiver_tries + 1))
+        done
+        if is_receiver "$1"; then fail "Taildrop receiver did not stop"; fi
+    fi
+}
+
+stop_receiver() {
+    receiver_stopped=false
+    if read_receiver_pid; then
+        stop_receiver_pid "$receiver_pid"
+        receiver_stopped=true
+    fi
+    set +f
+    for cmdline in /proc/[0-9]*/cmdline; do
+        set -f
+        candidate=${cmdline%/cmdline}
+        candidate=${candidate##*/}
+        if is_receiver "$candidate"; then
+            stop_receiver_pid "$candidate"
+            receiver_stopped=true
+        fi
+    done
+    rm -f "$RECEIVER_PIDFILE" || fail "Cannot clear Taildrop receiver PID"
+}
+
+wait_for_socket() {
+    receiver_tries=0
+    while [ ! -S "$SOCKET" ]; do
+        if [ "$receiver_tries" -ge 30 ] || ! read_daemon_pid; then
+            printf '%s\n' "LocalAPI socket unavailable" >&2
+            return 1
+        fi
+        sleep 0.1
+        receiver_tries=$((receiver_tries + 1))
+    done
+    read_daemon_pid
+}
+
+start_receiver() {
+    [ "$TAILDROP_AUTO_RECEIVE" = true ] || return 0
+    read_receiver_pid && return 0
+    wait_for_socket || return 1
+    mkdir -p "$TAILDROP_DIR" || return 1
+    nohup "$MODDIR/bin/tailscale" --socket="$SOCKET" file get --loop --conflict=rename "$TAILDROP_DIR" \
+        </dev/null >>"$RUN_DIR/service.log" 2>&1 9>&- &
+    receiver_child=$!
+    receiver_tries=0
+    until is_receiver "$receiver_child"; do
+        if [ "$receiver_tries" -ge 20 ] || ! kill -0 "$receiver_child" 2>/dev/null; then
+            printf '%s\n' "Taildrop receiver failed to start; see $RUN_DIR/service.log" >&2
+            return 1
+        fi
+        sleep 0.1
+        receiver_tries=$((receiver_tries + 1))
+    done
+    if ! write_text "$RECEIVER_PIDFILE" "$receiver_child"; then
+        if is_receiver "$receiver_child"; then kill -TERM "$receiver_child" 2>/dev/null || :; fi
+        printf '%s\n' "Cannot record Taildrop receiver PID" >&2
+        return 1
+    fi
+}
+
+start_daemon_receiver() {
+    if [ "$TAILDROP_AUTO_RECEIVE" = true ]; then
+        start_receiver 2>>"$RUN_DIR/service.log" || {
+            printf '%s\n' "Warning: tailscaled is running but Taildrop auto-receive could not start" >>"$RUN_DIR/service.log"
+        }
+    fi
+    return 0
+}
+
 set_description() (
     [ -f "$PROP" ] || exit 0
     tmp=$(mktemp "$MODDIR/.module.prop.XXXXXX") || exit 1
@@ -186,9 +295,10 @@ start_daemon() {
     config_load
     write_text "$WANTED" running || fail "Cannot record daemon intent"
     if read_daemon_pid; then
-        set_description Running
+        set_description Running && start_daemon_receiver
         return
     fi
+    stop_receiver
     [ -x "$MODDIR/bin/tailscaled" ] || fail "tailscaled is missing or not executable"
     mkdir -p "$DATA_DIR/state" "$DATA_DIR/taildrop" || fail "Cannot create persistent directories"
     rm -f "$PIDFILE" "$SOCKET" || fail "Cannot clear stale daemon files"
@@ -219,11 +329,12 @@ start_daemon() {
         stop_daemon
         return
     fi
-    set_description Running
+    set_description Running && start_daemon_receiver
 }
 
 stop_daemon() {
     write_text "$WANTED" stopped || fail "Cannot record daemon intent"
+    stop_receiver
     if read_daemon_pid; then
         kill -TERM "$daemon_pid" 2>/dev/null || :
         tries=0
@@ -286,9 +397,10 @@ status_json() {
             esac
         done <"$PROP"
     fi
-    running=false pid=null ready=false wanted=stopped ts_version=
+    running=false pid=null ready=false receiving=false wanted=stopped ts_version=
     if read_daemon_pid; then running=true; pid=$daemon_pid; fi
     if [ -S "$SOCKET" ]; then ready=true; fi
+    if read_receiver_pid; then receiving=true; fi
     if [ -r "$WANTED" ]; then
         IFS= read -r candidate <"$WANTED" || candidate=
         case "$candidate" in running|stopped|wake-standby) wanted=$candidate ;; esac
@@ -298,8 +410,8 @@ status_json() {
     fi
     printf '{"moduleVersion":'
     json_string "$version"
-    printf ',"moduleVersionCode":%s,"daemonRunning":%s,"daemonPid":%s,"daemonWanted":"%s","socketReady":%s,"tailscaleVersion":' \
-        "$version_code" "$running" "$pid" "$wanted" "$ready"
+    printf ',"moduleVersionCode":%s,"daemonRunning":%s,"daemonPid":%s,"daemonWanted":"%s","socketReady":%s,"taildropAutoReceiveRunning":%s,"tailscaleVersion":' \
+        "$version_code" "$running" "$pid" "$wanted" "$ready" "$receiving"
     json_string "$ts_version"
     printf ',"wakeMode":"%s","config":{' "$WAKE_MODE"
     separator=
@@ -405,7 +517,17 @@ case "${1:-}" in
                 lock_control
                 config_load
                 config_assign "$3" "$4" || fail "Unknown config key or invalid value: $3"
-                config_write ;;
+                if [ "$3" = TAILDROP_DIR ]; then
+                    mkdir -p "$TAILDROP_DIR" || fail "Cannot create Taildrop directory"
+                fi
+                config_write || fail "Cannot write runtime.conf"
+                case "$3" in
+                    TAILDROP_AUTO_RECEIVE|TAILDROP_DIR)
+                        if read_daemon_pid; then
+                            stop_receiver
+                            start_receiver
+                        fi ;;
+                esac ;;
             *) usage ;;
         esac ;;
     logs)
@@ -425,9 +547,16 @@ case "${1:-}" in
     taildrop)
         [ "${2:-}" = receive ] || usage
         { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --once ]; }; } || usage
+        lock_control
         config_load
         mkdir -p "$TAILDROP_DIR" || fail "Cannot create Taildrop directory"
-        exec "$MODDIR/bin/tailscale" --socket="$SOCKET" file get "$TAILDROP_DIR" ;;
+        stop_receiver
+        manual_status=0
+        "$MODDIR/bin/tailscale" --socket="$SOCKET" file get --conflict=rename "$TAILDROP_DIR" || manual_status=$?
+        if [ "$receiver_stopped" = true ] && read_daemon_pid; then
+            start_daemon_receiver
+        fi
+        exit "$manual_status" ;;
     doctor)
         [ "$#" -eq 2 ] && [ "$2" = --json ] || usage
         doctor_json ;;

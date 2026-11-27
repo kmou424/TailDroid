@@ -191,6 +191,7 @@ def package_two_in_one(
         )
         verify_alignment_and_signature(root, signed)
         verify_release.audit_zip(signed)
+        verify_release.verify_locales(root, signed)
         toolchain.apk_sha256(signed).write_text(
             f"{toolchain.sha256_digest(signed)}  {output.name}\n", encoding="ascii",
         )

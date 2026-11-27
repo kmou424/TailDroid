@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the Unified release package's ZIP, native payload, signing, and metadata."""
+"""Audit the Unified release package's ZIP, native payload, signing, metadata, and locales."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ HOST_MAGICS = {
     b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
 }
 MODULE_NAMESPACES = ("bin/", "scripts/", "META-INF/com/google/android/")
+CORE_STRINGS = ("overview", "peers", "taildrop", "settings")
 
 
 def is_mach_o(prefix: bytes) -> bool:
@@ -135,6 +136,23 @@ def verify_sha256(apk: Path) -> None:
         raise ValueError(f"SHA-256 sidecar does not match {apk.name}")
 
 
+def verify_locales(root: Path, apk: Path) -> None:
+    aapt2 = toolchain.find_build_tool(root, "aapt2")
+    output = toolchain.run_checked([aapt2, "dump", "resources", apk], capture=True)
+    configurations: dict[str, set[str]] = {}
+    resource = None
+    for line in output.splitlines():
+        if header := re.match(r"\s*resource\s+0x[0-9a-fA-F]+\s+(\S+)", line):
+            resource = header[1]
+        elif resource and (configuration := re.match(r'\s+\(([^()]*)\)\s+(?:"|@string/)', line)):
+            configurations.setdefault(resource, set()).add(configuration[1] or "default")
+    for name in CORE_STRINGS:
+        resource = f"string/{name}"
+        missing = {"default", "zh"} - configurations.get(resource, set())
+        if missing:
+            raise ValueError(f"{resource} missing APK string configurations: {', '.join(sorted(missing))}")
+
+
 def verify(root: Path, apk: Path) -> None:
     if not apk.name.startswith("TailDroid-") or apk.suffix != ".apk":
         raise ValueError(f"Expected a TailDroid-*.apk: {apk.name}")
@@ -143,6 +161,7 @@ def verify(root: Path, apk: Path) -> None:
     apk_version = packaging.read_apk_version(root, apk)
     if module_version != apk_version:
         raise ValueError(f"module.prop version {module_version!r} differs from APK metadata {apk_version!r}")
+    verify_locales(root, apk)
     packaging.verify_alignment_and_signature(root, apk)
     print(f"Verified {apk} ({apk.stat().st_size} bytes, version {apk_version[1]})")
 
