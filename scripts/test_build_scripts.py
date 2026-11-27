@@ -18,8 +18,9 @@ from unittest.mock import patch
 from xml.etree import ElementTree
 
 if __package__:
-    from . import package_two_in_one as packaging, toolchain, verify_release as verifier
+    from . import build_ctl, package_two_in_one as packaging, toolchain, verify_release as verifier
 else:
+    import build_ctl
     import package_two_in_one as packaging
     import toolchain
     import verify_release as verifier
@@ -50,8 +51,37 @@ class TempTest(unittest.TestCase):
 class ToolchainTests(TempTest):
     def test_artifact_paths(self) -> None:
         self.assertEqual(toolchain.tailscaled_output(self.root), self.root / "build/tailscale/tailscaled")
+        self.assertEqual(toolchain.ctl_output(self.root), self.root / "build/ctl/taildroid-ctl")
         self.assertEqual(toolchain.app_apk(self.root, "release"), self.root / "app/build/outputs/apk/release/app-release.apk")
         self.assertEqual(toolchain.two_in_one_apk(self.root, "release", "1.0.0"), self.root / "dist/TailDroid-1.0.0.apk")
+
+    def test_find_cargo_preserves_rustup_proxy_name(self) -> None:
+        rustup = self.root / "rustup"
+        rustup.touch(0o755)
+        cargo = self.root / "cargo"
+        cargo.symlink_to(rustup)
+        with patch.dict(os.environ, {"PATH": str(self.root)}):
+            self.assertEqual(toolchain.find_cargo(), cargo)
+        with patch.object(toolchain.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "Cargo toolchain not found on PATH."):
+                toolchain.find_cargo()
+
+    def test_verify_ctl_requires_static_16kb_arm64_elf(self) -> None:
+        binary = toolchain.ctl_output(self.root)
+        with self.assertRaises(FileNotFoundError):
+            build_ctl.verify(self.root)
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(elf_fixture())
+        with patch("builtins.print"):
+            build_ctl.verify(self.root)
+        for data, error in (
+            (elf_fixture(interpreter=True), "must not contain PT_INTERP"),
+            (elf_fixture(alignment=4096), "PT_LOAD alignment"),
+            (elf_fixture(machine=62), "AArch64 ELF64"),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                binary.write_bytes(data)
+                build_ctl.verify(self.root)
 
     def test_release_apk_prefers_signed_then_unsigned(self) -> None:
         signed = toolchain.app_apk(self.root, "release")
@@ -171,7 +201,7 @@ class PackagingTests(TempTest):
             archive.writestr("classes.dex", b"dex", compress_type=zipfile.ZIP_STORED)
             archive.writestr("META-INF/com/example/metadata", b"metadata")
             archive.writestr("META-INF/OLD.RSA", b"old")
-        payload = {"module.prop": b"module", "bin/taildroid-ctl": b"ctl"}
+        payload = {"module.prop": b"module", "bin/taildroid-ctl": elf_fixture()}
         packaging.inject_payload(source, output, payload)
         with zipfile.ZipFile(output) as archive:
             self.assertEqual(archive.namelist(), ["classes.dex", "META-INF/com/example/metadata", *payload])
@@ -188,14 +218,19 @@ class PackagingTests(TempTest):
         port = toolchain.tailscaled_output(self.root)
         port.parent.mkdir(parents=True)
         port.write_bytes(b"arm64")
+        ctl = toolchain.ctl_output(self.root)
+        ctl.parent.mkdir(parents=True)
+        ctl.write_bytes(elf_fixture())
         (self.root / "module").symlink_to(MODULE, target_is_directory=True)
         (self.root / "THIRD_PARTY_NOTICES.md").write_bytes(b"notice")
         payload = packaging.payload_files(self.root, 1, "1.0.0")
         self.assertEqual(tuple(payload), packaging.PAYLOAD_ENTRIES)
         self.assertEqual(payload["bin/tailscaled"], b"arm64")
+        self.assertEqual(payload["bin/taildroid-ctl"], elf_fixture())
         self.assertEqual(payload["THIRD_PARTY_NOTICES.txt"], b"notice")
         self.assertEqual(payload["META-INF/com/google/android/updater-script"], b"#MAGISK\n")
         self.assertNotIn("bin/tailscale", payload)
+        self.assertNotIn("scripts/inotify-handler.sh", payload)
 
     def test_packager_rejects_wrong_application_id_before_signing(self) -> None:
         apk = self.root / "source.apk"
@@ -211,8 +246,11 @@ class PackagingTests(TempTest):
 
     def test_audit_blocks_malformed_apk_before_publish(self) -> None:
         source = self.root / "source.apk"
-        payload = dict.fromkeys(packaging.PAYLOAD_ENTRIES, b"data")
-        payload.update({"module.prop": packaging.render_module_prop(TEMPLATE, "1.0.0", 1), "bin/tailscaled": elf_fixture()})
+        for binary in (toolchain.tailscaled_output(self.root), toolchain.ctl_output(self.root)):
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(elf_fixture())
+        (self.root / "module").symlink_to(MODULE, target_is_directory=True)
+        (self.root / "THIRD_PARTY_NOTICES.md").write_bytes(b"notice")
         output = toolchain.two_in_one_apk(self.root, "debug", "1.0.0")
 
         def copy_apk(command, **kwargs):
@@ -224,7 +262,6 @@ class PackagingTests(TempTest):
 
         with (
             patch.object(packaging, "read_apk_version", return_value=(1, "1.0.0")),
-            patch.object(packaging, "payload_files", return_value=payload),
             patch.object(packaging, "signing_credentials", return_value=(source, "", "", "")),
             patch.object(packaging, "verify_alignment_and_signature"),
             patch.object(verifier, "verify_locales") as verify_locales,
@@ -246,13 +283,29 @@ class PackagingTests(TempTest):
                     with self.assertRaisesRegex(ValueError, "unexpected binary payload"):
                         packaging.package_two_in_one(self.root, profile="debug", app_apk=source)
                     self.assertEqual(output.read_bytes(), published)
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("classes.dex", b"dex")
+            toolchain.ctl_output(self.root).write_bytes(elf_fixture(alignment=4096))
+            with self.assertRaisesRegex(ValueError, "bin/taildroid-ctl: invalid PT_LOAD alignment"):
+                packaging.package_two_in_one(self.root, profile="debug", app_apk=source)
+            self.assertEqual(output.read_bytes(), published)
 
 
-def elf_fixture(*, machine: int = 183, alignment: int = 16384, kind: int = 1, vaddr: int = 0) -> bytes:
-    size = verifier.ELF64_HEADER.size + verifier.ELF64_PROGRAM_HEADER.size
-    return verifier.ELF64_HEADER.pack(
-        b"\x7fELF\x02\x01\x01".ljust(16, b"\0"), 3, machine, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0,
-    ) + verifier.ELF64_PROGRAM_HEADER.pack(kind, 5, 0, vaddr, 0, size, size, alignment)
+def elf_fixture(
+    *, machine: int = 183, alignment: int = 16384, kind: int = 1, vaddr: int = 0, interpreter: bool = False,
+) -> bytes:
+    header, segment = verifier.ELF64_HEADER, verifier.ELF64_PROGRAM_HEADER
+    phnum = 2 if interpreter else 1
+    interp = b"/system/bin/linker64\0" if interpreter else b""
+    offset = header.size + phnum * segment.size
+    size = offset + len(interp)
+    data = header.pack(
+        b"\x7fELF\x02\x01\x01".ljust(16, b"\0"), 3, machine, 1, 0, header.size, 0, 0,
+        header.size, segment.size, phnum, 0, 0, 0,
+    ) + segment.pack(kind, 5, 0, vaddr, 0, size, size, alignment)
+    if interpreter:
+        data += segment.pack(3, 4, offset, 0, 0, len(interp), len(interp), 1) + interp
+    return data
 
 
 class VerifierTests(TempTest):
@@ -296,7 +349,10 @@ class VerifierTests(TempTest):
     def write_apk(self, extra: dict[str, bytes] | None = None, missing: str | None = None) -> Path:
         apk = self.root / "TailDroid-1.0.0.apk"
         data = dict.fromkeys(packaging.PAYLOAD_ENTRIES, b"data")
-        data.update({"module.prop": packaging.render_module_prop(TEMPLATE, "1.0.0", 1), "bin/tailscaled": elf_fixture()})
+        data.update({
+            "module.prop": packaging.render_module_prop(TEMPLATE, "1.0.0", 1),
+            "bin/tailscaled": elf_fixture(interpreter=True), "bin/taildroid-ctl": elf_fixture(),
+        })
         data.update(extra or {})
         if missing is not None:
             del data[missing]
@@ -322,7 +378,12 @@ class VerifierTests(TempTest):
             ({"lib/x86_64/libhost.so": elf_fixture(machine=62)}, "path or ABI"),
             ({"lib/arm64-v8a/libtest.so": elf_fixture(alignment=4096)}, "PT_LOAD alignment"),
             ({"bin/tailscaled": elf_fixture(machine=62)}, "AArch64 ELF64"),
+            ({"bin/taildroid-ctl": b"#!/bin/sh\n"}, "bin/taildroid-ctl: truncated ELF64"),
+            ({"bin/taildroid-ctl": elf_fixture(alignment=4096)}, "bin/taildroid-ctl: invalid PT_LOAD alignment"),
+            ({"bin/taildroid-ctl": elf_fixture(machine=62)}, "bin/taildroid-ctl: expected .*AArch64 ELF64"),
+            ({"bin/taildroid-ctl": elf_fixture(interpreter=True)}, "bin/taildroid-ctl: .*PT_INTERP"),
             ({"bin/extra": b"junk"}, "unexpected Root module entry"),
+            ({"scripts/inotify-handler.sh": b"stale"}, "unexpected Root module entry: scripts/inotify-handler.sh"),
             ({"assets/host": b"\xcf\xfa\xed\xfe"}, "unexpected binary payload"),
             ({"assets/../host": b"junk"}, "unsafe ZIP entry"),
         ):
@@ -402,22 +463,33 @@ class VerifierTests(TempTest):
 
 
 class ControlTests(TempTest):
+    @classmethod
+    def setUpClass(cls) -> None:
+        subprocess.run(
+            [toolchain.find_cargo(), "build", "--manifest-path", "ctl/Cargo.toml"], cwd=ROOT, check=True,
+        )
+        cls.control = ROOT / "ctl/target/debug/taildroid-ctl"
+
     def setUp(self) -> None:
         super().setUp()
         self.mod = self.root / 'module "quoted"\\path'
         self.data = self.root / "data"
         self.bin = self.mod / "bin"
         self.run_dir = self.data / "run"
+        self.proc = self.root / "proc"
         self.bin.mkdir(parents=True)
         self.run_dir.mkdir(parents=True)
         self.prop = self.mod / "module.prop"
         self.prop.write_bytes(packaging.render_module_prop(TEMPLATE, "1.2.3", 42))
-        self.env = {**os.environ, "TAILDROID_MODDIR": str(self.mod), "TAILDROID_DATA_DIR": str(self.data)}
-        self.control = MODULE / "bin/taildroid-ctl"
+        self.env = {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "TAILDROID_MODDIR": str(self.mod), "TAILDROID_DATA_DIR": str(self.data),
+            "TAILDROID_PROC_DIR": str(self.proc),
+        }
 
     def ctl(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
-            ["sh", str(self.control), *args],
+            [self.control, *args],
             env=self.env, capture_output=True, text=True, timeout=10,
         )
         if ok:
@@ -432,13 +504,11 @@ class ControlTests(TempTest):
         exe.chmod(0o755)
 
     def test_config_defaults_and_valid_updates(self) -> None:
-        self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
-        self.stub("mkdir", 'case "$2" in /sdcard/*) exit 0;; *) exec /bin/mkdir "$@";; esac\n')
         self.assertEqual(dict(line.split("=", 1) for line in self.ctl("config", "get").stdout.splitlines()), DEFAULTS)
         self.assertFalse((self.data / "runtime.conf").exists())
         for key, value in {
             "AUTO_START": "false", "TUN_MODE": "userspace", "TUN_NAME": "ab_AB-123",
-            "PORT": "65535", "TAILDROP_DIR": "/sdcard/Download/My Files",
+            "PORT": "65535",
             "TAILDROP_AUTO_RECEIVE": "false",
             "VERBOSE": "2", "EXTRA_DAEMON_FLAGS": "--no-logs-no-support --debug=127.0.0.1:4000",
             "WAKE_MODE": "off",
@@ -501,6 +571,9 @@ class ControlTests(TempTest):
         pid_file = self.run_dir / "tailscaled.pid"
         with subprocess.Popen(["sleep", "20"]) as unrelated:
             try:
+                process = self.proc / str(unrelated.pid)
+                process.mkdir(parents=True)
+                (process / "comm").write_text("sleep\n")
                 pid_file.write_text(f"{unrelated.pid}\n", encoding="ascii")
                 self.prop.write_text(self.prop.read_text().replace("description=", "description=[Running] "))
                 self.ctl("stop")
@@ -514,11 +587,8 @@ class ControlTests(TempTest):
         self.assertEqual((self.run_dir / "daemon.wanted").read_text(), "stopped\n")
 
     def test_daemon_pid_requires_an_exact_socket_argument(self) -> None:
-        proc = self.root / "proc"
-        self.control = self.root / "taildroid-ctl"
-        self.control.write_text((MODULE / "bin/taildroid-ctl").read_text().replace('"/proc/', f'"{proc}/'))
         pid = 12345
-        process = proc / str(pid)
+        process = self.proc / str(pid)
         process.mkdir(parents=True)
         (self.run_dir / "tailscaled.pid").write_text(f"{pid}\n")
         (process / "comm").write_text("tailscaled\n")
@@ -566,316 +636,122 @@ class ControlTests(TempTest):
         self.assertEqual(self.ctl("logs", "service").stdout, "")
         self.ctl("logs", "daemon", "--lines", "2001", ok=False)
 
-    def test_taildrop_receives_once_with_explicit_socket(self) -> None:
-        self.stub("tailscale", "printf '%s\\n' \"$@\"\n")
-        destination = "/storage/emulated/0/download folder"
-        created = self.root / "created"
-        self.env["CREATED"] = str(created)
-        self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
-        self.stub("mkdir", 'case "$2" in /storage/emulated/0/*) printf "%s\\n" "$2" >"$CREATED";; *) exec /bin/mkdir "$@";; esac\n')
-        self.ctl("config", "set", "TAILDROP_DIR", destination)
-        self.assertEqual(self.ctl("taildrop", "receive", "--once").stdout.splitlines(), [
-            f"--socket={self.run_dir / 'tailscaled.sock'}", "file", "get", "--conflict=rename", destination,
-        ])
-        self.assertEqual(created.read_text(), destination + "\n")
-
-    def setup_receiver_processes(self) -> None:
-        self.proc = self.root / "proc"
-        self.lifecycle = self.root / "lifecycle"
-        self.storage = self.root / "sdcard"
-        self.receiver_pidfile = self.run_dir / "taildrop-receiver.pid"
-        self.control = self.root / "taildroid-ctl"
-        self.control.write_text((MODULE / "bin/taildroid-ctl").read_text().replace("/proc/", f"{self.proc}/"))
-        self.env.update(PROC=str(self.proc), LIFECYCLE=str(self.lifecycle), STORAGE=str(self.storage), RUNDIR=str(self.run_dir))
-        self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
-        self.stub("mkdir", '''
-            case "$2" in
-                /sdcard/*) exec /bin/mkdir -p "$STORAGE/${2#/sdcard/}" ;;
-            esac
-            exec /bin/mkdir "$@"
-        ''')
-        helper = self.root / "process.py"
-        helper.write_text("""
-import fcntl, os, signal, socket, sys
+    def test_direct_file_mode_restarts_daemon_on_toggle(self) -> None:
+        lifecycle = self.root / "lifecycle"
+        cli_calls = self.root / "cli-calls"
+        self.env.update(LIFECYCLE=str(lifecycle), CLI_CALLS=str(cli_calls))
+        helper = self.root / "fake-tailscaled.py"
+        helper.write_text(r"""
+import os, shutil, signal, socket, sys
 from pathlib import Path
 
-mode, executable, *arguments = sys.argv[1:]
 pid = os.getpid()
-process = Path(os.environ["PROC"]) / str(pid)
-log = Path(os.environ["LIFECYCLE"])
-sock = None
-if mode == "daemon" and "SKIP_SOCKET" not in os.environ:
-    socket_path = next(arg.split("=", 1)[1] for arg in arguments if arg.startswith("--socket="))
-    sock = socket.socket(socket.AF_UNIX)
-    sock.bind(socket_path)
-    sock.listen()
+process = Path(os.environ["TAILDROID_PROC_DIR"]) / str(pid)
+socket_path = next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--socket="))
+sock = socket.socket(socket.AF_UNIX)
+sock.bind(socket_path)
+sock.listen()
 
 def record(action):
-    with log.open("a") as stream:
-        stream.write(f"{action} {mode} {pid}\\n")
-
-if mode == "manual":
-    record("start")
-    assert arguments[3] == "--conflict=rename"
-    run = Path(os.environ["RUNDIR"])
-    if not (run / "control.lock.d").is_dir():
-        with (run / "control.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                pass
-            else:
-                raise AssertionError("manual receive ran without the control lock")
-    assert not any(b"--loop" in entry.read_bytes() for entry in Path(os.environ["PROC"]).glob("*/cmdline"))
-    record("stop")
-    sys.exit(int(os.environ.get("MANUAL_STATUS", "0")))
+    with open(os.environ["LIFECYCLE"], "a") as log:
+        log.write(f"{action} {pid}\n")
 
 def stop(*_):
+    sock.close()
     record("stop")
-    (process / "cmdline").unlink(missing_ok=True)
+    shutil.rmtree(process)
     sys.exit(0)
 
 signal.signal(signal.SIGTERM, stop)
 process.mkdir(parents=True)
-(process / "comm").write_text("tailscaled\\n")
-(process / "stat").write_text(f"{pid} (tailscaled) S 1\\n")
+(process / "comm").write_text("tailscaled\n")
+(process / "stat").write_text(f"{pid} (tailscaled) S 1\n")
+(process / "environ").write_bytes(b"".join(os.fsencode(f"{k}={v}") + b"\0" for k, v in os.environ.items()))
 record("start")
-(process / "cmdline").write_bytes(("\\0".join([executable, *arguments]) + "\\0").encode())
+cmdline = process / ".cmdline"
+cmdline.write_bytes(b"".join(os.fsencode(arg) + b"\0" for arg in sys.argv[1:]))
+cmdline.rename(process / "cmdline")
 while True:
     signal.pause()
-""".replace("\0", r"\0"))
-        python = shlex.quote(sys.executable)
-        helper_path = shlex.quote(str(helper))
+""", encoding="utf-8")
         self.stub("tailscaled", f'''
             case "$1" in --version) echo 1.104.7; exit ;; --cleanup) exit ;; esac
-            exec {python} {helper_path} daemon "$0" "$@"
+            exec {shlex.quote(sys.executable)} {shlex.quote(str(helper))} "$0" "$@"
         ''')
-        self.stub("tailscale", f'''
-            case "$4" in --loop) mode=receiver ;; *) mode=manual ;; esac
-            exec {python} {helper_path} "$mode" "$0" "$@"
-        ''')
+        self.stub("tailscale", 'printf "%s\\n" "$*" >>"$CLI_CALLS"\nexit 1\n')
 
         def cleanup() -> None:
-            if self.lifecycle.exists():
-                started = set()
-                for event, _, pid in map(str.split, self.lifecycle.read_text().splitlines()):
-                    (started.add if event == "start" else started.discard)(int(pid))
-                for pid in started:
-                    try:
-                        os.kill(pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
+            for process in self.proc.glob("*/cmdline"):
+                try:
+                    os.kill(int(process.parent.name), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
 
         self.addCleanup(cleanup)
 
-    def lifecycle_events(self) -> list[str]:
-        return [line.rsplit(" ", 1)[0] for line in self.lifecycle.read_text().splitlines()]
+        def daemon_pid(*, receiving: bool) -> int:
+            status = json.loads(self.ctl("status", "--json").stdout)
+            self.assertTrue(status["daemonRunning"])
+            self.assertTrue(status["socketReady"])
+            self.assertIs(status["taildropAutoReceiveRunning"], receiving)
+            pid = status["daemonPid"]
+            entries = (self.proc / str(pid) / "environ").read_bytes().split(b"\0")
+            self.assertEqual(
+                [entry for entry in entries if entry.startswith(b"TAILDROID_TAILDROP_DIR=")],
+                [b"TAILDROID_TAILDROP_DIR=/sdcard/Download/Taildrop"] if receiving else [],
+            )
+            return pid
 
-    def test_taildrop_receiver_start_stop_and_reconcile(self) -> None:
-        self.setup_receiver_processes()
-        pidfile = self.receiver_pidfile
-        self.ctl("config", "set", "TAILDROP_DIR", "/sdcard/Download/First")
-        self.assertFalse(self.lifecycle.exists())
         self.ctl("start")
-        first = json.loads(self.ctl("status", "--json").stdout)
-        self.assertTrue(first["taildropAutoReceiveRunning"])
-        receiver = int(pidfile.read_text())
-        self.ctl("start")
-        self.assertEqual(int(pidfile.read_text()), receiver)
-
-        self.ctl("config", "set", "TAILDROP_DIR", "/sdcard/Download/New files")
-        new = int(pidfile.read_text())
-        self.assertNotEqual(new, receiver)
-        self.assertTrue((self.proc / str(new) / "cmdline").read_bytes().endswith(b"/sdcard/Download/New files\0"))
+        first = daemon_pid(receiving=True)
         self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "false")
-        disabled = json.loads(self.ctl("status", "--json").stdout)
-        self.assertFalse(disabled["taildropAutoReceiveRunning"])
-        self.assertEqual(disabled["daemonPid"], first["daemonPid"])
-        self.assertFalse(pidfile.exists())
+        second = daemon_pid(receiving=False)
+        self.assertNotEqual(second, first)
         self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "true")
-        self.assertTrue(json.loads(self.ctl("status", "--json").stdout)["taildropAutoReceiveRunning"])
+        third = daemon_pid(receiving=True)
+        self.assertNotEqual(third, second)
         self.ctl("stop")
-        self.assertEqual(
-            self.lifecycle_events(),
-            ["start daemon", "start receiver", "stop receiver", "start receiver", "stop receiver",
-             "start receiver", "stop receiver", "stop daemon"],
-        )
-        self.assertFalse(pidfile.exists())
-
-    def test_stop_cleans_orphan_receiver_before_daemon(self) -> None:
-        self.setup_receiver_processes()
-        self.ctl("start")
-        self.receiver_pidfile.unlink()
-        self.ctl("stop")
-        self.assertEqual(self.lifecycle_events(), ["start daemon", "start receiver", "stop receiver", "stop daemon"])
-
-    def test_disabled_auto_receive_starts_without_localapi_socket(self) -> None:
-        self.setup_receiver_processes()
-        self.env["SKIP_SOCKET"] = "1"
-        self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "false")
-        self.assertEqual(self.ctl("start").stderr, "")
         status = json.loads(self.ctl("status", "--json").stdout)
-        self.assertTrue(status["daemonRunning"])
+        self.assertFalse(status["daemonRunning"])
         self.assertFalse(status["socketReady"])
-        self.assertFalse((self.run_dir / "service.log").exists())
-        self.ctl("stop")
-        self.assertEqual(self.lifecycle_events(), ["start daemon", "stop daemon"])
-
-    def test_receiver_directory_failure_does_not_fail_daemon_start(self) -> None:
-        self.setup_receiver_processes()
-        path = self.storage / "Download/Taildrop"
-        path.parent.mkdir(parents=True)
-        path.touch()
-        self.ctl("start")
-        self.assertIn("Taildrop auto-receive could not start", (self.run_dir / "service.log").read_text())
-        status = json.loads(self.ctl("status", "--json").stdout)
-        self.assertTrue(status["daemonRunning"])
-        self.assertTrue(status["socketReady"])
         self.assertFalse(status["taildropAutoReceiveRunning"])
-        self.assertIn("description=[Running]", self.prop.read_text())
-        self.ctl("stop")
-
-    def test_invalid_receive_directory_preserves_running_receiver_and_config(self) -> None:
-        self.setup_receiver_processes()
-        self.ctl("config", "set", "TAILDROP_DIR", "/sdcard/Download/Valid")
-        self.ctl("start")
-        active = self.receiver_pidfile.read_text()
-        config = (self.data / "runtime.conf").read_bytes()
-        (self.storage / "Download" / "Not a folder").touch()
-        rejected = self.ctl("config", "set", "TAILDROP_DIR", "/sdcard/Download/Not a folder", ok=False)
-        self.assertIn("Cannot create Taildrop directory", rejected.stderr)
-        self.assertEqual((self.data / "runtime.conf").read_bytes(), config)
-        self.assertEqual(self.receiver_pidfile.read_text(), active)
-        self.assertEqual(self.lifecycle_events(), ["start daemon", "start receiver"])
-        self.ctl("stop")
-
-    def test_manual_receive_serializes_with_auto_receiver_and_preserves_exit_status(self) -> None:
-        self.setup_receiver_processes()
-        self.ctl("start")
-        for code in (0, 7):
-            with self.subTest(code=code):
-                active = self.receiver_pidfile.read_text()
-                self.env["MANUAL_STATUS"] = str(code)
-                self.assertEqual(self.ctl("taildrop", "receive", "--once", ok=code == 0).returncode, code)
-                self.assertNotEqual(self.receiver_pidfile.read_text(), active)
-                self.assertEqual(self.lifecycle_events()[-4:], ["stop receiver", "start manual", "stop manual", "start receiver"])
-        self.ctl("stop")
-
-    def test_taildrop_receiver_pid_requires_exact_arguments(self) -> None:
-        proc = self.root / "proc"
-        self.control = self.root / "taildroid-ctl"
-        self.control.write_text((MODULE / "bin/taildroid-ctl").read_text().replace('"/proc/', f'"{proc}/'))
-        pid = 12345
-        process = proc / str(pid)
-        process.mkdir(parents=True)
-        pidfile = self.run_dir / "taildrop-receiver.pid"
-        pidfile.write_text(f"{pid}\n")
-        expected = [
-            str(self.bin / "tailscale"), f"--socket={self.run_dir / 'tailscaled.sock'}", "file", "get",
-            "--loop", "--conflict=rename", "/sdcard/Download/Taildrop",
-        ]
-
-        def running(*arguments: str) -> bool:
-            (process / "cmdline").write_bytes(("\0".join(arguments) + "\0").encode())
-            return json.loads(self.ctl("status", "--json").stdout)["taildropAutoReceiveRunning"]
-
-        self.assertTrue(running(*expected))
-        for index, spoof in ((0, "/bin/sh"), (1, "--socket=/another/socket"), (4, "--loop=false"), (5, "--conflict=overwrite")):
-            with self.subTest(index=index, spoof=spoof):
-                candidate = expected.copy()
-                candidate[index] = spoof
-                self.assertFalse(running(*candidate))
-
-    def test_inotify_handler_only_dispatches_disable_events(self) -> None:
-        self.stub("taildroid-ctl", "printf '%s\\n' \"$@\"\n")
-        handler = MODULE / "scripts/inotify-handler.sh"
-        for event, name, action in (("n", "disable", "stop"), ("d", "disable", "start"), ("n", "remove", "")):
-            with self.subTest(event=event, name=name):
-                result = subprocess.run(
-                    ["sh", str(handler), event, str(self.mod), name], env=self.env,
-                    check=True, capture_output=True, text=True, timeout=10,
-                )
-                self.assertEqual(result.stdout.strip(), action)
+        self.assertEqual(lifecycle.read_text().splitlines(), [
+            f"{event} {pid}" for pid in (first, second, third) for event in ("start", "stop")
+        ])
+        self.assertEqual(list(self.proc.iterdir()), [])
+        self.assertFalse(cli_calls.exists())
 
 
 class ServiceTests(TempTest):
-    def setUp(self) -> None:
-        super().setUp()
-        self.mod = self.root / "module"
-        self.data = self.root / "data"
-        self.mocks = self.root / "mocks"
-        self.events = self.root / "events"
-        self.prop = self.root / "boot.completed"
-        (self.mod / "bin").mkdir(parents=True)
-        self.mocks.mkdir()
-        self.service = self.mod / "service.sh"
-        shutil.copy2(MODULE / "service.sh", self.service)
-        self.env = {
-            **os.environ, "PATH": f"{self.mocks}{os.pathsep}{os.environ['PATH']}",
-            "TAILDROID_DATA_DIR": str(self.data), "BOOT_PROP": str(self.prop), "EVENTS": str(self.events),
-        }
-        self.stub("getprop", 'if [ -e "$BOOT_PROP" ]; then echo 1; else echo 0; fi\n')
-        self.stub("logcat", ': >"$BOOT_PROP"\nprintf "%s\\n" "boot log event"\n')
-        self.stub("timeout", '[ "$1:$2" = "180:/system/bin/sh" ] || exit 64\nshift 2\nexec sh "$@"\n')
-        self.stub("inotifyd", 'printf "watcher:%s:%s\\n" "$1" "$2" >>"$EVENTS"\n')
-        self.stub(
-            "flock", f"exec {shlex.quote(sys.executable)} -c "
-            "'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)'\n",
+    def test_execs_supervisor_from_full_path_and_bare_name(self) -> None:
+        module = (self.root / "module with spaces").resolve()
+        control = module / "bin/taildroid-ctl"
+        control.parent.mkdir(parents=True)
+        control.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$$" "$0" "$TAILDROID_MODDIR" "$PWD" "$@"\nexit 23\n',
+            encoding="utf-8",
         )
-        self.stub("taildroid-ctl", (
-            'case "$1" in\n'
-            '  config) printf "%s\\n" "${AUTO_START:-true}" ;;\n'
-            '  start) printf "start\\n" >>"$EVENTS" ;;\n'
-            '  *) exit 64 ;;\n'
-            'esac\n'
-        ), self.mod / "bin")
-
-    def stub(self, name: str, body: str, directory: Path | None = None) -> None:
-        path = (directory or self.mocks) / name
-        path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-        path.chmod(0o755)
-
-    def boot(self, expected: int = 0, *, bare_name: bool = False) -> list[str]:
-        self.events.unlink(missing_ok=True)
-        result = subprocess.run(
-            ["sh", self.service.name if bare_name else str(self.service)],
-            cwd=self.mod if bare_name else None, env=self.env, timeout=10, check=False,
-        )
-        log = (self.data / "run/service.log").read_text(encoding="utf-8")
-        self.assertEqual(result.returncode, expected, log)
-        return sorted(self.events.read_text().splitlines()) if self.events.exists() else []
-
-    @property
-    def watch_event(self) -> str:
-        mod = self.mod.resolve()
-        return f"watcher:{mod}/scripts/inotify-handler.sh:{mod}:dn"
-
-    def test_boot_log_event_triggers_start_and_one_watcher(self) -> None:
-        self.assertEqual(self.boot(), ["start", self.watch_event])
-        self.assertTrue(self.prop.exists())
-
-    def test_auto_start_false_and_disable_keep_watcher(self) -> None:
-        self.prop.touch()
-        self.env["AUTO_START"] = "false"
-        self.assertEqual(self.boot(bare_name=True), [self.watch_event])
-        self.env["AUTO_START"] = "true"
-        (self.mod / "disable").touch()
-        self.assertEqual(self.boot(), [self.watch_event])
-
-    def test_boot_deadline_leaves_only_watcher(self) -> None:
-        self.stub("timeout", '[ "$1:$2" = "180:/system/bin/sh" ] || exit 64\nexit 124\n')
-        self.assertEqual(self.boot(), [self.watch_event])
-        self.assertIn("skipping automatic start", (self.data / "run/service.log").read_text())
-
-    def test_watcher_lock_blocks_duplicate_launch(self) -> None:
-        import fcntl
-
-        self.prop.touch()
-        run_dir = self.data / "run"
-        run_dir.mkdir(parents=True)
-        with (run_dir / "watcher.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            self.assertEqual(self.boot(expected=1), [])
+        control.chmod(0o755)
+        alias = self.root / "module link"
+        alias.symlink_to(module, target_is_directory=True)
+        service = alias / "service.sh"
+        shutil.copy2(MODULE / "service.sh", service)
+        for path, cwd in ((str(service), self.root), (service.name, alias)):
+            with self.subTest(path=path):
+                with subprocess.Popen(
+                    ["sh", path], cwd=cwd, env={**os.environ, "TAILDROID_MODDIR": "stale"},
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ) as child:
+                    try:
+                        stdout, stderr = child.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.communicate()
+                        raise
+                    self.assertEqual(child.returncode, 23, stderr)
+                    self.assertEqual(stdout.splitlines(), [
+                        str(child.pid), str(control), str(module), str(module), "supervise",
+                    ])
 
 
 class CustomizeTests(TempTest):
@@ -923,7 +799,7 @@ class ShellSyntaxTests(unittest.TestCase):
             path for path in MODULE.rglob("*")
             if path.is_file() and (path.suffix == ".sh" or path.read_bytes().startswith(b"#!"))
         )
-        self.assertEqual(len(scripts), 6)
+        self.assertEqual(len(scripts), 4)
         for path in scripts:
             with self.subTest(path=path.relative_to(ROOT)):
                 subprocess.run(["sh", "-n", str(path)], check=True)

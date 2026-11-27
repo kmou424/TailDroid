@@ -45,7 +45,7 @@ def is_mach_o(prefix: bytes) -> bool:
     )
 
 
-def elf_load_alignments(data: bytes) -> list[int]:
+def elf_load_alignments(data: bytes, *, require_static: bool = False) -> list[int]:
     """Read AArch64 ELF64 program headers and validate 16 KB loadability."""
     if len(data) < ELF64_HEADER.size:
         raise ValueError("truncated ELF64 header")
@@ -63,6 +63,8 @@ def elf_load_alignments(data: bytes) -> list[int]:
             data, phoff + index * phentsize,
         )
         if p_type == 3:  # PT_INTERP
+            if require_static:
+                raise ValueError("static ELF must not contain PT_INTERP")
             if offset + filesz > len(data) or data[offset:offset + filesz] not in (
                 b"/system/bin/linker64\0", b"/apex/com.android.runtime/bin/linker64\0",
             ):
@@ -111,14 +113,15 @@ def audit_zip(apk: Path) -> tuple[int, str]:
                 raise ValueError(f"unexpected symlink in APK: {name}")
             if name.startswith(MODULE_NAMESPACES) and name not in required:
                 raise ValueError(f"unexpected Root module entry: {name}")
-            expected_elf = name == "bin/tailscaled" or ARM64_LIBRARY.fullmatch(name) is not None
+            static_ctl = name == "bin/taildroid-ctl"
+            expected_elf = static_ctl or name == "bin/tailscaled" or ARM64_LIBRARY.fullmatch(name) is not None
             if name.startswith("lib/") and not expected_elf:
                 raise ValueError(f"unexpected native library path or ABI: {name}")
             with archive.open(info) as stream:
                 prefix = stream.read(8)
                 if expected_elf:
                     try:
-                        elf_load_alignments(prefix + stream.read())
+                        elf_load_alignments(prefix + stream.read(), require_static=static_ctl)
                     except ValueError as error:
                         raise ValueError(f"{name}: {error}") from error
                 elif prefix.startswith((b"\x7fELF", b"MZ")) or is_mach_o(prefix):

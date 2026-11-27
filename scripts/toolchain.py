@@ -87,6 +87,13 @@ def find_go() -> Path:
     return Path(go).resolve()
 
 
+def find_cargo() -> Path:
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        raise RuntimeError("Cargo toolchain not found on PATH.")
+    return Path(cargo).absolute()
+
+
 def run_checked(
     cmd: Sequence[str | Path],
     *,
@@ -105,6 +112,10 @@ def run_checked(
 
 def tailscaled_output(root: Path) -> Path:
     return root / "build" / "tailscale" / "tailscaled"
+
+
+def ctl_output(root: Path) -> Path:
+    return root / "build" / "ctl" / "taildroid-ctl"
 
 
 def app_apk(root: Path, profile: str) -> Path:

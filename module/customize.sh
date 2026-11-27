@@ -4,12 +4,12 @@ SKIPUNZIP=1
 
 ui_print "- Installing TailDroid"
 for entry in module.prop service.sh uninstall.sh bin/tailscaled bin/taildroid-ctl \
-  scripts/inotify-handler.sh THIRD_PARTY_NOTICES.txt; do
+  THIRD_PARTY_NOTICES.txt; do
   unzip -o "$ZIPFILE" "$entry" -d "$MODPATH" >&2 || abort "Unable to extract $entry"
 done
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644 || abort "Unable to set payload permissions"
-for entry in service.sh uninstall.sh bin/tailscaled bin/taildroid-ctl scripts/inotify-handler.sh; do
+for entry in service.sh uninstall.sh bin/tailscaled bin/taildroid-ctl; do
   set_perm "$MODPATH/$entry" 0 0 0755 || abort "Unable to set permissions on $entry"
 done
 ln -sf tailscaled "$MODPATH/bin/tailscale" || abort "Unable to link tailscale"

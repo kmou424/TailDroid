@@ -27,7 +27,6 @@ PAYLOAD_ENTRIES = (
     "META-INF/com/google/android/updater-script",
     "bin/tailscaled",
     "bin/taildroid-ctl",
-    "scripts/inotify-handler.sh",
     "THIRD_PARTY_NOTICES.txt",
 )
 APPLICATION_ID = "moe.kmou424.taildroid"
@@ -106,6 +105,7 @@ def payload_files(root: Path, code: int, name: str) -> dict[str, bytes]:
     module = root / "module"
     inputs = {
         "bin/tailscaled": toolchain.tailscaled_output(root),
+        "bin/taildroid-ctl": toolchain.ctl_output(root),
         "THIRD_PARTY_NOTICES.txt": root / "THIRD_PARTY_NOTICES.md",
     }
     payload = {"module.prop": render_module_prop((module / "module.prop.in").read_text(), name, code)}

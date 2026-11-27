@@ -8,6 +8,10 @@ default:
 tailscale:
     python3 scripts/orchestrate.py tailscale
 
+# Build and verify the static Root module control binary.
+ctl:
+    python3 scripts/orchestrate.py ctl
+
 # Assemble the Companion APK.
 app profile="debug":
     ./gradlew {{ if profile == "debug" { ":app:assembleDebug" } else if profile == "release" { ":app:assembleRelease" } else { error("profile must be debug or release") } }}
@@ -19,6 +23,10 @@ package profile="release" suffix="":
 # Run the Python build-script tests.
 test-scripts:
     python3 scripts/orchestrate.py test-scripts
+
+# Check and test the Rust control binary.
+test-ctl:
+    python3 scripts/orchestrate.py test-ctl
 
 # Run Companion JVM tests and ktlint.
 test-app:
@@ -32,11 +40,13 @@ test:
 verify profile="debug" suffix="":
     python3 scripts/orchestrate.py verify --profile="$1" --suffix="$2"
 
-# Lint Kotlin and Root module scripts.
+# Lint Kotlin, Rust, and Root module scripts.
 lint:
     ./gradlew :app:ktlintCheck
-    shellcheck -s sh module/customize.sh module/service.sh module/uninstall.sh module/bin/taildroid-ctl module/scripts/inotify-handler.sh module/META-INF/com/google/android/update-binary
+    cd ctl && cargo fmt --check && cargo clippy --all-targets -- -D warnings
+    shellcheck -s sh module/customize.sh module/service.sh module/uninstall.sh module/META-INF/com/google/android/update-binary
 
-# Format Kotlin sources.
+# Format Kotlin and Rust sources.
 fmt:
     ./gradlew :app:ktlintFormat
+    cd ctl && cargo fmt

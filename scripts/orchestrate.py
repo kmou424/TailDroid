@@ -31,6 +31,19 @@ def tailscale(root: Path) -> None:
         run(root, sys.executable, "scripts/build_tailscale.py", action)
 
 
+def ctl(root: Path) -> None:
+    toolchain.find_cargo()
+    run(root, sys.executable, "scripts/build_ctl.py", "all")
+
+
+def test_ctl(root: Path) -> None:
+    cargo = str(toolchain.find_cargo())
+    crate = root / "ctl"
+    run(crate, cargo, "fmt", "--check")
+    run(crate, cargo, "clippy", "--all-targets", "--", "-D", "warnings")
+    run(crate, cargo, "test")
+
+
 def test_scripts(root: Path) -> None:
     run(
         root, sys.executable, "-m", "unittest", "-v",
@@ -46,7 +59,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tailscale")
+    commands.add_parser("ctl")
     commands.add_parser("test")
+    commands.add_parser("test-ctl")
     commands.add_parser("test-scripts")
     for name, default in (("package", "release"), ("verify", "debug")):
         command = commands.add_parser(name)
@@ -58,6 +73,10 @@ def main() -> int:
     try:
         if args.command == "tailscale":
             tailscale(root)
+        if args.command == "ctl":
+            ctl(root)
+        if args.command in ("test", "test-ctl", "verify"):
+            test_ctl(root)
         if args.command in ("test", "test-scripts", "verify"):
             test_scripts(root)
         if args.command == "test":
@@ -65,6 +84,7 @@ def main() -> int:
         if args.command in ("package", "verify"):
             suffix = toolchain.normalize_apk_suffix(args.suffix)
             tailscale(root)
+            ctl(root)
             checks = (*JVM_TASKS, ":app:verifyRuntimeDependencies") if args.command == "verify" else ()
             gradle(root, *checks, f":app:assemble{args.profile.capitalize()}")
             apk = package_two_in_one.package_two_in_one(root, profile=args.profile, suffix=suffix)
