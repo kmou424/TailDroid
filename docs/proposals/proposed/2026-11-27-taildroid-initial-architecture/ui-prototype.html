@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>TailDroid — Pure Miuix (HyperOS) &amp; Material 3 Expressive Prototype</title>
+<title>TailDroid — Full Interactive Prototype (Miuix &amp; Material 3 Expressive)</title>
 <style>
   :root {
     --font-sans: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Roboto", "Noto Sans CJK SC", sans-serif;
@@ -18,12 +18,12 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 24px 16px 48px;
-    gap: 20px;
+    padding: 20px 16px 48px;
+    gap: 18px;
   }
   .toolbar {
     width: 100%;
-    max-width: 1120px;
+    max-width: 1180px;
     background: rgba(22, 27, 38, 0.92);
     border: 1px solid rgba(255,255,255,0.08);
     border-radius: 18px;
@@ -31,34 +31,33 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px 18px;
+    gap: 10px 16px;
   }
-  .toolbar h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; margin-right: auto; }
-  .toolbar h1 span { color: #8ab4f8; font-weight: 500; font-size: 13px; margin-left: 8px; }
+  .toolbar h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; margin-right: auto; }
+  .toolbar h1 span { color: #8ab4f8; font-weight: 500; font-size: 12.5px; margin-left: 8px; }
   .ctrl-group { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #94a3b8; }
   .seg {
-    display: inline-flex;
+    display: inline-flex; flex-wrap: wrap;
     background: rgba(255,255,255,0.05);
-    padding: 3px;
-    border-radius: 10px;
+    padding: 3px; border-radius: 10px;
     border: 1px solid rgba(255,255,255,0.06);
   }
   .seg button {
     border: none; background: transparent; color: #94a3b8;
-    font: inherit; font-size: 12px; font-weight: 600;
-    padding: 5px 10px; border-radius: 7px; cursor: pointer;
-    transition: all .18s ease;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 9px; border-radius: 7px; cursor: pointer;
+    transition: all .15s ease;
   }
-  .seg button.active { background: #3b5bdb; color: #fff; }
+  .seg button.active { background: #2c71e8; color: #fff; }
   .workspace {
     width: 100%;
-    max-width: 1120px;
+    max-width: 1180px;
     display: grid;
     grid-template-columns: 392px 1fr;
     gap: 24px;
     align-items: start;
   }
-  @media (max-width: 880px) {
+  @media (max-width: 900px) {
     .workspace { grid-template-columns: 1fr; justify-items: center; }
   }
 
@@ -73,7 +72,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    transition: background .22s ease, color .22s ease;
+    transition: background .2s ease, color .2s ease;
   }
   .status-bar {
     height: 36px;
@@ -84,144 +83,265 @@
     font-size: 12px;
     font-weight: 600;
     flex-shrink: 0;
-    z-index: 15;
+    z-index: 25;
   }
   .topbar {
-    padding: 10px 20px 12px;
+    padding: 8px 16px 10px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-shrink: 0;
-    z-index: 10;
+    z-index: 25;
+    position: relative;
   }
-  .topbar-back, .topbar-action {
+  .topbar-btn {
     width: 38px; height: 38px; border-radius: 999px; border: none; cursor: pointer;
     display: grid; place-items: center;
     background: var(--icon-btn-bg); color: var(--fg);
+    transition: opacity .15s ease, transform .12s ease;
+    flex-shrink: 0;
   }
-  .topbar-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; flex: 1; }
+  .topbar-btn:active { transform: scale(0.94); }
+  .topbar-btn[disabled] { opacity: 0.35; cursor: default; }
+  .topbar-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; flex: 1; padding-left: 4px; }
   .phone[data-mode="material"] .topbar-title { font-size: 30px; font-weight: 600; letter-spacing: -0.025em; }
-  .topbar-title.sub { font-size: 20px; font-weight: 650; }
+  .topbar-title.sub { font-size: 19px; font-weight: 650; padding-left: 2px; }
+  .phone[data-mode="miuix"] .topbar-title.sub { text-align: center; padding-right: 38px; }
+  .phone[data-mode="miuix"] .topbar.has-actions .topbar-title.sub { padding-right: 0; text-align: left; }
+
   .scroll-area {
     flex: 1;
     overflow-y: auto;
-    padding: 4px var(--gutter) 112px;
+    padding: 4px var(--gutter) 114px;
     display: flex;
     flex-direction: column;
     gap: var(--section-gap);
+    position: relative;
   }
-  .scroll-area.docked { padding-bottom: 24px; }
+  .scroll-area.docked { padding-bottom: 26px; }
   .scroll-area::-webkit-scrollbar { display: none; }
 
-  /* Theme Variables: Pure Miuix (HyperOS) */
+  /* Overflow Popup Menu */
+  .popup-backdrop {
+    position: absolute; inset: 0; z-index: 40;
+  }
+  .popup-menu {
+    position: absolute; top: 82px; right: 16px; min-width: 176px;
+    background: var(--popup-bg);
+    border: 1px solid var(--popup-border);
+    border-radius: var(--popup-radius);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.22);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    padding: 6px;
+    z-index: 45;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .popup-item {
+    border: none; background: transparent; color: var(--fg);
+    font: inherit; font-size: 14px; font-weight: 500;
+    padding: 10px 12px; border-radius: 10px;
+    display: flex; align-items: center; gap: 10px;
+    cursor: pointer; text-align: left;
+  }
+  .popup-item:hover { background: var(--icon-btn-bg); }
+  .popup-item.danger { color: var(--err-fg); }
+  .popup-item.selected { color: var(--primary); font-weight: 650; }
+  .popup-item[disabled] { opacity: 0.4; cursor: default; }
+
+  /* Theme Variables: Pure HyperOS Miuix (ZERO Monet) */
   .phone[data-mode="miuix"][data-theme="light"] {
-    --bg: #f7f7f7; --card: #ffffff; --card-alt: #ebebee; --fg: #111318; --fg-sub: #6b7280;
-    --primary: #3482ff; --on-primary: #ffffff; --primary-tint: rgba(52,130,255,0.12);
-    --status-card-bg: #dffae4; --status-card-fg: #0f3d20; --status-card-sub: #2d6641; --status-accent: #168a45;
-    --icon-btn-bg: rgba(17,19,24,0.05); --chip-bg: rgba(15,61,32,0.08); --divider: rgba(17,19,24,0.08);
-    --pos-bg: #c7f2d2; --pos-fg: #0e4f28; --info-bg: #dce8ff; --info-fg: #174ea6; --neu-bg: #eceff4; --neu-fg: #334155;
+    --bg: #f7f7f7; --card: #ffffff; --card-alt: #eceef2; --fg: #111318; --fg-sub: #6b7280;
+    --primary: #2c71e8; --on-primary: #ffffff; --primary-tint: #dce9ff;
+    --dis-pri-bg: #d6e4fa; --dis-pri-fg: #3e5a82;
+    --hero-run-bg: linear-gradient(145deg, #e4fce9 0%, #cef3d8 100%);
+    --hero-run-fg: #0f3d20; --hero-run-sub: #2d6641; --hero-run-btn: #148040; --hero-run-btn-fg: #ffffff;
+    --hero-off-bg: linear-gradient(145deg, #eef2f9 0%, #e2e9f4 100%);
+    --hero-off-fg: #141c2b; --hero-off-sub: #4b5870; --hero-off-badge: rgba(44,113,232,0.12); --hero-off-ic: #2c71e8;
+    --hero-warn-bg: linear-gradient(145deg, #fff5e4 0%, #fde5c2 100%);
+    --hero-warn-fg: #5e3100; --hero-warn-sub: #7a4b16; --hero-warn-badge: rgba(180,83,9,0.14); --hero-warn-ic: #b45309;
+    --alert-err-bg: #fff0ee; --alert-err-bd: #f6c8c2; --alert-err-badge: #fadad5; --alert-err-fg: #8c1d18; --alert-err-sub: #6e3531;
+    --alert-warn-bg: #fff6e5; --alert-warn-bd: #f3d49c; --alert-warn-badge: #fce5bc; --alert-warn-fg: #6e3800; --alert-warn-sub: #6b4c2a;
+    --about-hero-bg: linear-gradient(180deg, #e4eeff 0%, #f3f6fd 62%, #ffffff 100%);
+    --icon-btn-bg: rgba(17,19,24,0.06); --divider: rgba(17,19,24,0.08);
+    --pos-bg: #d8f5e2; --pos-fg: #0e4f28; --info-bg: #dce8ff; --info-fg: #174ea6; --warn-bg: #ffeed6; --warn-fg: #7d3400; --err-bg: #ffdad6; --err-fg: #93000a; --neu-bg: #e7ebf2; --neu-fg: #334155;
     --gutter: 12px; --section-gap: 12px; --card-radius: 18px; --hero-radius: 20px;
-    --dock-bg: rgba(255,255,255,0.84); --dock-border: rgba(255,255,255,0.80); --dock-shadow: 0 10px 30px rgba(15,23,42,0.12);
-    --dock-pill: rgba(52,130,255,0.13); --dock-active: #3482ff;
-    --miuix-tab-well: #ececef; --miuix-tab-active: #ffffff; --miuix-switch-off: #e2e4e8;
-    --miuix-nav-fg: #111318;
+    --dock-bg: rgba(255,255,255,0.88); --dock-border: rgba(255,255,255,0.85); --dock-shadow: 0 10px 30px rgba(15,23,42,0.12);
+    --dock-pill: rgba(44,113,232,0.14); --dock-active: #2c71e8;
+    --popup-bg: rgba(255,255,255,0.95); --popup-border: rgba(17,19,24,0.08); --popup-radius: 16px;
+    --miuix-tab-well: #ececef; --miuix-tab-active: #ffffff; --miuix-switch-off: #e2e4e8; --miuix-nav-fg: #111318;
   }
   .phone[data-mode="miuix"][data-theme="dark"] {
     --bg: #111216; --card: #1d1f26; --card-alt: #282b34; --fg: #f1f3f8; --fg-sub: #959cad;
-    --primary: #5796ff; --on-primary: #071936; --primary-tint: rgba(87,150,255,0.18);
-    --status-card-bg: #1a3825; --status-card-fg: #d7f9e2; --status-card-sub: #8dd1a6; --status-accent: #4ade80;
-    --icon-btn-bg: rgba(255,255,255,0.08); --chip-bg: rgba(255,255,255,0.10); --divider: rgba(255,255,255,0.09);
-    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #23262c; --neu-fg: #dce1ea;
+    --primary: #2d6ef1; --on-primary: #ffffff; --primary-tint: rgba(45,110,241,0.22);
+    --dis-pri-bg: #223047; --dis-pri-fg: #94b4e0;
+    --hero-run-bg: linear-gradient(145deg, #1a3b27 0%, #12291c 100%);
+    --hero-run-fg: #d7f9e2; --hero-run-sub: #8dd1a6; --hero-run-btn: #4ade80; --hero-run-btn-fg: #072110;
+    --hero-off-bg: linear-gradient(145deg, #212633 0%, #181c26 100%);
+    --hero-off-fg: #f1f3f8; --hero-off-sub: #9ba5ba; --hero-off-badge: rgba(114,163,255,0.16); --hero-off-ic: #8bb4ff;
+    --hero-warn-bg: linear-gradient(145deg, #352612 0%, #261a0c 100%);
+    --hero-warn-fg: #ffdfad; --hero-warn-sub: #dfbe8c; --hero-warn-badge: rgba(251,191,36,0.18); --hero-warn-ic: #fbbf24;
+    --alert-err-bg: #2d1719; --alert-err-bd: #5a2a2f; --alert-err-badge: #492126; --alert-err-fg: #ffb4ab; --alert-err-sub: #e6b8b3;
+    --alert-warn-bg: #2d2212; --alert-warn-bd: #5a431f; --alert-warn-badge: #473518; --alert-warn-fg: #ffd699; --alert-warn-sub: #dfc299;
+    --about-hero-bg: linear-gradient(180deg, #1a2748 0%, #1b2030 62%, #1d1f26 100%);
+    --icon-btn-bg: rgba(255,255,255,0.09); --divider: rgba(255,255,255,0.09);
+    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --warn-bg: #3a2510; --warn-fg: #ffd699; --err-bg: #42171b; --err-fg: #ffb4ab; --neu-bg: #272b36; --neu-fg: #dce1ea;
     --gutter: 12px; --section-gap: 12px; --card-radius: 18px; --hero-radius: 20px;
-    --dock-bg: rgba(34,37,46,0.84); --dock-border: rgba(255,255,255,0.10); --dock-shadow: 0 12px 32px rgba(0,0,0,0.45);
-    --dock-pill: rgba(87,150,255,0.22); --dock-active: #7fb0ff;
-    --miuix-tab-well: #1d1f26; --miuix-tab-active: #313542; --miuix-switch-off: #353844;
-    --miuix-nav-fg: #f1f3f8;
+    --dock-bg: rgba(34,37,46,0.88); --dock-border: rgba(255,255,255,0.10); --dock-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    --dock-pill: rgba(45,110,241,0.28); --dock-active: #7fb0ff;
+    --popup-bg: rgba(34,37,46,0.96); --popup-border: rgba(255,255,255,0.10); --popup-radius: 16px;
+    --miuix-tab-well: #1d1f26; --miuix-tab-active: #313542; --miuix-switch-off: #353844; --miuix-nav-fg: #f1f3f8;
   }
   .phone[data-mode="miuix"][data-theme="amoled"] {
-    --bg: #000000; --card: #14151a; --card-alt: #1f212a; --fg: #f4f6fa; --fg-sub: #8e96a8;
-    --primary: #5796ff; --on-primary: #071936; --primary-tint: rgba(87,150,255,0.18);
-    --status-card-bg: #132c1d; --status-card-fg: #d7f9e2; --status-card-sub: #87c9a0; --status-accent: #4ade80;
-    --icon-btn-bg: rgba(255,255,255,0.09); --chip-bg: rgba(255,255,255,0.10); --divider: rgba(255,255,255,0.10);
-    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #1f2228; --neu-fg: #dce1ea;
+    --bg: #000000; --card: #14151a; --card-alt: #1f212a; --fg: #f4f6fa; --fg-sub: #959cad;
+    --primary: #2d6ef1; --on-primary: #ffffff; --primary-tint: rgba(45,110,241,0.22);
+    --dis-pri-bg: #223047; --dis-pri-fg: #94b4e0;
+    --hero-run-bg: linear-gradient(145deg, #132e1f 0%, #0c1f14 100%);
+    --hero-run-fg: #d7f9e2; --hero-run-sub: #8dd1a6; --hero-run-btn: #4ade80; --hero-run-btn-fg: #072110;
+    --hero-off-bg: linear-gradient(145deg, #181c26 0%, #11141c 100%);
+    --hero-off-fg: #f4f6fa; --hero-off-sub: #9ba5ba; --hero-off-badge: rgba(114,163,255,0.16); --hero-off-ic: #8bb4ff;
+    --hero-warn-bg: linear-gradient(145deg, #2a1d0d 0%, #1d1308 100%);
+    --hero-warn-fg: #ffdfad; --hero-warn-sub: #dfbe8c; --hero-warn-badge: rgba(251,191,36,0.18); --hero-warn-ic: #fbbf24;
+    --alert-err-bg: #261214; --alert-err-bd: #502227; --alert-err-badge: #401b20; --alert-err-fg: #ffb4ab; --alert-err-sub: #e6b8b3;
+    --alert-warn-bg: #261c0d; --alert-warn-bd: #503a19; --alert-warn-badge: #3f2d14; --alert-warn-fg: #ffd699; --alert-warn-sub: #dfc299;
+    --about-hero-bg: linear-gradient(180deg, #15203c 0%, #141722 62%, #14151a 100%);
+    --icon-btn-bg: rgba(255,255,255,0.09); --divider: rgba(255,255,255,0.10);
+    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --warn-bg: #3a2510; --warn-fg: #ffd699; --err-bg: #42171b; --err-fg: #ffb4ab; --neu-bg: #22252f; --neu-fg: #dce1ea;
     --gutter: 12px; --section-gap: 12px; --card-radius: 18px; --hero-radius: 20px;
-    --dock-bg: rgba(24,26,33,0.86); --dock-border: rgba(255,255,255,0.12); --dock-shadow: 0 12px 32px rgba(0,0,0,0.65);
-    --dock-pill: rgba(87,150,255,0.22); --dock-active: #7fb0ff;
-    --miuix-tab-well: #14151a; --miuix-tab-active: #272a34; --miuix-switch-off: #2c2f3a;
-    --miuix-nav-fg: #f4f6fa;
+    --dock-bg: rgba(24,26,33,0.90); --dock-border: rgba(255,255,255,0.12); --dock-shadow: 0 12px 32px rgba(0,0,0,0.65);
+    --dock-pill: rgba(45,110,241,0.28); --dock-active: #7fb0ff;
+    --popup-bg: rgba(24,26,33,0.96); --popup-border: rgba(255,255,255,0.12); --popup-radius: 16px;
+    --miuix-tab-well: #14151a; --miuix-tab-active: #272a34; --miuix-switch-off: #2c2f3a; --miuix-nav-fg: #f4f6fa;
   }
 
-  /* Theme Variables: Pure Material 3 Expressive */
+  /* Theme Variables: Material 3 Expressive (MCU 6.0.0 SPEC_2025) */
   .phone[data-mode="material"][data-theme="light"] {
     --bg: #faf9ff; --card: #eef0fa; --card-alt: #e3e6f5; --fg: #191b23; --fg-sub: #575d6d;
     --primary: #3b5bdb; --on-primary: #ffffff; --primary-tint: #dce2ff;
-    --status-card-bg: #dce2ff; --status-card-fg: #0b1d63; --status-card-sub: #304282; --status-accent: #2c4cc9;
-    --icon-btn-bg: #eceef9; --chip-bg: rgba(255,255,255,0.70); --divider: transparent;
-    --pos-bg: #d8f5e2; --pos-fg: #0e4f28; --info-bg: #dce8ff; --info-fg: #174ea6; --neu-bg: #eceff4; --neu-fg: #334155;
+    --dis-pri-bg: #e0e2ec; --dis-pri-fg: #6b7080;
+    --hero-run-bg: linear-gradient(145deg, #e1e6ff 0%, #d0daff 100%);
+    --hero-run-fg: #0b1d63; --hero-run-sub: #304282; --hero-run-btn: #3b5bdb; --hero-run-btn-fg: #ffffff;
+    --hero-off-bg: linear-gradient(145deg, #eef0fa 0%, #e1e5f5 100%);
+    --hero-off-fg: #191b23; --hero-off-sub: #52586c; --hero-off-badge: #dce2ff; --hero-off-ic: #2c4cc9;
+    --hero-warn-bg: linear-gradient(145deg, #fff4e0 0%, #fce5c0 100%);
+    --hero-warn-fg: #5e3100; --hero-warn-sub: #7a4b16; --hero-warn-badge: #fad8a5; --hero-warn-ic: #9a4700;
+    --alert-err-bg: #fff0ee; --alert-err-bd: #f5c6c0; --alert-err-badge: #ffdad6; --alert-err-fg: #8c1d18; --alert-err-sub: #6e3531;
+    --alert-warn-bg: #fff6e5; --alert-warn-bd: #f3d49c; --alert-warn-badge: #ffeed6; --alert-warn-fg: #6e3800; --alert-warn-sub: #6b4c2a;
+    --about-hero-bg: linear-gradient(180deg, #dfe5ff 0%, #eef0fa 100%);
+    --icon-btn-bg: #e5e8f8; --divider: transparent;
+    --pos-bg: #d8f5e2; --pos-fg: #0e4f28; --info-bg: #dce8ff; --info-fg: #174ea6; --warn-bg: #ffeed6; --warn-fg: #7d3400; --err-bg: #ffdad6; --err-fg: #93000a; --neu-bg: #e4e7f0; --neu-fg: #334155;
     --gutter: 16px; --section-gap: 14px; --card-radius: 20px; --hero-radius: 28px;
     --dock-bg: #eceef9; --dock-border: rgba(59,91,219,0.08); --dock-shadow: 0 6px 22px rgba(25,27,35,0.14);
     --dock-pill: #d3dcff; --dock-active: #1c3aa9;
+    --popup-bg: #f3f4fc; --popup-border: rgba(59,91,219,0.10); --popup-radius: 16px;
     --m3-switch-track-off: #e3e6f5; --m3-switch-outline: #747889;
   }
   .phone[data-mode="material"][data-theme="dark"] {
     --bg: #11131a; --card: #1d202a; --card-alt: #272b38; --fg: #e4e6f0; --fg-sub: #9ea4b7;
     --primary: #b5c4ff; --on-primary: #102678; --primary-tint: #25387a;
-    --status-card-bg: #23346e; --status-card-fg: #e2e8ff; --status-card-sub: #b9c7f8; --status-accent: #b5c4ff;
-    --icon-btn-bg: #222634; --chip-bg: rgba(17,19,26,0.36); --divider: transparent;
-    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #23262c; --neu-fg: #dce1ea;
+    --dis-pri-bg: #262934; --dis-pri-fg: #8d93a8;
+    --hero-run-bg: linear-gradient(145deg, #273a7a 0%, #1d2b5b 100%);
+    --hero-run-fg: #e2e8ff; --hero-run-sub: #b9c7f8; --hero-run-btn: #b5c4ff; --hero-run-btn-fg: #102678;
+    --hero-off-bg: linear-gradient(145deg, #232736 0%, #1a1e2a 100%);
+    --hero-off-fg: #e4e6f0; --hero-off-sub: #9ea4b7; --hero-off-badge: #2c3556; --hero-off-ic: #b5c4ff;
+    --hero-warn-bg: linear-gradient(145deg, #352612 0%, #261a0c 100%);
+    --hero-warn-fg: #ffdfad; --hero-warn-sub: #dfbe8c; --hero-warn-badge: #4c3718; --hero-warn-ic: #ffd699;
+    --alert-err-bg: #2d1719; --alert-err-bd: #5a2a2f; --alert-err-badge: #492126; --alert-err-fg: #ffb4ab; --alert-err-sub: #e6b8b3;
+    --alert-warn-bg: #2d2212; --alert-warn-bd: #5a431f; --alert-warn-badge: #473518; --alert-warn-fg: #ffd699; --alert-warn-sub: #dfc299;
+    --about-hero-bg: linear-gradient(180deg, #253672 0%, #1d202a 100%);
+    --icon-btn-bg: #252938; --divider: transparent;
+    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --warn-bg: #3a2510; --warn-fg: #ffd699; --err-bg: #42171b; --err-fg: #ffb4ab; --neu-bg: #282c38; --neu-fg: #dce1ea;
     --gutter: 16px; --section-gap: 14px; --card-radius: 20px; --hero-radius: 28px;
     --dock-bg: #252936; --dock-border: rgba(255,255,255,0.06); --dock-shadow: 0 8px 24px rgba(0,0,0,0.45);
     --dock-pill: #344788; --dock-active: #dce3ff;
+    --popup-bg: #242836; --popup-border: rgba(255,255,255,0.08); --popup-radius: 16px;
     --m3-switch-track-off: #272b38; --m3-switch-outline: #8d92a6;
   }
   .phone[data-mode="material"][data-theme="amoled"] {
     --bg: #000000; --card: #161820; --card-alt: #20232e; --fg: #e8eaf4; --fg-sub: #969cb0;
     --primary: #b5c4ff; --on-primary: #102678; --primary-tint: #223269;
-    --status-card-bg: #1d2b5b; --status-card-fg: #e2e8ff; --status-card-sub: #b4c2f5; --status-accent: #b5c4ff;
-    --icon-btn-bg: #1d202b; --chip-bg: rgba(0,0,0,0.34); --divider: transparent;
-    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #1f2228; --neu-fg: #dce1ea;
+    --dis-pri-bg: #21242e; --dis-pri-fg: #8c92a6;
+    --hero-run-bg: linear-gradient(145deg, #21326b 0%, #16224a 100%);
+    --hero-run-fg: #e2e8ff; --hero-run-sub: #b4c2f5; --hero-run-btn: #b5c4ff; --hero-run-btn-fg: #102678;
+    --hero-off-bg: linear-gradient(145deg, #1d212e 0%, #141720 100%);
+    --hero-off-fg: #e8eaf4; --hero-off-sub: #969cb0; --hero-off-badge: #262e49; --hero-off-ic: #b5c4ff;
+    --hero-warn-bg: linear-gradient(145deg, #2b1e0d 0%, #1e1408 100%);
+    --hero-warn-fg: #ffdfad; --hero-warn-sub: #dfbe8c; --hero-warn-badge: #432f14; --hero-warn-ic: #ffd699;
+    --alert-err-bg: #261214; --alert-err-bd: #502227; --alert-err-badge: #401b20; --alert-err-fg: #ffb4ab; --alert-err-sub: #e6b8b3;
+    --alert-warn-bg: #261c0d; --alert-warn-bd: #503a19; --alert-warn-badge: #3f2d14; --alert-warn-fg: #ffd699; --alert-warn-sub: #dfc299;
+    --about-hero-bg: linear-gradient(180deg, #1d2b59 0%, #161820 100%);
+    --icon-btn-bg: #1d202b; --divider: transparent;
+    --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --warn-bg: #3a2510; --warn-fg: #ffd699; --err-bg: #42171b; --err-fg: #ffb4ab; --neu-bg: #232630; --neu-fg: #dce1ea;
     --gutter: 16px; --section-gap: 14px; --card-radius: 20px; --hero-radius: 28px;
     --dock-bg: #1d202b; --dock-border: rgba(255,255,255,0.08); --dock-shadow: 0 8px 24px rgba(0,0,0,0.65);
     --dock-pill: #314380; --dock-active: #dce3ff;
+    --popup-bg: #1d202b; --popup-border: rgba(255,255,255,0.10); --popup-radius: 16px;
     --m3-switch-track-off: #20232e; --m3-switch-outline: #858a9e;
   }
   .phone { background: var(--bg); color: var(--fg); }
 
   svg.ic { width: 22px; height: 22px; flex-shrink: 0; display: block; }
   svg.ic-sm { width: 18px; height: 18px; flex-shrink: 0; display: block; }
-  svg.ic-lg { width: 26px; height: 26px; flex-shrink: 0; display: block; }
+  svg.ic-lg { width: 24px; height: 24px; flex-shrink: 0; display: block; }
 
   .section-label {
     font-size: 12.5px; font-weight: 600; color: var(--fg-sub);
     padding: 4px 10px 0; letter-spacing: 0.01em;
   }
-  .phone[data-mode="material"] .section-label { font-size: 13px; color: var(--primary); padding: 4px 6px 0; }
+  .phone[data-mode="material"] .section-label { font-size: 13px; color: var(--primary); padding: 4px 4px 0; }
 
-  /* Card 1: Status Card (Miuix HyperOS card vs M3 Expressive tonal surface) */
+  /* Alert Banner (Overview Card 1 — Tinted, Icon-Led, Clickable, ZERO Stiff Button Slab) */
+  .alert-banner {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 16px;
+    border-radius: var(--card-radius);
+    background: var(--alert-err-bg);
+    border: 1px solid var(--alert-err-bd);
+    color: var(--alert-err-fg);
+    cursor: pointer;
+  }
+  .alert-banner.warn {
+    background: var(--alert-warn-bg);
+    border-color: var(--alert-warn-bd);
+    color: var(--alert-warn-fg);
+  }
+  .alert-badge {
+    width: 42px; height: 42px; border-radius: 14px;
+    display: grid; place-items: center; flex-shrink: 0;
+    background: var(--alert-err-badge); color: var(--alert-err-fg);
+  }
+  .alert-banner.warn .alert-badge { background: var(--alert-warn-badge); color: var(--alert-warn-fg); }
+  .phone[data-mode="miuix"] .alert-badge { border-radius: 999px; }
+  .alert-title { font-size: 15px; font-weight: 650; line-height: 1.25; }
+  .alert-sub { font-size: 12.5px; color: var(--alert-err-sub); margin-top: 2px; line-height: 1.35; }
+  .alert-banner.warn .alert-sub { color: var(--alert-warn-sub); }
+
+  /* Status Hero Card (Overview & Runtime — Subtle Gradient + Icon Medallion in ALL States) */
   .status-card {
-    background: var(--status-card-bg);
-    color: var(--status-card-fg);
     border-radius: var(--hero-radius);
     padding: 18px 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    display: flex; flex-direction: column; gap: 14px;
+    background: var(--hero-run-bg); color: var(--hero-run-fg);
   }
+  .status-card.offline { background: var(--hero-off-bg); color: var(--hero-off-fg); }
+  .status-card.needs-login { background: var(--hero-warn-bg); color: var(--hero-warn-fg); }
   .phone[data-mode="material"] .status-card { padding: 20px 22px; gap: 16px; }
-  .status-head { display: flex; align-items: flex-start; gap: 12px; }
-  .phone[data-mode="miuix"] .status-icon-wrap {
-    width: 30px; height: 30px; display: grid; place-items: center; flex-shrink: 0;
-    color: var(--status-accent); margin-top: 2px;
-  }
-  .phone[data-mode="material"] .status-icon-wrap {
-    width: 46px; height: 46px; border-radius: 16px;
+  .status-head { display: flex; align-items: center; gap: 14px; }
+  .status-medallion {
+    width: 44px; height: 44px; border-radius: 999px;
     display: grid; place-items: center; flex-shrink: 0;
-    background: var(--chip-bg); color: var(--status-accent);
+    background: rgba(22,138,69,0.14); color: var(--hero-run-btn);
   }
-  .status-title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
-  .phone[data-mode="material"] .status-title { font-size: 24px; font-weight: 650; }
-  .status-sub { font-size: 13px; color: var(--status-card-sub); font-family: var(--font-mono); margin-top: 3px; }
-  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .phone[data-mode="material"] .status-medallion { border-radius: 16px; width: 46px; height: 46px; background: rgba(255,255,255,0.45); color: var(--hero-run-fg); }
+  .phone[data-mode="material"][data-theme="dark"] .status-medallion,
+  .phone[data-mode="material"][data-theme="amoled"] .status-medallion { background: rgba(17,19,26,0.38); }
+  .status-card.offline .status-medallion { background: var(--hero-off-badge); color: var(--hero-off-ic); }
+  .status-card.needs-login .status-medallion { background: var(--hero-warn-badge); color: var(--hero-warn-ic); }
+  .status-title { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .status-sub { font-size: 12.5px; color: var(--hero-run-sub); margin-top: 3px; }
+  .status-card.offline .status-sub { color: var(--hero-off-sub); }
+  .status-card.needs-login .status-sub { color: var(--hero-warn-sub); }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .pill {
     display: inline-flex; align-items: center; gap: 5px;
     padding: 4px 10px; border-radius: 999px;
@@ -229,62 +349,55 @@
   }
   .pill.pos { background: var(--pos-bg); color: var(--pos-fg); }
   .pill.info { background: var(--info-bg); color: var(--info-fg); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
   .pill.neu { background: var(--neu-bg); color: var(--neu-fg); }
   .dot { width: 6.5px; height: 6.5px; border-radius: 999px; background: currentColor; }
 
-  /* Buttons: Miuix 16dp rounded rectangle vs Material 3 full stadium pill */
+  /* Buttons */
+  .cta-row { display: flex; gap: 8px; align-items: center; }
   .cta-btn {
-    border: none; height: 46px; padding: 0 18px;
+    flex: 1; border: none; height: 46px; padding: 0 18px;
     background: var(--primary); color: var(--on-primary);
     font: inherit; font-size: 14px; font-weight: 650;
     cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   }
   .phone[data-mode="miuix"] .cta-btn { border-radius: 16px; }
-  .phone[data-mode="miuix"] .status-card .cta-btn { background: var(--status-accent); color: #ffffff; }
-  .phone[data-mode="miuix"][data-theme="dark"] .status-card .cta-btn,
-  .phone[data-mode="miuix"][data-theme="amoled"] .status-card .cta-btn { color: #072110; }
   .phone[data-mode="material"] .cta-btn { border-radius: 999px; height: 48px; }
-  .cta-btn.tonal { background: var(--primary-tint); color: var(--primary); }
+  .status-card:not(.offline):not(.needs-login) .cta-btn { background: var(--hero-run-btn); color: var(--hero-run-btn-fg); }
+  .cta-btn.disabled { background: var(--dis-pri-bg); color: var(--dis-pri-fg); cursor: default; }
+  .cta-icon-btn {
+    width: 46px; height: 46px; border: none; flex-shrink: 0;
+    background: var(--hero-warn-badge); color: var(--hero-warn-fg);
+    display: grid; place-items: center; cursor: pointer;
+    border-radius: 16px;
+  }
+  .phone[data-mode="material"] .cta-icon-btn { border-radius: 999px; width: 48px; height: 48px; }
 
-  /* Miuix Info Card (Native stacked icon + title/value rows inside Card(insideMargin = 16dp)) */
+  /* Miuix Summary Info Card */
   .miuix-info-card {
-    background: var(--card);
-    border-radius: var(--card-radius);
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    background: var(--card); border-radius: var(--card-radius);
+    padding: 16px; display: flex; flex-direction: column; gap: 16px;
   }
-  .miuix-info-row {
-    display: flex; align-items: flex-start; gap: 14px; cursor: pointer;
-  }
-  .miuix-info-row .mi-ic { color: var(--fg); opacity: 0.82; margin-top: 2px; }
-  .miuix-info-row .mi-k { font-size: 14.5px; font-weight: 600; color: var(--fg); line-height: 1.25; }
-  .miuix-info-row .mi-v { font-size: 13px; color: var(--fg-sub); margin-top: 3px; line-height: 1.35; }
+  .miuix-info-row { display: flex; align-items: center; gap: 14px; cursor: pointer; }
+  .miuix-info-row .mi-ic { color: var(--fg); opacity: 0.82; }
+  .miuix-info-row .mi-k { font-size: 14.5px; font-weight: 600; color: var(--fg); }
+  .miuix-info-row .mi-v { font-size: 13px; color: var(--fg-sub); margin-top: 2px; }
 
-  /* Grouped List: Miuix Card vs Material 3 Expressive Segmented List */
+  /* Grouped List */
   .group { display: flex; flex-direction: column; }
-  .phone[data-mode="miuix"] .group {
-    background: var(--card);
-    border-radius: var(--card-radius);
-    overflow: hidden;
-  }
+  .phone[data-mode="miuix"] .group { background: var(--card); border-radius: var(--card-radius); overflow: hidden; }
   .phone[data-mode="material"] .group { gap: 2px; }
-
   .list-row {
     display: flex; align-items: center; gap: 14px;
-    padding: 14px 16px;
-    background: var(--card);
-    cursor: pointer;
-    position: relative;
+    padding: 14px 16px; background: var(--card);
+    cursor: pointer; position: relative;
   }
   .phone[data-mode="miuix"] .list-row + .list-row::before {
     content: ""; position: absolute; top: 0; left: 52px; right: 16px; height: 1px; background: var(--divider);
   }
-  .phone[data-mode="material"] .list-row { border-radius: 4px; padding: 14px 16px; }
+  .phone[data-mode="material"] .list-row { border-radius: 4px; }
   .phone[data-mode="material"] .list-row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
   .phone[data-mode="material"] .list-row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
-
   .row-ic { color: var(--fg); opacity: 0.82; display: grid; place-items: center; flex-shrink: 0; }
   .phone[data-mode="material"] .row-ic { color: var(--fg-sub); opacity: 1; }
   .row-text { flex: 1; min-width: 0; }
@@ -292,38 +405,77 @@
   .phone[data-mode="miuix"] .row-title { font-weight: 600; font-size: 14.5px; }
   .row-sub { font-size: 12.5px; color: var(--fg-sub); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-  .row-val { font-size: 12.5px; color: var(--fg-sub); font-weight: 500; flex-shrink: 0; }
+  .row-val { font-size: 13px; color: var(--fg-sub); font-weight: 500; flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
   .chev { color: var(--fg-sub); opacity: 0.65; display: grid; place-items: center; flex-shrink: 0; }
+  .row-action-btn {
+    width: 36px; height: 36px; border-radius: 999px; border: none;
+    background: var(--icon-btn-bg); color: var(--fg-sub);
+    display: grid; place-items: center; cursor: pointer; flex-shrink: 0;
+  }
 
-  /* Switch: Pure HyperOS Miuix Switch vs Pure Material 3 Switch */
-  .switch {
-    position: relative; transition: all .2s ease; flex-shrink: 0; border-radius: 999px;
+  /* Empty State Card (Icon-Led, Calm) */
+  .empty-card {
+    background: var(--card); border-radius: var(--card-radius);
+    padding: 28px 20px; display: flex; flex-direction: column;
+    align-items: center; text-align: center; gap: 8px;
   }
-  .phone[data-mode="miuix"] .switch {
-    width: 48px; height: 28px; background: var(--miuix-switch-off);
+  .empty-ic {
+    width: 48px; height: 48px; border-radius: 999px;
+    background: var(--primary-tint); color: var(--primary);
+    display: grid; place-items: center; margin-bottom: 4px;
   }
+  .empty-title { font-size: 15px; font-weight: 600; }
+  .empty-sub { font-size: 12.5px; color: var(--fg-sub); max-width: 240px; line-height: 1.4; }
+
+  /* HyperCeiler-Style About Hero & Author Card */
+  .about-hero {
+    border-radius: 24px;
+    background: var(--about-hero-bg);
+    padding: 30px 20px 26px;
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    overflow: hidden;
+  }
+  .phone[data-mode="material"] .about-hero { border-radius: 28px; }
+  .about-hero-inner {
+    display: flex; flex-direction: column; align-items: center;
+    transform-origin: center center;
+    will-change: transform, opacity;
+  }
+  .about-icon-frame {
+    width: 76px; height: 76px; border-radius: 20px; overflow: hidden;
+    box-shadow: 0 12px 28px rgba(39, 67, 166, 0.28);
+  }
+  .about-app-name { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-top: 14px; }
+  .about-ver-pill {
+    margin-top: 6px; padding: 4px 12px; border-radius: 999px;
+    background: var(--icon-btn-bg); color: var(--fg-sub);
+    font-size: 12px; font-weight: 600;
+  }
+  .author-card {
+    background: var(--card); border-radius: var(--card-radius);
+    padding: 14px 16px; display: flex; align-items: center; gap: 14px;
+  }
+  .author-avatar {
+    width: 44px; height: 44px; border-radius: 999px; flex-shrink: 0;
+    background: linear-gradient(135deg, #2743a6 0%, #4c6ef5 100%);
+    color: #ffffff; font-weight: 700; font-size: 18px;
+    display: grid; place-items: center;
+  }
+
+  /* Switch */
+  .switch { position: relative; transition: all .2s ease; flex-shrink: 0; border-radius: 999px; }
+  .phone[data-mode="miuix"] .switch { width: 48px; height: 28px; background: var(--miuix-switch-off); }
   .phone[data-mode="miuix"] .switch.on { background: var(--primary); }
   .phone[data-mode="miuix"] .switch::after {
     content: ""; width: 22px; height: 22px; border-radius: 999px;
-    background: #ffffff; position: absolute; top: 3px; left: 3px;
-    transition: transform .2s ease;
+    background: #ffffff; position: absolute; top: 3px; left: 3px; transition: transform .2s ease;
   }
   .phone[data-mode="miuix"] .switch.on::after { transform: translateX(20px); }
-
-  .phone[data-mode="material"] .switch {
-    width: 52px; height: 32px;
-    background: var(--m3-switch-track-off);
-    border: 2px solid var(--m3-switch-outline);
-  }
-  .phone[data-mode="material"] .switch.on {
-    background: var(--primary);
-    border-color: var(--primary);
-  }
+  .phone[data-mode="material"] .switch { width: 52px; height: 32px; background: var(--m3-switch-track-off); border: 2px solid var(--m3-switch-outline); }
+  .phone[data-mode="material"] .switch.on { background: var(--primary); border-color: var(--primary); }
   .phone[data-mode="material"] .switch::after {
     content: ""; width: 16px; height: 16px; border-radius: 999px;
-    background: var(--m3-switch-outline);
-    position: absolute; top: 6px; left: 6px;
-    transition: all .2s ease;
+    background: var(--m3-switch-outline); position: absolute; top: 6px; left: 6px; transition: all .2s ease;
   }
   .phone[data-mode="material"] .switch.on::after {
     content: "✓"; width: 24px; height: 24px; top: 2px; left: 22px;
@@ -331,59 +483,39 @@
     display: grid; place-items: center; font-size: 13px; font-weight: 800;
   }
 
-  /* Search Bar: HyperOS recessed bar vs Material 3 SearchBar */
+  /* Search & Filter */
   .search-box {
     border-radius: 999px; padding: 11px 16px;
     font-size: 13.5px; color: var(--fg-sub); display: flex; align-items: center; gap: 10px;
   }
   .phone[data-mode="miuix"] .search-box { background: var(--miuix-tab-well); border-radius: 14px; }
   .phone[data-mode="material"] .search-box { background: var(--card); border-radius: 28px; padding: 13px 18px; }
-
-  /* Segmented Selector: Miuix TabRowWithContour vs M3 Expressive Connected Button Group */
   .filter-strip { display: flex; }
-  .phone[data-mode="miuix"] .filter-strip {
-    background: var(--miuix-tab-well);
-    border-radius: 12px;
-    padding: 4px;
-    gap: 4px;
-  }
+  .phone[data-mode="miuix"] .filter-strip { background: var(--miuix-tab-well); border-radius: 12px; padding: 4px; gap: 4px; }
   .phone[data-mode="miuix"] .filter-btn {
     border: none; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
-    flex: 1; height: 36px; border-radius: 8px;
-    background: transparent; color: var(--fg-sub); transition: all .16s ease;
+    flex: 1; height: 36px; border-radius: 8px; background: transparent; color: var(--fg-sub);
   }
-  .phone[data-mode="miuix"] .filter-btn.active {
-    background: var(--miuix-tab-active); color: var(--fg);
-    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
-  }
+  .phone[data-mode="miuix"] .filter-btn.active { background: var(--miuix-tab-active); color: var(--fg); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
   .phone[data-mode="material"] .filter-strip { gap: 2px; }
   .phone[data-mode="material"] .filter-btn {
     border: none; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
-    flex: 1; height: 40px; border-radius: 6px;
-    background: var(--card); color: var(--fg-sub); transition: all .18s ease;
+    flex: 1; height: 40px; border-radius: 6px; background: var(--card); color: var(--fg-sub);
   }
   .phone[data-mode="material"] .filter-btn:first-child { border-top-left-radius: 999px; border-bottom-left-radius: 999px; }
   .phone[data-mode="material"] .filter-btn:last-child { border-top-right-radius: 999px; border-bottom-right-radius: 999px; }
-  .phone[data-mode="material"] .filter-btn.active {
-    border-radius: 999px; background: var(--primary); color: var(--on-primary);
+  .phone[data-mode="material"] .filter-btn.active { border-radius: 999px; background: var(--primary); color: var(--on-primary); }
+
+  /* Latency Bar & Logs Box */
+  .lat-bar-bg { height: 5px; border-radius: 99px; background: var(--icon-btn-bg); margin-top: 6px; overflow: hidden; }
+  .lat-bar-fill { height: 100%; border-radius: 99px; background: var(--primary); }
+  .log-box {
+    background: var(--card); border-radius: var(--card-radius);
+    padding: 14px 16px; font-family: var(--font-mono); font-size: 11.5px;
+    line-height: 1.55; color: var(--fg); white-space: pre-wrap; word-break: break-all;
   }
 
-  /* Peer Avatar */
-  .peer-avatar {
-    width: 38px; height: 38px; border-radius: 999px;
-    background: var(--card-alt); color: var(--fg);
-    display: grid; place-items: center; position: relative; flex-shrink: 0;
-  }
-  .phone[data-mode="material"] .peer-avatar { border-radius: 12px; background: var(--primary-tint); color: var(--primary); }
-  .online-dot {
-    width: 10px; height: 10px; border-radius: 999px;
-    position: absolute; right: -1px; bottom: -1px;
-    border: 2px solid var(--card);
-    background: #22c55e;
-  }
-  .online-dot.off { background: #64748b; }
-
-  /* Appearance Visual Style Cards & Swatches */
+  /* Appearance Style Cards & Swatches */
   .style-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .style-card {
     background: var(--card); border-radius: 18px; padding: 12px;
@@ -395,27 +527,26 @@
     height: 82px; border-radius: 12px; background: var(--bg); padding: 8px;
     display: flex; flex-direction: column; justify-content: space-between;
   }
-  .mini-bar { height: 22px; border-radius: 7px; background: var(--status-card-bg); }
-  .mini-rows { display: flex; flex-direction: column; gap: 4px; }
-  .mini-rows span { height: 10px; border-radius: 4px; background: var(--card-alt); display: block; }
+  .mini-bar { height: 22px; border-radius: 7px; }
+  .mini-rows { display: flex; flex-direction: column; gap: 3px; }
+  .mini-rows span { height: 9px; border-radius: 4px; background: var(--card-alt); display: block; }
   .mini-dock { height: 12px; border-radius: 99px; background: var(--card-alt); width: 72%; margin: 0 auto; }
   .mini-dock.docked { width: 100%; border-radius: 4px; }
-  .swatch-row { display: flex; gap: 10px; padding: 14px 16px; background: var(--card); border-radius: var(--card-radius); justify-content: space-between; }
-  .swatch {
-    width: 40px; height: 40px; border-radius: 999px; cursor: pointer;
-    display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px;
-  }
+  .swatch-row { display: flex; gap: 8px; padding: 14px 16px; background: var(--card); border-radius: var(--card-radius); justify-content: space-between; }
+  .swatch { width: 40px; height: 40px; border-radius: 999px; cursor: pointer; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px; }
   .swatch.active { box-shadow: 0 0 0 2.5px var(--bg), 0 0 0 4.5px var(--primary); }
 
-  /* Bottom Navigation — Floating (Miuix GlassNavigationBar vs M3 HorizontalFloatingToolbar) */
+  /* Floating Bottom Bar — FIXED WIDTH in BOTH Miuix AND Material 3 (ZERO BOUNCE!) */
   .nav-floating-wrap {
-    position: absolute; left: 0; right: 0; bottom: 16px;
+    position: absolute; left: 0; right: 0; bottom: 14px;
     display: flex; justify-content: center; pointer-events: none; z-index: 20;
+    padding: 0 20px;
   }
   .nav-floating {
     pointer-events: auto;
-    display: flex; align-items: center; gap: 4px;
-    padding: 6px 8px;
+    width: 332px; /* FIXED WIDTH: zero width jump when switching tabs! */
+    display: flex; align-items: center; gap: 2px;
+    padding: 6px;
     border-radius: 999px;
     background: var(--dock-bg);
     border: 1px solid var(--dock-border);
@@ -423,90 +554,67 @@
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);
   }
-  .phone[data-mode="miuix"] .nav-floating { min-width: 316px; justify-content: space-between; }
-  .phone[data-mode="material"] .nav-floating { height: 64px; padding: 6px 10px; gap: 6px; }
-
   .nav-item {
     border: none; background: transparent; color: var(--fg-sub);
     font: inherit; cursor: pointer;
+    flex: 1; min-width: 0; /* 4 EQUAL-WIDTH SLOTS! */
+    height: 52px; padding: 4px 2px;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 2px; border-radius: 999px; transition: all .18s ease;
+    gap: 2px; border-radius: 999px; transition: background .18s ease, color .18s ease;
   }
-  .nav-floating .nav-item { min-width: 70px; height: 48px; padding: 0 10px; }
-  .phone[data-mode="material"] .nav-floating .nav-item { flex-direction: row; gap: 6px; height: 48px; padding: 0 14px; min-width: 52px; }
-  .phone[data-mode="material"] .nav-floating .nav-item:not(.active) .nav-lbl { display: none; }
   .nav-floating .nav-item.active { background: var(--dock-pill); color: var(--dock-active); }
-  .nav-lbl { font-size: 11px; font-weight: 600; }
-  .phone[data-mode="material"] .nav-floating .nav-lbl { font-size: 12.5px; }
+  .nav-lbl { font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
-  /* Docked Bottom Bar: STRICTLY DIFFERENT per Design System! */
-  /* 1) Pure HyperOS Miuix NavigationBar: surface bg, 1px top hairline divider, ZERO pill indicator, full-opacity active vs 0.4 alpha inactive */
+  /* Docked Bottom Bars */
   .nav-docked-miuix {
-    flex-shrink: 0;
-    display: flex; align-items: center; justify-content: space-around;
-    background: var(--bg);
-    border-top: 1px solid var(--divider);
-    padding: 8px 8px 14px;
-    z-index: 20;
+    flex-shrink: 0; display: flex; align-items: center; justify-content: space-around;
+    background: var(--bg); border-top: 1px solid var(--divider);
+    padding: 8px 8px 14px; z-index: 20;
   }
-  .nav-docked-miuix .nav-item {
-    flex: 1; padding: 2px 0; border-radius: 0; gap: 3px;
-    color: var(--miuix-nav-fg); opacity: 0.40;
-  }
-  .nav-docked-miuix .nav-item.active {
-    color: var(--miuix-nav-fg); opacity: 1;
-  }
+  .nav-docked-miuix .nav-item { height: auto; padding: 2px 0; border-radius: 0; gap: 3px; color: var(--miuix-nav-fg); opacity: 0.40; }
+  .nav-docked-miuix .nav-item.active { color: var(--miuix-nav-fg); opacity: 1; }
   .nav-docked-miuix .nav-lbl { font-size: 10.5px; font-weight: 500; }
   .nav-docked-miuix .nav-item.active .nav-lbl { font-weight: 650; }
 
-  /* 2) Pure Material 3 Expressive ShortNavigationBar: surfaceContainer bg, NO divider, 56x30 secondaryContainer active pill indicator */
   .nav-docked-m3 {
-    flex-shrink: 0;
-    display: flex; align-items: center; justify-content: space-around;
-    background: var(--card);
-    padding: 10px 8px 14px;
-    z-index: 20;
+    flex-shrink: 0; display: flex; align-items: center; justify-content: space-around;
+    background: var(--card); padding: 10px 8px 14px; z-index: 20;
   }
-  .nav-docked-m3 .nav-item { flex: 1; padding: 2px 0; border-radius: 12px; gap: 4px; color: var(--fg-sub); }
-  .nav-docked-m3 .nav-pill-ind {
-    width: 56px; height: 30px; border-radius: 999px;
-    display: grid; place-items: center; transition: background .18s ease;
-  }
+  .nav-docked-m3 .nav-item { height: auto; padding: 2px 0; border-radius: 12px; gap: 4px; color: var(--fg-sub); }
+  .nav-docked-m3 .nav-pill-ind { width: 56px; height: 30px; border-radius: 999px; display: grid; place-items: center; transition: background .18s ease; }
   .nav-docked-m3 .nav-item.active { color: var(--dock-active); }
   .nav-docked-m3 .nav-item.active .nav-pill-ind { background: var(--dock-pill); }
   .nav-docked-m3 .nav-lbl { font-size: 11.5px; font-weight: 600; }
 
-  /* Side Info Panel */
-  .side { display: flex; flex-direction: column; gap: 16px; }
+  /* Side Spec Panel */
+  .side { display: flex; flex-direction: column; gap: 14px; }
   .info-card {
-    background: rgba(22,27,38,0.88);
-    border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 18px;
-    padding: 18px 20px;
+    background: rgba(22,27,38,0.88); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px; padding: 16px 18px;
   }
-  .info-card h2 { font-size: 14px; font-weight: 700; color: #dbeafe; margin-bottom: 10px; }
-  .info-card ul { list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+  .info-card h2 { font-size: 13.5px; font-weight: 700; color: #dbeafe; margin-bottom: 8px; }
+  .info-card ul { list-style: none; display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; color: #cbd5e1; line-height: 1.5; }
   .info-card li b { color: #fff; }
-  .icon-showcase { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-top: 8px; }
-  .icon-item { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #94a3b8; }
-  .icon-box { width: 64px; height: 64px; overflow: hidden; display: grid; place-items: center; box-shadow: 0 8px 20px rgba(0,0,0,0.35); }
-  .icon-box.sq { border-radius: 18px; }
-  .icon-box.ci { border-radius: 999px; }
-  .icon-box.mono { border-radius: 18px; background: #23346e; }
-  .icon-box.qs { width: 48px; height: 48px; border-radius: 999px; background: #3b5bdb; }
+  .toast {
+    position: absolute; bottom: 88px; left: 50%; transform: translateX(-50%);
+    background: rgba(17,19,24,0.88); color: #fff; padding: 8px 14px;
+    border-radius: 999px; font-size: 12px; font-weight: 500; z-index: 60;
+    pointer-events: none; opacity: 0; transition: opacity .2s ease;
+  }
+  .toast.show { opacity: 1; }
 </style>
 </head>
 <body>
 
 <div class="toolbar">
-  <h1>TailDroid UI Prototype <span>Pure HyperOS Miuix vs Pure Material 3 Expressive</span></h1>
+  <h1>TailDroid UI Prototype <span>v2 — Full Screen &amp; Interaction Spec</span></h1>
   <div class="ctrl-group">Style
     <div class="seg" id="ctl-mode">
       <button data-v="miuix" class="active">Miuix</button>
       <button data-v="material">Material 3</button>
     </div>
   </div>
-  <div class="ctrl-group">Bottom Bar
+  <div class="ctrl-group">Dock
     <div class="seg" id="ctl-float">
       <button data-v="true" class="active">Floating</button>
       <button data-v="false">Docked</button>
@@ -525,102 +633,78 @@
       <button data-v="en">EN</button>
     </div>
   </div>
-  <div class="ctrl-group">Screen
+  <div class="ctrl-group" id="ov-state-wrap">Overview State
+    <div class="seg" id="ctl-ov">
+      <button data-v="alert_off" class="active">告警 + 未运行</button>
+      <button data-v="running">已连接</button>
+      <button data-v="login">需登录</button>
+    </div>
+  </div>
+  <div class="ctrl-group" style="width:100%">Screen
     <div class="seg" id="ctl-screen">
       <button data-v="overview" class="active">Overview</button>
+      <button data-v="about">About (HyperCeiler)</button>
+      <button data-v="logs">Logs</button>
+      <button data-v="netcheck">Netcheck</button>
+      <button data-v="accounts">Accounts</button>
+      <button data-v="taildrop">Taildrop</button>
       <button data-v="runtime">Runtime</button>
       <button data-v="peers">Peers</button>
-      <button data-v="taildrop">Taildrop</button>
-      <button data-v="settings">Settings</button>
+      <button data-v="peerdetail">Peer Detail</button>
       <button data-v="appearance">Appearance</button>
+      <button data-v="settings">Settings</button>
     </div>
   </div>
 </div>
 
 <div class="workspace">
   <div class="phone" id="phone" data-mode="miuix" data-theme="light">
-    <div class="status-bar"><span>08:32</span><span>5G · 94%</span></div>
+    <div class="status-bar"><span>13:50</span><span>5G · 100%</span></div>
     <div class="topbar" id="topbar"></div>
     <div class="scroll-area" id="content"></div>
     <div id="nav-host"></div>
+    <div id="popup-host"></div>
+    <div class="toast" id="toast"></div>
   </div>
 
   <div class="side">
     <div class="info-card">
-      <h2>Zero Hybrid Mixing — Pure Native Anatomy</h2>
+      <h2>本轮核心交互与视觉升级（请直接点击左侧模拟器试用）</h2>
       <ul>
-        <li><b>Pure HyperOS Miuix:</b> Docked <code>NavigationBar</code> uses surface background + 1px top divider + <b>zero pill indicator</b> (100% vs 40% alpha <code>onSurfaceContainer</code> per <code>NavigationBar.kt</code>); floating uses <code>GlassNavigationBar</code>; buttons use <code>16dp</code> corners; switches use flat HyperOS tracks; filters use <code>TabRowWithContour</code>.</li>
-        <li><b>Pure Material 3 Expressive:</b> Docked <code>ShortNavigationBar</code> uses <code>surfaceContainer</code> + <code>56×30dp</code> active pill indicator (no divider); floating uses <code>HorizontalFloatingToolbar</code>; buttons use full stadium pills; switches use outlined track + expanded checkmark thumb; filters use Connected Button Groups; lists use <code>ListItemDefaults.segmentedShapes</code>.</li>
+        <li><b>Material 3 悬浮底栏固定宽度：</b>点击切换 Material 3 + Floating，连续点击 4 个底部 Tab —— 胶囊宽度固定 <code>332dp</code>，四槽 <code>weight(1f)</code> 纵向等宽排版，零宽度弹跳、文案居中平衡。</li>
+        <li><b>首页顶部两张卡片告别“直挺挺纯文字”：</b>把 Overview State 切到 <b>告警 + 未运行 / 需登录 / 已连接</b> —— Root/模块告警改为语义淡色底 + 圆角图标徽章 + 整卡点击跳转（去掉生硬的灰底大按钮）；状态主卡在全部状态下都有柔和渐变底色、图标徽章和清晰视觉重点。</li>
+        <li><b>HyperCeiler 风格关于页（可实操滚动缩放）：</b>切到 <b>About</b> 并在手机框里上下滑动 —— 居中 76dp 图标 + 名称 + 版本胶囊 + 渐变背景会随滚动平滑缩放淡出；下方独立展示 <b>kmou424</b> 作者卡片；原有版本与许可条目完整保留。</li>
+        <li><b>收拢大按钮，改用顶栏菜单 / 图标 / 长按：</b>切到 <b>Logs / Netcheck / Accounts / Taildrop / Runtime / Peer Detail</b>，点击右上角 <b>··· / 刷新 / + / 下载</b> 即可体验交互菜单；Taildrop 已接收文件改为点击直接打开、右侧分享图标 + 点击/长按菜单。</li>
+        <li><b>外观与全项目归类纠偏：</b>切到 <b>Appearance</b> —— <b>颜色模式</b>已改为下拉菜单（可点开选），<b>应用语言</b>已从导航栏分组迁出至独立 <b>语言</b> 分组；Miuix 下无 Monet 主题色块；Runtime 去掉重复的 Taildrop 目录；DNS 与访问控制拆出独立的控制服务器分组。</li>
       </ul>
     </div>
     <div class="info-card">
-      <h2>Adaptive Launcher Icon &amp; Quick Settings Mark (3×3 Mesh Constellation T)</h2>
-      <div class="icon-showcase">
-        <div class="icon-item">
-          <div class="icon-box sq">
-            <svg viewBox="0 0 108 108" width="64" height="64">
-              <defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#141F42"/><stop offset="55%" stop-color="#2743A6"/><stop offset="100%" stop-color="#4C6EF5"/></linearGradient></defs>
-              <rect width="108" height="108" fill="url(#g1)"/>
-              <circle cx="88" cy="20" r="34" fill="#38BDF8" opacity="0.16"/>
-              <line x1="34" y1="56" x2="74" y2="56" stroke="#93C5FD" stroke-width="2.6" stroke-linecap="round" opacity="0.32"/>
-              <line x1="34" y1="76" x2="74" y2="76" stroke="#93C5FD" stroke-width="2.6" stroke-linecap="round" opacity="0.22"/>
-              <circle cx="34" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/><circle cx="74" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/>
-              <circle cx="34" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/><circle cx="74" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/>
-              <line x1="34" y1="36" x2="74" y2="36" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
-              <line x1="54" y1="36" x2="54" y2="76" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
-              <circle cx="34" cy="36" r="7.5" fill="#FFFFFF"/><circle cx="54" cy="36" r="7.5" fill="#FFFFFF"/><circle cx="74" cy="36" r="7.5" fill="#FFFFFF"/>
-              <circle cx="54" cy="56" r="7.5" fill="#FFFFFF"/><circle cx="54" cy="76" r="7.5" fill="#FFFFFF"/>
-            </svg>
-          </div>
-          Squircle
-        </div>
-        <div class="icon-item">
-          <div class="icon-box ci">
-            <svg viewBox="0 0 108 108" width="64" height="64">
-              <rect width="108" height="108" fill="url(#g1)"/>
-              <circle cx="34" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/><circle cx="74" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/>
-              <circle cx="34" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/><circle cx="74" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/>
-              <line x1="34" y1="36" x2="74" y2="36" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
-              <line x1="54" y1="36" x2="54" y2="76" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
-              <circle cx="34" cy="36" r="7.5" fill="#FFFFFF"/><circle cx="54" cy="36" r="7.5" fill="#FFFFFF"/><circle cx="74" cy="36" r="7.5" fill="#FFFFFF"/>
-              <circle cx="54" cy="56" r="7.5" fill="#FFFFFF"/><circle cx="54" cy="76" r="7.5" fill="#FFFFFF"/>
-            </svg>
-          </div>
-          Circle
-        </div>
-        <div class="icon-item">
-          <div class="icon-box mono">
-            <svg viewBox="0 0 108 108" width="64" height="64">
-              <circle cx="34" cy="56" r="6.5" fill="#c7d6ff" opacity="0.38"/><circle cx="74" cy="56" r="6.5" fill="#c7d6ff" opacity="0.38"/>
-              <circle cx="34" cy="76" r="6.5" fill="#c7d6ff" opacity="0.28"/><circle cx="74" cy="76" r="6.5" fill="#c7d6ff" opacity="0.28"/>
-              <line x1="34" y1="36" x2="74" y2="36" stroke="#dbe6ff" stroke-width="5.5" stroke-linecap="round"/>
-              <line x1="54" y1="36" x2="54" y2="76" stroke="#dbe6ff" stroke-width="5.5" stroke-linecap="round"/>
-              <circle cx="34" cy="36" r="7.5" fill="#dbe6ff"/><circle cx="54" cy="36" r="7.5" fill="#dbe6ff"/><circle cx="74" cy="36" r="7.5" fill="#dbe6ff"/>
-              <circle cx="54" cy="56" r="7.5" fill="#dbe6ff"/><circle cx="54" cy="76" r="7.5" fill="#dbe6ff"/>
-            </svg>
-          </div>
-          Monochrome
-        </div>
-        <div class="icon-item">
-          <div class="icon-box qs">
-            <svg viewBox="0 0 24 24" width="24" height="24">
-              <circle cx="5.5" cy="12" r="1.6" fill="#fff" opacity="0.38"/><circle cx="18.5" cy="12" r="1.6" fill="#fff" opacity="0.38"/>
-              <circle cx="5.5" cy="18.5" r="1.6" fill="#fff" opacity="0.28"/><circle cx="18.5" cy="18.5" r="1.6" fill="#fff" opacity="0.28"/>
-              <line x1="5.5" y1="5.5" x2="18.5" y2="5.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
-              <line x1="12" y1="5.5" x2="12" y2="18.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
-              <circle cx="5.5" cy="5.5" r="2.1" fill="#fff"/><circle cx="12" cy="5.5" r="2.1" fill="#fff"/><circle cx="18.5" cy="5.5" r="2.1" fill="#fff"/>
-              <circle cx="12" cy="12" r="2.1" fill="#fff"/><circle cx="12" cy="18.5" r="2.1" fill="#fff"/>
-            </svg>
-          </div>
-          QS Tile 24dp
-        </div>
-      </div>
+      <h2>全项目信息归类体检结论</h2>
+      <ul>
+        <li><b>Appearance：</b><code>界面风格</code>（卡片） → <code>主题</code>（颜色模式下拉 [+ Material 3 主题色]） → <code>导航栏</code>（仅悬浮底栏） → <code>语言</code>（应用语言下拉）。</li>
+        <li><b>Runtime：</b><code>守护进程状态卡</code>（右上角菜单含重启与环境重检） → <code>会话与待机</code> → <code>模块行为</code>（仅开机自启、网络模式；移除重复的 Taildrop 目录） → <code>运行环境检查</code>（可折叠）。</li>
+        <li><b>Taildrop：</b>顶栏右侧图标负责手动检查待接收文件，主卡保留核心 <code>选择文件发送</code>；接收设置归口管理 <code>自动接收</code> 与 <code>保存位置</code>。</li>
+        <li><b>Network &amp; Access：</b>拆分为 <code>DNS 与访问</code>（MagicDNS / Tailscale SSH / 屏蔽入站）与 <code>控制服务器</code>（自定义 Headscale URL）。</li>
+      </ul>
     </div>
   </div>
 </div>
 
 <script>
-const state = { mode: 'miuix', floating: true, theme: 'light', lang: 'zh', screen: 'overview', filter: 0, envOpen: false, swatch: 0 };
+const state = {
+  mode: 'miuix', floating: true, theme: 'light', lang: 'zh',
+  screen: 'overview', ovState: 'alert_off',
+  filter: 0, logSrc: 0, envOpen: false, swatch: 1,
+  colorModeIdx: 0, popup: null, emptyPeers: false
+};
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 1600);
+}
 
 function svg(cls, body, fill = false) {
   return fill
@@ -633,236 +717,335 @@ function ic(name, filled = false, cls = 'ic') {
   const map = {
     back: () => svg(cls, `<path d="M15 18l-6-6 6-6"/>`),
     chevron: () => svg('ic-sm', `<path d="M9 6l6 6-6 6"/>`),
+    more: () => svg(cls, `<circle cx="12" cy="5.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.4" fill="currentColor" stroke="none"/>`),
+    add: () => svg(cls, `<path d="M12 5v14M5 12h14"/>`),
     theme: () => m3
       ? svg(cls, `<path d="M12 3a9 9 0 0 0 0 18c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.4-4-7.6-9-7.6Zm-4.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm2.5 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/>`, true)
-      : svg(cls, `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 7.5l4.5 4.5M12 12l4 4"/>`),
+      : svg(cls, `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M12 7.5l4.5 4.5M12 12l4 4"/>`),
     home: () => m3 && filled
       ? svg(cls, `<path d="M4 19V9.8c0-.5.2-1 .6-1.3l6.4-5c.6-.5 1.4-.5 2 0l6.4 5c.4.3.6.8.6 1.3V19c0 1.1-.9 2-2 2h-3.5a1 1 0 0 1-1-1v-4.5a1.5 1.5 0 0 0-3 0V20a1 1 0 0 1-1 1H6c-1.1 0-2-.9-2-2Z"/>`, true)
       : svg(cls, `<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H14.5v-5.5h-5v5.5H5.5A1.5 1.5 0 0 1 4 19v-8.5Z"/>`),
     peers: () => m3 && filled
       ? svg(cls, `<path d="M12 3a2.5 2.5 0 1 0 1 4.8v2.4a3.5 3.5 0 0 0-2 0V7.8A2.5 2.5 0 0 0 12 3Zm0 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM5.5 14a2.5 2.5 0 1 0 2.3 1.5l1.9-1.1a3.5 3.5 0 0 1-.8-1.4l-1.9 1.1c-.4-.1-.9-.1-1.5-.1Zm13 0c-.6 0-1.1 0-1.5.1l-1.9-1.1a3.5 3.5 0 0 1-.8 1.4l1.9 1.1a2.5 2.5 0 1 0 2.3-1.5Z"/>`, true)
       : svg(cls, `<circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="5" r="2"/><circle cx="5.5" cy="17.5" r="2"/><circle cx="18.5" cy="17.5" r="2"/><path d="M12 7v2.4M9.8 13.5 7.2 16M14.2 13.5l2.6 2.5"/>`),
-    taildrop: () => m3 && filled
-      ? svg(cls, `<path d="M9 4a1 1 0 0 1 1 1v9.6l1.8-1.8a1 1 0 1 1 1.4 1.4l-3.5 3.5a1 1 0 0 1-1.4 0l-3.5-3.5a1 1 0 1 1 1.4-1.4L8 14.6V5a1 1 0 0 1 1-1Zm6 16a1 1 0 0 1-1-1V9.4l-1.8 1.8a1 1 0 1 1-1.4-1.4l3.5-3.5a1 1 0 0 1 1.4 0l3.5 3.5a1 1 0 1 1-1.4 1.4L16 9.4V19a1 1 0 0 1-1 1Z"/>`, true)
+    taildrop: () => m3
+      ? svg(cls, `<path d="M9 4v11m0 0-3-3m3 3 3-3M15 20V9m0 0-3 3m3-3 3 3"/>`)
       : svg(cls, `<path d="M4 11.5 20 4l-4.5 16-3.8-5.7L4 11.5Z"/><path d="M20 4 11.7 14.3"/>`),
-    settings: () => m3 && filled
-      ? svg(cls, `<path d="M10.4 3.2c.3-1 1.7-1 2 0l.5 1.4c.3.2.7.3 1 .5l1.4-.6c.9-.4 1.9.6 1.5 1.5l-.6 1.4c.2.3.3.7.5 1l1.4.5c1 .3 1 1.7 0 2l-1.4.5c-.2.3-.3.7-.5 1l.6 1.4c.4.9-.6 1.9-1.5 1.5l-1.4-.6c-.3.2-.7.3-1 .5l-.5 1.4c-.3 1-1.7 1-2 0l-.5-1.4c-.3-.2-.7-.3-1-.5l-1.4.6c-.9.4-1.9-.6-1.5-1.5l.6-1.4c-.2-.3-.3-.7-.5-1l-1.4-.5c-1-.3-1-1.7 0-2l1.4-.5c.2-.3.3-.7.5-1l-.6-1.4c-.4-.9.6-1.9 1.5-1.5l1.4.6c.3-.2.7-.3 1-.5l.5-1.4ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/>`, true)
-      : svg(cls, `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/>`),
-    check: () => m3
-      ? svg(cls, `<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.2 7.8-4.8 4.8a1 1 0 0 1-1.4 0l-2.2-2.2a1 1 0 1 1 1.4-1.4l1.5 1.5 4.1-4.1a1 1 0 1 1 1.4 1.4Z"/>`, true)
-      : svg(cls, `<circle cx="12" cy="12" r="9"/><path d="m8.5 12.3 2.4 2.4 4.8-5.1"/>`),
+    settings: () => svg(cls, `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/>`),
+    check: () => svg(cls, `<circle cx="12" cy="12" r="9"/><path d="m8.5 12.3 2.4 2.4 4.8-5.1"/>`),
+    cloudoff: () => svg(cls, `<path d="M3 3l18 18M5.1 8.9A5.5 5.5 0 0 0 7.5 19h7.6M8.7 5.2A6.5 6.5 0 0 1 17.4 10H18a4.5 4.5 0 0 1 3.6 7.2"/>`),
+    lock: () => svg(cls, `<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`),
+    shield: () => svg(cls, `<path d="M12 3 5 6v5.5c0 4.5 3 8.2 7 9.5 4-1.3 7-5 7-9.5V6l-7-3Z"/>`),
     power: () => svg('ic-sm', `<path d="M12 3v8"/><path d="M6.8 6.4a7.5 7.5 0 1 0 10.4 0"/>`),
     ip: () => svg(cls, `<rect x="3.5" y="4.5" width="17" height="6" rx="2"/><rect x="3.5" y="13.5" width="17" height="6" rx="2"/><circle cx="7.5" cy="7.5" r=".8" fill="currentColor"/><circle cx="7.5" cy="16.5" r=".8" fill="currentColor"/>`),
     copy: () => svg('ic-sm', `<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`),
+    share: () => svg('ic-sm', `<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.3 13.3l7.4 4.4M15.7 6.3l-7.4 4.4"/>`),
     exit: () => svg(cls, `<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>`),
-    bolt: () => m3
-      ? svg(cls, `<path d="M11 21h-1l1-7H7.5c-.6 0-.9-.7-.5-1.2l6.4-9.5c.3-.4 1-.2.9.4L13 10h3.5c.6 0 .9.7.5 1.2l-6 9.8Z"/>`, true)
-      : svg(cls, `<path d="M13 3 4.5 13.5H12L11 21l8.5-10.5H12L13 3Z"/>`),
+    bolt: () => svg(cls, `<path d="M13 3 4.5 13.5H12L11 21l8.5-10.5H12L13 3Z"/>`),
     daemon: () => svg(cls, `<rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>`),
     refresh: () => svg('ic-sm', `<path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/>`),
     traffic: () => svg(cls, `<path d="M7 17V5m0 0-3 3m3-3 3 3M17 7v12m0 0-3-3m3 3 3-3"/>`),
     standby: () => svg(cls, `<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/>`),
     search: () => svg('ic-sm', `<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>`),
-    laptop: () => svg('ic-sm', `<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>`),
-    server: () => svg('ic-sm', `<rect x="4" y="4" width="16" height="6" rx="1.8"/><rect x="4" y="14" width="16" height="6" rx="1.8"/>`),
-    phone: () => svg('ic-sm', `<rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/>`),
     folder: () => svg(cls, `<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/>`),
     file: () => svg(cls, `<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5Z"/><path d="M14 3.5v5h5"/>`),
-    account: () => svg(cls, `<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/>`),
+    account: () => svg(cls, `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="2.7"/><path d="M5.7 18.4a7 7 0 0 1 12.6 0"/>`),
     route: () => svg(cls, `<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H13a3 3 0 0 0 3-3V8.5"/>`),
-    shield: () => svg(cls, `<path d="M12 3 5 6v5.5c0 4.5 3 8.2 7 9.5 4-1.3 7-5 7-9.5V6l-7-3Z"/>`),
     logs: () => svg(cls, `<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m7.5 10 2.5 2-2.5 2M12.5 14h4"/>`),
     lang: () => svg(cls, `<path d="M4 6h10M9 4v2m0 0c0 4.2-2.2 7.5-5 9.5m2-6.5c1.2 2.4 3 4.4 5.2 6"/><path d="M13.5 19.5 17 10.5l3.5 9M14.8 16.5h4.4"/>`),
     info: () => svg(cls, `<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".7" fill="currentColor"/>`),
     down: () => svg('ic-sm', `<path d="M12 4v12m0 0-4.5-4.5M12 16l4.5-4.5M4 20h16"/>`),
-    up: () => svg('ic-sm', `<path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 20h16"/>`)
+    up: () => svg('ic-sm', `<path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 20h16"/>`),
+    logout: () => svg('ic-sm', `<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>`),
+    dropdown: () => svg('ic-sm', `<path d="m7 9 5-5 5 5M7 15l5 5 5-5"/>`)
   };
   return (map[name] || map.info)();
 }
 
+function appIconSvg() {
+  return `<svg viewBox="18 18 72 72" width="76" height="76">
+    <defs>
+      <linearGradient id="ag" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#141F42"/><stop offset="55%" stop-color="#2743A6"/><stop offset="100%" stop-color="#4C6EF5"/>
+      </linearGradient>
+    </defs>
+    <rect x="18" y="18" width="72" height="72" fill="url(#ag)"/>
+    <circle cx="77" cy="30" r="24" fill="#38BDF8" opacity="0.20"/>
+    <line x1="40" y1="55" x2="68" y2="55" stroke="#93C5FD" stroke-width="1.8" stroke-linecap="round" opacity="0.32"/>
+    <line x1="40" y1="69" x2="68" y2="69" stroke="#93C5FD" stroke-width="1.8" stroke-linecap="round" opacity="0.22"/>
+    <circle cx="40" cy="55" r="4.5" fill="#93C5FD" opacity="0.42"/><circle cx="68" cy="55" r="4.5" fill="#93C5FD" opacity="0.42"/>
+    <circle cx="40" cy="69" r="4.5" fill="#93C5FD" opacity="0.28"/><circle cx="68" cy="69" r="4.5" fill="#93C5FD" opacity="0.28"/>
+    <line x1="40" y1="41" x2="68" y2="41" stroke="#FFFFFF" stroke-width="3.8" stroke-linecap="round"/>
+    <line x1="54" y1="41" x2="54" y2="69" stroke="#FFFFFF" stroke-width="3.8" stroke-linecap="round"/>
+    <circle cx="40" cy="41" r="5.2" fill="#FFFFFF"/><circle cx="54" cy="41" r="5.2" fill="#FFFFFF"/><circle cx="68" cy="41" r="5.2" fill="#FFFFFF"/>
+    <circle cx="54" cy="55" r="5.2" fill="#FFFFFF"/><circle cx="54" cy="69" r="5.2" fill="#FFFFFF"/>
+  </svg>`;
+}
+
 const T = {
   zh: {
-    overview: '概览', runtime: '服务与运行状态', peers: '设备', taildrop: '文件传输', settings: '设置', appearance: '外观',
-    connected: '已连接', direct: '直连 P2P', disconnect: '断开连接',
-    tsIp: 'Tailscale 地址', onlinePeers: '在线设备', peersVal: '6 / 9 台设备在线',
-    exitNode: '出口节点', exitNone: '未启用（直连当前网络）',
-    networkAndService: '服务与网络', netPath: '网络路径', netPathVal: 'Tokyo DERP · 28 ms',
-    daemonRow: '服务与运行状态', daemonVal: 'tailscaled v1.104.7 · 运行中',
-    daemonCard: 'tailscaled 运行中', pid: 'PID 14820 · Unix Socket 就绪', restart: '重启守护进程',
-    sessionStandby: '会话与待机', traffic: '会话流量', standby: '待机模式', standbyVal: '标准（常驻）',
-    moduleCfg: '模块行为', autoStart: '开机自启', netMode: '网络模式', kernelTun: '内核 TUN', folder: 'Taildrop 目录',
-    envTitle: '运行环境检查', envSub: '按需展开底层依赖状态（仅用于排障）', envOk: '5/5 项就绪',
-    searchPeers: '搜索设备、IP 或系统…', filters: ['全部', '在线', '出口', '子网'],
-    receiveNow: '检查待接收文件', pickSend: '选择文件发送', receiveOpts: '接收设置', fgAuto: '自动接收', fgAutoSub: '收到文件时自动保存（事件驱动，无轮询）', recent: '最近接收',
+    overview: '概览', runtime: '服务与运行状态', peers: '节点', peerdetail: 'macbook-pro', taildrop: 'Taildrop', settings: '设置', appearance: '外观', about: '关于 TailDroid', logs: '日志', netcheck: '网络检测', accounts: '账号',
+    rootTitle: '需要 Root 权限', rootSub: '请在 KernelSU / Magisk 管理器中授权 TailDroid，点击查看运行状态',
+    daemonDown: '守护进程已关闭', daemonDownSub: '守护进程未运行，授权 Root 后即可启动', offline: '离线', startDaemon: '启动守护进程',
+    connected: '已连接', direct: '直连', disconnect: '断开连接',
+    needsLogin: '需要登录', needsLoginSub: '完成浏览器认证后自动接入 Tailnet', openAuth: '打开登录页面',
+    tsIp: 'Tailscale 地址', onlinePeers: '在线节点', exitNode: '出口节点', exitNone: '无',
+    networkAndService: '服务与网络', netPath: '网络路径', daemonRow: '服务与运行状态',
+    daemonCard: '守护进程运行中', sessionStandby: '会话与待机', traffic: '会话流量', standby: '待机模式', standbyVal: '标准（始终在线）',
+    moduleCfg: '模块行为', autoStart: '开机自动启动', netMode: '网络模式', kernelTun: '内核 TUN',
+    envTitle: '运行环境检查', envSub: '按需展开底层依赖状态以进行排障', envOk: '5 / 5 项就绪',
+    searchPeers: '搜索主机名、IP 或系统…', filters: ['全部', '在线', '出口节点', '子网'],
+    pickSend: '选择文件发送', autoSendSub: '自动接收已就绪，右上角可随时手动拉取待接收文件', receiveOpts: '接收设置', fgAuto: '自动接收', fgAutoSub: '收到 Taildrop 文件时自动保存（事件驱动）', folder: '保存位置', recent: '最近收到的文件',
     gPersonal: '个性化', gTailscale: 'Tailscale', gService: '服务与诊断', gAbout: '关于',
-    accounts: '账号管理', subnets: '子网路由', netAccess: 'DNS 与访问控制', netcheck: '网络探测', logs: '日志查看', about: '关于 TailDroid',
-    uiStyle: '界面风格', navLayout: '导航栏', floatingBar: '悬浮底栏', floatingSub: '关闭后在两套主题下均切换为各自原生贴底导航栏',
-    appLang: '应用语言', langVal: '简体中文', colorMode: '色彩模式', modes: ['跟随系统', '浅色', '深色', '纯黑'], accent: '主题色'
+    subnets: '子网路由', netAccess: 'DNS 与访问控制',
+    uiStyle: '界面风格', themeSec: '主题', navLayout: '导航栏', langSec: '语言',
+    floatingBar: '悬浮底栏', floatingSub: '关闭后在两套主题下均切换为各自原生贴底导航栏',
+    appLang: '应用语言', langVal: '简体中文', colorMode: '颜色模式', modes: ['跟随系统', '浅色', '深色', '纯黑'], accent: '主题色',
+    authorSec: '作者', authorRole: 'TailDroid 作者与维护者', verSec: '版本信息', legalSec: '许可与声明',
+    appVer: '应用版本', modVer: 'Root 模块版本', tsVer: 'tailscaled 版本',
+    lic1: 'PolyForm Noncommercial 1.0.0', lic2: '作者声明', lic3: '第三方声明', lic4: '依赖许可',
+    copyLogs: '复制日志', exportLogs: '导出日志', refresh: '刷新', filterLogs: '筛选日志关键字…',
+    addAccount: '添加账号', logout: '退出登录', active: '当前账号',
+    restartDaemon: '重启守护进程', recheckEnv: '重新检查环境',
+    actionsSec: '快捷操作', pingPeer: 'Ping 节点', useExit: '设为出口节点', sendTd: '通过 Taildrop 发送',
+    derpTitle: 'DERP 延迟', openFile: '打开', shareFile: '分享'
   },
   en: {
-    overview: 'Overview', runtime: 'Daemon & Runtime', peers: 'Peers', taildrop: 'Taildrop', settings: 'Settings', appearance: 'Appearance',
-    connected: 'Connected', direct: 'Direct P2P', disconnect: 'Disconnect',
-    tsIp: 'Tailscale Addresses', onlinePeers: 'Online Peers', peersVal: '6 of 9 devices online',
-    exitNode: 'Exit Node', exitNone: 'None (Direct egress)',
-    networkAndService: 'Network & Service', netPath: 'Network Path', netPathVal: 'Tokyo DERP · 28 ms',
-    daemonRow: 'Daemon & Runtime', daemonVal: 'tailscaled v1.104.7 · Running',
-    daemonCard: 'tailscaled Running', pid: 'PID 14820 · Unix Socket Ready', restart: 'Restart Daemon',
-    sessionStandby: 'Session & Standby', traffic: 'Session Traffic', standby: 'Standby Mode', standbyVal: 'Standard (Always-On)',
-    moduleCfg: 'Module Behavior', autoStart: 'Auto-Start on Boot', netMode: 'Networking Mode', kernelTun: 'Kernel TUN', folder: 'Taildrop Folder',
-    envTitle: 'Environment Readiness', envSub: 'Expand low-level runtime checks for troubleshooting', envOk: '5/5 Ready',
-    searchPeers: 'Search hostname, IP, or OS…', filters: ['All', 'Online', 'Exit', 'Subnets'],
-    receiveNow: 'Check Pending Files', pickSend: 'Send Files', receiveOpts: 'Receive Settings', fgAuto: 'Auto-Receive', fgAutoSub: 'Save incoming files on arrival (event-driven, no polling)', recent: 'Recently Received',
+    overview: 'Overview', runtime: 'Daemon & Runtime', peers: 'Peers', peerdetail: 'macbook-pro', taildrop: 'Taildrop', settings: 'Settings', appearance: 'Appearance', about: 'About TailDroid', logs: 'Logs', netcheck: 'Netcheck', accounts: 'Accounts',
+    rootTitle: 'Root access required', rootSub: 'Grant TailDroid access in KernelSU / Magisk · Tap for runtime status',
+    daemonDown: 'Daemon down', daemonDownSub: 'Daemon inactive · Grant root access to start', offline: 'Offline', startDaemon: 'Start daemon',
+    connected: 'Connected', direct: 'Direct', disconnect: 'Disconnect',
+    needsLogin: 'Needs login', needsLoginSub: 'Complete sign-in in browser to join your tailnet', openAuth: 'Open sign-in page',
+    tsIp: 'Tailscale IP', onlinePeers: 'Online peers', exitNode: 'Exit node', exitNone: 'None',
+    networkAndService: 'Network & Service', netPath: 'Network Path', daemonRow: 'Daemon & Runtime',
+    daemonCard: 'Daemon Running', sessionStandby: 'Session & Standby', traffic: 'Session traffic', standby: 'Standby mode', standbyVal: 'Standard (Always-On)',
+    moduleCfg: 'Module Behavior', autoStart: 'Auto-start on boot', netMode: 'Networking mode', kernelTun: 'Kernel TUN',
+    envTitle: 'Environment Readiness', envSub: 'Check underlying prerequisites for troubleshooting', envOk: '5 / 5 ready',
+    searchPeers: 'Search hostname, IP, or OS…', filters: ['All', 'Online', 'Exit nodes', 'Subnets'],
+    pickSend: 'Send Files', autoSendSub: 'Event-driven auto-receive active · Check pending via top-right', receiveOpts: 'Receive Settings', fgAuto: 'Auto-Receive', fgAutoSub: 'Save incoming files automatically on arrival', folder: 'Save folder', recent: 'Recently received files',
     gPersonal: 'Personalization', gTailscale: 'Tailscale', gService: 'Service & Diagnostics', gAbout: 'About',
-    accounts: 'Accounts', subnets: 'Subnet Routes', netAccess: 'Network & Access', netcheck: 'Netcheck', logs: 'Logs', about: 'About TailDroid',
-    uiStyle: 'UI Style', navLayout: 'Navigation', floatingBar: 'Floating Bottom Bar', floatingSub: 'Uses native HyperOS / Material 3 docked bar when turned off',
-    appLang: 'App Language', langVal: 'English', colorMode: 'Color Mode', modes: ['System', 'Light', 'Dark', 'AMOLED'], accent: 'Accent Color'
+    subnets: 'Subnet routes', netAccess: 'Network & Access',
+    uiStyle: 'UI style', themeSec: 'Theme', navLayout: 'Navigation', langSec: 'Language',
+    floatingBar: 'Floating Bottom Bar', floatingSub: 'Uses native HyperOS / Material 3 docked bar when turned off',
+    appLang: 'App Language', langVal: 'English', colorMode: 'Color mode', modes: ['Follow system', 'Light', 'Dark', 'AMOLED'], accent: 'Accent color',
+    authorSec: 'Author', authorRole: 'Author & Maintainer', verSec: 'Version & Runtime', legalSec: 'Legal & Licenses',
+    appVer: 'App version', modVer: 'Root module version', tsVer: 'tailscaled version',
+    lic1: 'PolyForm Noncommercial 1.0.0', lic2: 'Author notice', lic3: 'Third-party notices', lic4: 'Dependency licenses',
+    copyLogs: 'Copy logs', exportLogs: 'Export logs', refresh: 'Refresh', filterLogs: 'Filter logs…',
+    addAccount: 'Add account', logout: 'Sign out', active: 'Active',
+    restartDaemon: 'Restart daemon', recheckEnv: 'Re-check environment',
+    actionsSec: 'Actions', pingPeer: 'Ping peer', useExit: 'Use as exit node', sendTd: 'Send via Taildrop',
+    derpTitle: 'DERP latencies', openFile: 'Open', shareFile: 'Share'
   }
 };
+
+function togglePopup(kind) {
+  state.popup = state.popup === kind ? null : kind;
+  renderPopup();
+}
+
+function renderPopup() {
+  const t = T[state.lang];
+  const host = document.getElementById('popup-host');
+  if (!state.popup) { host.innerHTML = ''; return; }
+  let items = '';
+  if (state.popup === 'logs') {
+    items = `
+      <button class="popup-item" onclick="showToast('${t.copyLogs}');togglePopup(null)">${ic('copy')}${t.copyLogs}</button>
+      <button class="popup-item" onclick="showToast('${t.exportLogs}');togglePopup(null)">${ic('share')}${t.exportLogs}</button>
+      <button class="popup-item" onclick="showToast('${t.refresh}');togglePopup(null)">${ic('refresh')}${t.refresh}</button>`;
+  } else if (state.popup === 'accounts') {
+    items = `
+      <button class="popup-item" onclick="showToast('${t.refresh}');togglePopup(null)">${ic('refresh')}${t.refresh}</button>
+      <button class="popup-item danger" onclick="showToast('${t.logout}');togglePopup(null)">${ic('logout')}${t.logout}</button>`;
+  } else if (state.popup === 'runtime') {
+    items = `
+      <button class="popup-item" onclick="showToast('${t.restartDaemon}');togglePopup(null)">${ic('refresh')}${t.restartDaemon}</button>
+      <button class="popup-item" onclick="state.envOpen=true;togglePopup(null);render()">${ic('check')}${t.recheckEnv}</button>`;
+  } else if (state.popup === 'colormode') {
+    items = t.modes.map((m, i) => `
+      <button class="popup-item ${state.colorModeIdx===i?'selected':''}" onclick="state.colorModeIdx=${i};if(${i}>0)setCtl('theme',['light','light','dark','amoled'][${i}]);togglePopup(null);render()">
+        <span style="flex:1">${m}</span>${state.colorModeIdx===i?'✓':''}
+      </button>`).join('');
+  } else if (state.popup === 'file') {
+    items = `
+      <button class="popup-item" onclick="showToast('${t.openFile}');togglePopup(null)">${ic('file')}${t.openFile}</button>
+      <button class="popup-item" onclick="showToast('${t.shareFile}');togglePopup(null)">${ic('share')}${t.shareFile}</button>`;
+  }
+  host.innerHTML = `<div class="popup-backdrop" onclick="togglePopup(null)"></div><div class="popup-menu">${items}</div>`;
+}
 
 function render() {
   const t = T[state.lang];
   const phone = document.getElementById('phone');
   phone.dataset.mode = state.mode;
   phone.dataset.theme = state.theme;
-  const isSub = state.screen === 'runtime' || state.screen === 'appearance';
+  document.getElementById('ov-state-wrap').style.display = state.screen === 'overview' ? 'flex' : 'none';
+
+  const topTabs = ['overview', 'peers', 'taildrop', 'settings'];
+  const isSub = !topTabs.includes(state.screen);
   const topbar = document.getElementById('topbar');
+
+  let actionsHtml = '';
+  if (state.screen === 'overview') actionsHtml = `<button class="topbar-btn" title="${t.appearance}" onclick="nav('appearance')">${ic('theme')}</button>`;
+  else if (state.screen === 'taildrop') actionsHtml = `<button class="topbar-btn" title="Check Pending" onclick="showToast('Checking pending Taildrop files…')">${ic('down')}</button>`;
+  else if (state.screen === 'logs') actionsHtml = `<button class="topbar-btn" onclick="togglePopup('logs')">${ic('more')}</button>`;
+  else if (state.screen === 'netcheck') actionsHtml = `<button class="topbar-btn" onclick="showToast('${t.refresh}')">${ic('refresh')}</button>`;
+  else if (state.screen === 'accounts') actionsHtml = `<button class="topbar-btn" onclick="showToast('${t.addAccount}')">${ic('add')}</button><button class="topbar-btn" onclick="togglePopup('accounts')">${ic('more')}</button>`;
+  else if (state.screen === 'runtime') actionsHtml = `<button class="topbar-btn" onclick="togglePopup('runtime')">${ic('more')}</button>`;
+
+  topbar.className = 'topbar' + (actionsHtml ? ' has-actions' : '');
+  const backTarget = state.screen === 'peerdetail' ? 'peers' : (state.screen === 'runtime' ? 'overview' : 'settings');
   topbar.innerHTML = isSub
-    ? `<button class="topbar-back" onclick="nav('${state.screen === 'runtime' ? 'overview' : 'settings'}')">${ic('back')}</button><div class="topbar-title sub">${t[state.screen]}</div>`
-    : `<div class="topbar-title">${t[state.screen]}</div><button class="topbar-action" title="${t.appearance}" onclick="nav('appearance')">${ic('theme')}</button>`;
+    ? `<button class="topbar-btn" onclick="nav('${backTarget}')">${ic('back')}</button><div class="topbar-title sub">${t[state.screen]}</div>${actionsHtml}`
+    : `<div class="topbar-title">${t[state.screen]}</div>${actionsHtml}`;
 
   const content = document.getElementById('content');
   content.className = 'scroll-area' + (isSub || !state.floating ? ' docked' : '');
+  content.onscroll = null;
 
   if (state.screen === 'overview') {
-    const summaryBlock = state.mode === 'miuix'
-      ? `<div class="miuix-info-card">
-          <div class="miuix-info-row">
-            <span class="mi-ic">${ic('ip')}</span>
-            <div class="row-text"><div class="mi-k">${t.tsIp}</div><div class="mi-v mono">100.84.12.9 · fd7a:115c::4a2</div></div>
-            <span class="chev">${ic('copy')}</span>
+    let alertHtml = '';
+    let heroHtml = '';
+    if (state.ovState === 'alert_off') {
+      alertHtml = `
+        <div class="alert-banner" onclick="nav('runtime')">
+          <div class="alert-badge">${ic('shield')}</div>
+          <div class="row-text"><div class="alert-title">${t.rootTitle}</div><div class="alert-sub">${t.rootSub}</div></div>
+          <span class="chev">${ic('chevron')}</span>
+        </div>`;
+      heroHtml = `
+        <div class="status-card offline">
+          <div class="status-head">
+            <div class="status-medallion">${ic('cloudoff', false, 'ic-lg')}</div>
+            <div class="row-text">
+              <div class="row-between"><div class="status-title">${t.daemonDown}</div><span class="pill neu"><span class="dot"></span>${t.offline}</span></div>
+              <div class="status-sub">${t.daemonDownSub}</div>
+            </div>
           </div>
-          <div class="miuix-info-row" onclick="nav('peers')">
-            <span class="mi-ic">${ic('peers')}</span>
-            <div class="row-text"><div class="mi-k">${t.onlinePeers}</div><div class="mi-v mono">${t.peersVal}</div></div>
-            <span class="chev">${ic('chevron')}</span>
+          <div class="cta-row"><button class="cta-btn disabled">${ic('power')}${t.startDaemon}</button></div>
+        </div>`;
+    } else if (state.ovState === 'login') {
+      heroHtml = `
+        <div class="status-card needs-login">
+          <div class="status-head">
+            <div class="status-medallion">${ic('lock', false, 'ic-lg')}</div>
+            <div class="row-text">
+              <div class="row-between"><div class="status-title">${t.needsLogin}</div><span class="pill warn"><span class="dot"></span>${t.needsLogin}</span></div>
+              <div class="status-sub">${t.needsLoginSub}</div>
+            </div>
           </div>
-          <div class="miuix-info-row">
-            <span class="mi-ic">${ic('exit')}</span>
-            <div class="row-text"><div class="mi-k">${t.exitNode}</div><div class="mi-v">${t.exitNone}</div></div>
-            <span class="chev">${ic('chevron')}</span>
-          </div>
-        </div>`
-      : `<div class="group">
-          <div class="list-row">
-            <span class="row-ic">${ic('ip')}</span>
-            <div class="row-text"><div class="row-title">${t.tsIp}</div><div class="row-sub mono">100.84.12.9 · fd7a:115c::4a2</div></div>
-            <span class="chev">${ic('copy')}</span>
-          </div>
-          <div class="list-row" onclick="nav('peers')">
-            <span class="row-ic">${ic('peers', true)}</span>
-            <div class="row-text"><div class="row-title">${t.onlinePeers}</div><div class="row-sub mono">${t.peersVal}</div></div>
-            <span class="chev">${ic('chevron')}</span>
-          </div>
-          <div class="list-row">
-            <span class="row-ic">${ic('exit')}</span>
-            <div class="row-text"><div class="row-title">${t.exitNode}</div><div class="row-sub">${t.exitNone}</div></div>
-            <span class="chev">${ic('chevron')}</span>
+          <div class="cta-row">
+            <button class="cta-btn" style="background:#b45309;color:#fff" onclick="showToast('Opening auth URL…')">${t.openAuth}</button>
+            <button class="cta-icon-btn" title="Copy link" onclick="showToast('Copied auth URL')">${ic('copy')}</button>
           </div>
         </div>`;
-
-    content.innerHTML = `
-      <div class="status-card">
-        <div class="status-head">
-          <div class="status-icon-wrap">${ic('check', true, 'ic-lg')}</div>
-          <div class="row-text">
-            <div class="row-between">
-              <div class="status-title">${t.connected}</div>
-              <span class="pill pos"><span class="dot"></span>${t.direct}</span>
+    } else {
+      heroHtml = `
+        <div class="status-card">
+          <div class="status-head">
+            <div class="status-medallion">${ic('check', false, 'ic-lg')}</div>
+            <div class="row-text">
+              <div class="row-between"><div class="status-title">${t.connected}</div><span class="pill pos"><span class="dot"></span>${t.direct}</span></div>
+              <div class="status-sub mono">xiaomi-18-pro · tailnet.ts.net</div>
             </div>
-            <div class="status-sub">pixel-9-pro · tailnet.ts.net</div>
           </div>
-        </div>
-        <button class="cta-btn">${ic('power')}${t.disconnect}</button>
-      </div>
-      ${summaryBlock}
+          <div class="cta-row"><button class="cta-btn">${ic('power')}${t.disconnect}</button></div>
+        </div>`;
+    }
+    const ipVal = state.ovState === 'running' ? '100.84.12.9' : '—';
+    const peerVal = state.ovState === 'running' ? '6 / 9' : '0 / 0';
+    const summaryHtml = state.mode === 'miuix'
+      ? `<div class="miuix-info-card">
+          <div class="miuix-info-row"><span class="mi-ic">${ic('ip')}</span><div class="row-text"><div class="mi-k">${t.tsIp}</div><div class="mi-v mono">${ipVal}</div></div><span class="chev">${ic('copy')}</span></div>
+          <div class="miuix-info-row" onclick="nav('peers')"><span class="mi-ic">${ic('peers')}</span><div class="row-text"><div class="mi-k">${t.onlinePeers}</div><div class="mi-v mono">${peerVal}</div></div><span class="chev">${ic('chevron')}</span></div>
+          <div class="miuix-info-row"><span class="mi-ic">${ic('exit')}</span><div class="row-text"><div class="mi-k">${t.exitNode}</div><div class="mi-v">${t.exitNone}</div></div><span class="chev">${ic('chevron')}</span></div>
+        </div>`
+      : `<div class="group">
+          <div class="list-row"><span class="row-ic">${ic('ip')}</span><div class="row-text"><div class="row-title">${t.tsIp}</div><div class="row-sub mono">${ipVal}</div></div><span class="chev">${ic('copy')}</span></div>
+          <div class="list-row" onclick="nav('peers')"><span class="row-ic">${ic('peers', true)}</span><div class="row-text"><div class="row-title">${t.onlinePeers}</div><div class="row-sub mono">${peerVal}</div></div><span class="chev">${ic('chevron')}</span></div>
+          <div class="list-row"><span class="row-ic">${ic('exit')}</span><div class="row-text"><div class="row-title">${t.exitNode}</div><div class="row-sub">${t.exitNone}</div></div><span class="chev">${ic('chevron')}</span></div>
+        </div>`;
+    content.innerHTML = `${alertHtml}${heroHtml}${summaryHtml}
       <div class="section-label">${t.networkAndService}</div>
       <div class="group">
-        <div class="list-row">
-          <span class="row-ic">${ic('bolt')}</span>
-          <div class="row-text"><div class="row-title">${t.netPath}</div><div class="row-sub mono">${t.netPathVal}</div></div>
-          <span class="chev">${ic('chevron')}</span>
-        </div>
-        <div class="list-row" onclick="nav('runtime')">
-          <span class="row-ic">${ic('daemon')}</span>
-          <div class="row-text"><div class="row-title">${t.daemonRow}</div><div class="row-sub mono">${t.daemonVal}</div></div>
-          <span class="chev">${ic('chevron')}</span>
-        </div>
+        <div class="list-row" onclick="nav('netcheck')"><span class="row-ic">${ic('bolt')}</span><div class="row-text"><div class="row-title">${t.netPath}</div><div class="row-sub mono">${state.ovState==='running'?'Tokyo DERP · 28 ms':t.offline}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="nav('runtime')"><span class="row-ic">${ic('daemon')}</span><div class="row-text"><div class="row-title">${t.daemonRow}</div><div class="row-sub mono">${state.ovState==='running'?'v1.104.7 · Running':'Unavailable'}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>`;
-  } else if (state.screen === 'runtime') {
+  } else if (state.screen === 'about') {
     content.innerHTML = `
-      <div class="status-card">
-        <div class="status-head">
-          <div class="status-icon-wrap">${ic('daemon')}</div>
-          <div class="row-text">
-            <div class="row-between"><div class="status-title" style="font-size:19px">${t.daemonCard}</div><span class="mono row-val">v1.104.7</span></div>
-            <div class="status-sub">${t.pid}</div>
-          </div>
-        </div>
-        <button class="cta-btn tonal">${ic('refresh')}${t.restart}</button>
-      </div>
-      <div class="section-label">${t.sessionStandby}</div>
-      <div class="group">
-        <div class="list-row">
-          <span class="row-ic">${ic('traffic')}</span>
-          <div class="row-text"><div class="row-title">${t.traffic}</div></div>
-          <span class="row-val mono">↓ 412 MB · ↑ 96 MB</span>
-        </div>
-        <div class="list-row">
-          <span class="row-ic">${ic('standby')}</span>
-          <div class="row-text"><div class="row-title">${t.standby}</div></div>
-          <span class="pill neu">${t.standbyVal}</span>
+      <div class="about-hero">
+        <div class="about-hero-inner" id="about-hero-inner">
+          <div class="about-icon-frame">${appIconSvg()}</div>
+          <div class="about-app-name">TailDroid</div>
+          <div class="about-ver-pill mono">v0.1.0 (12)</div>
         </div>
       </div>
-      <div class="section-label">${t.moduleCfg}</div>
-      <div class="group">
-        <div class="list-row"><div class="row-text"><div class="row-title">${t.autoStart}</div></div><div class="switch on"></div></div>
-        <div class="list-row"><div class="row-text"><div class="row-title">${t.netMode}</div></div><span class="row-val">${t.kernelTun}</span><span class="chev">${ic('chevron')}</span></div>
-        <div class="list-row"><div class="row-text"><div class="row-title">${t.folder}</div><div class="row-sub mono">/sdcard/Download/Taildrop</div></div><span class="chev">${ic('chevron')}</span></div>
+      <div class="section-label">${t.authorSec}</div>
+      <div class="author-card">
+        <div class="author-avatar">K</div>
+        <div class="row-text"><div class="row-title">kmou424</div><div class="row-sub">${t.authorRole}</div></div>
       </div>
-      <div class="section-label">${t.envTitle}</div>
+      <div class="section-label">${t.verSec}</div>
       <div class="group">
-        <div class="list-row" onclick="state.envOpen=!state.envOpen;render()">
-          <div class="row-text"><div class="row-title">${t.envTitle}</div><div class="row-sub">${t.envSub}</div></div>
-          <span class="pill pos">${t.envOk}</span>
-        </div>
-        ${state.envOpen ? `
-          <div class="list-row"><div class="row-text"><div class="row-title">Root / Module / tailscaled / TUN / Socket</div><div class="row-sub mono">/data/adb/taildroid/run/tailscaled.sock</div></div><span class="pill pos">OK</span></div>
-        ` : ''}
-      </div>`;
-  } else if (state.screen === 'peers') {
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.appVer}</div></div><span class="row-val mono">0.1.0 (12)</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.modVer}</div></div><span class="row-val mono">0.1.0 (12)</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.tsVer}</div></div><span class="row-val mono">v1.104.7</span></div>
+      </div>
+      <div class="section-label">${t.legalSec}</div>
+      <div class="group">
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.lic1}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.lic2}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.lic3}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.lic4}</div></div><span class="chev">${ic('chevron')}</span></div>
+      </div>
+      <div style="height:40px"></div>`;
+    content.onscroll = () => {
+      const inner = document.getElementById('about-hero-inner');
+      if (!inner) return;
+      const p = Math.min(1, Math.max(0, content.scrollTop / 160));
+      const s = 1 - 0.18 * p;
+      inner.style.transform = `translateY(${content.scrollTop * 0.22}px) scale(${s})`;
+      inner.style.opacity = String(1 - 0.55 * p);
+    };
+  } else if (state.screen === 'logs') {
     content.innerHTML = `
-      <div class="search-box">${ic('search')}<span>${t.searchPeers}</span></div>
       <div class="filter-strip">
-        ${t.filters.map((f,i)=>`<button class="filter-btn ${state.filter===i?'active':''}" onclick="state.filter=${i};render()">${f}</button>`).join('')}
+        <button class="filter-btn ${state.logSrc===0?'active':''}" onclick="state.logSrc=0;render()">Daemon</button>
+        <button class="filter-btn ${state.logSrc===1?'active':''}" onclick="state.logSrc=1;render()">Service</button>
       </div>
+      <div class="search-box">${ic('search')}<span>${t.filterLogs}</span></div>
+      <div class="log-box">2026-11-27 13:48:12 magicsock: derp-12 (Tokyo) connected 28ms
+2026-11-27 13:48:14 wgengine: Reconfig: configuring userspace WireGuard config
+2026-11-27 13:48:15 taildrop: listening on /data/adb/taildroid/run/tailscaled.sock
+2026-11-27 13:49:01 magicsock: peer macbook-pro direct UDP 192.168.1.42:41641
+2026-11-27 13:49:20 controlclient: map response ok (9 peers, 6 online)</div>`;
+  } else if (state.screen === 'netcheck') {
+    content.innerHTML = `
       <div class="group">
-        ${[
-          ['macbook-pro', '100.84.12.2 · macOS', 'Direct', 'pos', true, 'laptop'],
-          ['home-nas', '100.84.12.5 · Exit · Subnet', 'Direct', 'pos', true, 'server'],
-          ['tokyo-vps', '100.84.12.14 · Exit', 'DERP', 'info', true, 'server'],
-          ['ipad-air', '100.84.12.21 · iPadOS', 'Offline', 'neu', false, 'phone']
-        ].map(([name, sub, badge, cls, on, icon]) => `
-          <div class="list-row">
-            <div class="peer-avatar">${ic(icon)}<span class="online-dot ${on?'':'off'}"></span></div>
-            <div class="row-text"><div class="row-title">${name}</div><div class="row-sub mono">${sub}</div></div>
-            <span class="pill ${cls}">${badge}</span><span class="chev">${ic('chevron')}</span>
+        <div class="list-row"><div class="row-text"><div class="row-title">UDP</div></div><span class="pill pos"><span class="dot"></span>Yes</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">IPv4 / IPv6</div></div><span class="row-val mono">Yes · Yes</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">Home DERP</div></div><span class="row-val mono">Region 12 (Tokyo)</span></div>
+      </div>
+      <div class="section-label">${t.derpTitle}</div>
+      <div class="group">
+        ${[['Region 12 · Tokyo', '28.4 ms', 24], ['Region 20 · Hong Kong', '46.2 ms', 39], ['Region 9 · Singapore', '74.1 ms', 62], ['Region 4 · Frankfurt', '118.5 ms', 100]].map(([r, ms, pct]) => `
+          <div class="list-row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <div class="row-between"><span class="row-title">${r}</span><span class="row-val mono">${ms}</span></div>
+            <div class="lat-bar-bg"><div class="lat-bar-fill" style="width:${pct}%"></div></div>
           </div>`).join('')}
+      </div>`;
+  } else if (state.screen === 'accounts') {
+    content.innerHTML = `
+      <div class="group">
+        <div class="list-row"><span class="row-ic">${ic('account')}</span><div class="row-text"><div class="row-title">kmou424@github</div><div class="row-sub mono">tailnet.ts.net</div></div><span class="pill pos"><span class="dot"></span>${t.active}</span></div>
+        <div class="list-row"><span class="row-ic">${ic('account')}</span><div class="row-text"><div class="row-title">work@corp.example</div><div class="row-sub mono">corp.ts.net</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>`;
   } else if (state.screen === 'taildrop') {
     content.innerHTML = `
-      <div class="miuix-info-card" style="background:var(--card);border-radius:var(--hero-radius);gap:10px">
-        <button class="cta-btn">${ic('up')}${t.pickSend}</button>
-        <button class="cta-btn tonal">${ic('down')}${t.receiveNow}</button>
+      <div class="status-card offline" style="gap:10px">
+        <div class="cta-row"><button class="cta-btn" onclick="showToast('Pick files to send')">${ic('up')}${t.pickSend}</button></div>
+        <div class="status-sub" style="text-align:center">${t.autoSendSub}</div>
       </div>
       <div class="section-label">${t.receiveOpts}</div>
       <div class="group">
@@ -871,65 +1054,130 @@ function render() {
       </div>
       <div class="section-label">${t.recent}</div>
       <div class="group">
-        <div class="list-row"><span class="row-ic">${ic('file')}</span><div class="row-text"><div class="row-title">wireguard-notes.pdf</div><div class="row-sub mono">2.4 MB · 14:20</div></div><span class="chev">${ic('chevron')}</span></div>
-        <div class="list-row"><span class="row-ic">${ic('file')}</span><div class="row-text"><div class="row-title">router-topology.png</div><div class="row-sub mono">840 KB · Yesterday</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="showToast('Opening wireguard-notes.pdf')" oncontextmenu="event.preventDefault();togglePopup('file')">
+          <span class="row-ic">${ic('file')}</span>
+          <div class="row-text"><div class="row-title">wireguard-notes.pdf</div><div class="row-sub mono">2.4 MB · 14:20</div></div>
+          <button class="row-action-btn" title="${t.shareFile}" onclick="event.stopPropagation();togglePopup('file')">${ic('share')}</button>
+        </div>
+        <div class="list-row" onclick="showToast('Opening router-topology.png')" oncontextmenu="event.preventDefault();togglePopup('file')">
+          <span class="row-ic">${ic('file')}</span>
+          <div class="row-text"><div class="row-title">router-topology.png</div><div class="row-sub mono">840 KB · Yesterday</div></div>
+          <button class="row-action-btn" title="${t.shareFile}" onclick="event.stopPropagation();togglePopup('file')">${ic('share')}</button>
+        </div>
+      </div>`;
+  } else if (state.screen === 'runtime') {
+    content.innerHTML = `
+      <div class="status-card">
+        <div class="status-head">
+          <div class="status-medallion">${ic('daemon', false, 'ic-lg')}</div>
+          <div class="row-text">
+            <div class="row-between"><div class="status-title" style="font-size:19px">${t.daemonCard}</div><span class="pill pos"><span class="dot"></span>Running</span></div>
+            <div class="status-sub mono">v1.104.7 · PID 14820 · Socket Ready</div>
+          </div>
+        </div>
+      </div>
+      <div class="section-label">${t.sessionStandby}</div>
+      <div class="group">
+        <div class="list-row"><span class="row-ic">${ic('traffic')}</span><div class="row-text"><div class="row-title">${t.traffic}</div></div><span class="row-val mono">RX 412 MB · TX 96 MB</span></div>
+        <div class="list-row"><span class="row-ic">${ic('standby')}</span><div class="row-text"><div class="row-title">${t.standby}</div></div><span class="pill neu"><span class="dot"></span>${t.standbyVal}</span></div>
+      </div>
+      <div class="section-label">${t.moduleCfg}</div>
+      <div class="group">
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.autoStart}</div></div><div class="switch on"></div></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.netMode}</div></div><span class="row-val">${t.kernelTun}${ic('dropdown')}</span></div>
+      </div>
+      <div class="section-label">${t.envTitle}</div>
+      <div class="group">
+        <div class="list-row" onclick="state.envOpen=!state.envOpen;render()">
+          <div class="row-text"><div class="row-title">${t.envTitle}</div><div class="row-sub">${t.envSub}</div></div>
+          <span class="pill pos"><span class="dot"></span>${t.envOk}</span>
+        </div>
+        ${state.envOpen ? `<div class="list-row"><div class="row-text"><div class="row-title">Root / Module / tailscaled / TUN / Socket</div><div class="row-sub mono">/data/adb/taildroid/run/tailscaled.sock</div></div><span class="pill pos"><span class="dot"></span>OK</span></div>` : ''}
+      </div>`;
+  } else if (state.screen === 'peers') {
+    content.innerHTML = `
+      <div class="search-box">${ic('search')}<span>${t.searchPeers}</span></div>
+      <div class="filter-strip">${t.filters.map((f,i)=>`<button class="filter-btn ${state.filter===i?'active':''}" onclick="state.filter=${i};render()">${f}</button>`).join('')}</div>
+      <div class="group">
+        <div class="list-row" onclick="nav('peerdetail')"><span class="row-ic">${ic('peers')}</span><div class="row-text"><div class="row-title">macbook-pro</div><div class="row-sub mono">100.84.12.2 · macOS</div></div><span class="pill pos"><span class="dot"></span>Direct</span><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="nav('peerdetail')"><span class="row-ic">${ic('ip')}</span><div class="row-text"><div class="row-title">home-nas</div><div class="row-sub mono">100.84.12.5 · Exit · Subnet</div></div><span class="pill info"><span class="dot"></span>DERP</span><span class="chev">${ic('chevron')}</span></div>
+      </div>
+      <div class="empty-card" style="opacity:0.9">
+        <div class="empty-ic">${ic('peers')}</div>
+        <div class="empty-title">空状态样式示例（无设备时展示）</div>
+        <div class="empty-sub">连接 Tailnet 后将在此显示所有在线与离线设备</div>
+      </div>`;
+  } else if (state.screen === 'peerdetail') {
+    content.innerHTML = `
+      <div class="group">
+        <div class="list-row" onclick="showToast('Copied DNS')"><div class="row-text"><div class="row-title mono">macbook-pro.tailnet.ts.net</div><div class="row-sub">macOS</div></div><span class="chev">${ic('copy')}</span></div>
+        <div class="list-row" onclick="showToast('Copied IP')"><div class="row-text"><div class="row-title mono">100.84.12.2</div></div><span class="chev">${ic('copy')}</span></div>
+      </div>
+      <div class="section-label">${t.actionsSec}</div>
+      <div class="group">
+        <div class="list-row" onclick="showToast('Ping 12.4 ms')"><span class="row-ic">${ic('bolt')}</span><div class="row-text"><div class="row-title">${t.pingPeer}</div><div class="row-sub mono">12.4 ms · direct UDP</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="showToast('Exit node updated')"><span class="row-ic">${ic('exit')}</span><div class="row-text"><div class="row-title">${t.useExit}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="nav('taildrop')"><span class="row-ic">${ic('taildrop')}</span><div class="row-text"><div class="row-title">${t.sendTd}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>`;
   } else if (state.screen === 'settings') {
     content.innerHTML = `
       <div class="section-label">${t.gPersonal}</div>
-      <div class="group">
-        <div class="list-row" onclick="nav('appearance')"><span class="row-ic">${ic('theme')}</span><div class="row-text"><div class="row-title">${t.appearance}</div><div class="row-sub">${state.mode==='miuix'?'Miuix':'Material 3'} · ${t.langVal}</div></div><span class="chev">${ic('chevron')}</span></div>
-      </div>
+      <div class="group"><div class="list-row" onclick="nav('appearance')"><span class="row-ic">${ic('theme')}</span><div class="row-text"><div class="row-title">${t.appearance}</div><div class="row-sub">${state.mode==='miuix'?'Miuix':'Material 3'} · ${t.langVal}</div></div><span class="chev">${ic('chevron')}</span></div></div>
       <div class="section-label">${t.gTailscale}</div>
       <div class="group">
-        <div class="list-row"><span class="row-ic">${ic('account')}</span><div class="row-text"><div class="row-title">${t.accounts}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="nav('accounts')"><span class="row-ic">${ic('account')}</span><div class="row-text"><div class="row-title">${t.accounts}</div></div><span class="chev">${ic('chevron')}</span></div>
         <div class="list-row"><span class="row-ic">${ic('exit')}</span><div class="row-text"><div class="row-title">${t.exitNode}</div><div class="row-sub">${t.exitNone}</div></div><span class="chev">${ic('chevron')}</span></div>
         <div class="list-row"><span class="row-ic">${ic('route')}</span><div class="row-text"><div class="row-title">${t.subnets}</div></div><span class="chev">${ic('chevron')}</span></div>
         <div class="list-row"><span class="row-ic">${ic('shield')}</span><div class="row-text"><div class="row-title">${t.netAccess}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
       <div class="section-label">${t.gService}</div>
       <div class="group">
-        <div class="list-row" onclick="nav('runtime')"><span class="row-ic">${ic('daemon')}</span><div class="row-text"><div class="row-title">${t.daemonRow}</div><div class="row-sub mono">${t.daemonVal}</div></div><span class="chev">${ic('chevron')}</span></div>
-        <div class="list-row"><span class="row-ic">${ic('bolt')}</span><div class="row-text"><div class="row-title">${t.netcheck}</div></div><span class="chev">${ic('chevron')}</span></div>
-        <div class="list-row"><span class="row-ic">${ic('logs')}</span><div class="row-text"><div class="row-title">${t.logs}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="nav('runtime')"><span class="row-ic">${ic('daemon')}</span><div class="row-text"><div class="row-title">${t.daemonRow}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="nav('netcheck')"><span class="row-ic">${ic('bolt')}</span><div class="row-text"><div class="row-title">${t.netcheck}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row" onclick="nav('logs')"><span class="row-ic">${ic('logs')}</span><div class="row-text"><div class="row-title">${t.logs}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
       <div class="section-label">${t.gAbout}</div>
-      <div class="group">
-        <div class="list-row"><span class="row-ic">${ic('info')}</span><div class="row-text"><div class="row-title">${t.about}</div><div class="row-sub mono">v0.1.0</div></div><span class="chev">${ic('chevron')}</span></div>
-      </div>`;
+      <div class="group"><div class="list-row" onclick="nav('about')"><span class="row-ic">${ic('info')}</span><div class="row-text"><div class="row-title">${t.about}</div><div class="row-sub mono">v0.1.0</div></div><span class="chev">${ic('chevron')}</span></div></div>`;
   } else if (state.screen === 'appearance') {
     const swatches = ['conic-gradient(#3b5bdb,#10b981,#f59e0b,#ec4899,#3b5bdb)', '#3b5bdb', '#007d68', '#0284c7', '#8d4386', '#b45116'];
+    const accentBlock = state.mode === 'material' ? `
+      <div class="section-label">${t.accent}</div>
+      <div class="swatch-row">${swatches.map((bg,i)=>`<div class="swatch ${state.swatch===i?'active':''}" style="background:${bg}" onclick="state.swatch=${i};render()">${state.swatch===i?'✓':''}</div>`).join('')}</div>` : '';
     content.innerHTML = `
       <div class="section-label">${t.uiStyle}</div>
       <div class="style-grid">
         <div class="style-card ${state.mode==='miuix'?'active':''}" onclick="setCtl('mode','miuix')">
-          <div class="mini-wire"><div class="mini-bar"></div><div class="mini-rows"><span></span><span></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
+          <div class="mini-wire"><div class="mini-bar" style="background:${state.theme==='light'?'#dffae4':'#1a3825'}"></div><div class="mini-rows"><span></span><span></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
           <div class="row-between"><span class="row-title">Miuix</span><span>${state.mode==='miuix'?'✓':''}</span></div>
         </div>
         <div class="style-card ${state.mode==='material'?'active':''}" onclick="setCtl('mode','material')">
-          <div class="mini-wire"><div class="mini-bar" style="border-radius:12px"></div><div class="mini-rows"><span style="border-radius:7px 7px 2px 2px"></span><span style="border-radius:2px 2px 7px 7px"></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
+          <div class="mini-wire"><div class="mini-bar" style="border-radius:12px;background:${state.theme==='light'?'#dce2ff':'#25387a'}"></div><div class="mini-rows"><span style="border-radius:7px 7px 2px 2px"></span><span style="border-radius:2px 2px 7px 7px"></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
           <div class="row-between"><span class="row-title">Material 3</span><span>${state.mode==='material'?'✓':''}</span></div>
         </div>
       </div>
+      <div class="section-label">${t.themeSec}</div>
+      <div class="group">
+        <div class="list-row" onclick="togglePopup('colormode')">
+          <span class="row-ic">${ic('theme')}</span>
+          <div class="row-text"><div class="row-title">${t.colorMode}</div></div>
+          <span class="row-val">${t.modes[state.colorModeIdx]}${ic('dropdown')}</span>
+        </div>
+      </div>
+      ${accentBlock}
       <div class="section-label">${t.navLayout}</div>
       <div class="group">
         <div class="list-row" onclick="setCtl('float', String(!state.floating))">
           <div class="row-text"><div class="row-title">${t.floatingBar}</div><div class="row-sub">${t.floatingSub}</div></div>
           <div class="switch ${state.floating?'on':''}"></div>
         </div>
+      </div>
+      <div class="section-label">${t.langSec}</div>
+      <div class="group">
         <div class="list-row" onclick="setCtl('lang', state.lang==='zh'?'en':'zh')">
           <span class="row-ic">${ic('lang')}</span>
-          <div class="row-text"><div class="row-title">${t.appLang}</div><div class="row-sub">${t.langVal}</div></div>
-          <span class="chev">${ic('chevron')}</span>
+          <div class="row-text"><div class="row-title">${t.appLang}</div></div>
+          <span class="row-val">${t.langVal}${ic('dropdown')}</span>
         </div>
-      </div>
-      <div class="section-label">${t.colorMode}</div>
-      <div class="filter-strip">
-        ${['light','dark','amoled'].map((m,i)=>`<button class="filter-btn ${state.theme===m?'active':''}" onclick="setCtl('theme','${m}')">${t.modes[i+1]}</button>`).join('')}
-      </div>
-      <div class="section-label">${t.accent}</div>
-      <div class="swatch-row">
-        ${swatches.map((bg,i)=>`<div class="swatch ${state.swatch===i?'active':''}" style="background:${bg}" onclick="state.swatch=${i};render()">${state.swatch===i?'✓':''}</div>`).join('')}
       </div>`;
   }
 
@@ -937,12 +1185,7 @@ function render() {
   if (isSub) {
     navHost.innerHTML = '';
   } else {
-    const tabs = [
-      ['overview', 'home', t.overview],
-      ['peers', 'peers', t.peers],
-      ['taildrop', 'taildrop', t.taildrop],
-      ['settings', 'settings', t.settings]
-    ];
+    const tabs = [['overview','home',t.overview],['peers','peers',t.peers],['taildrop','taildrop',t.taildrop],['settings','settings',t.settings]];
     if (state.floating) {
       navHost.innerHTML = `<div class="nav-floating-wrap"><div class="nav-floating">${
         tabs.map(([id, icon, lbl]) => {
@@ -951,15 +1194,10 @@ function render() {
         }).join('')
       }</div></div>`;
     } else if (state.mode === 'miuix') {
-      // Pure HyperOS Miuix NavigationBar: surface bg, 1px top hairline divider, NO pill indicator, 1.0 vs 0.4 alpha
       navHost.innerHTML = `<div class="nav-docked-miuix">${
-        tabs.map(([id, icon, lbl]) => {
-          const active = state.screen === id;
-          return `<button class="nav-item ${active?'active':''}" onclick="nav('${id}')">${ic(icon, false)}<span class="nav-lbl">${lbl}</span></button>`;
-        }).join('')
+        tabs.map(([id, icon, lbl]) => `<button class="nav-item ${state.screen===id?'active':''}" onclick="nav('${id}')">${ic(icon, false)}<span class="nav-lbl">${lbl}</span></button>`).join('')
       }</div>`;
     } else {
-      // Pure Material 3 Expressive ShortNavigationBar: surfaceContainer, active pill indicator, Filled vs Outlined icons
       navHost.innerHTML = `<div class="nav-docked-m3">${
         tabs.map(([id, icon, lbl]) => {
           const active = state.screen === id;
@@ -968,24 +1206,21 @@ function render() {
       }</div>`;
     }
   }
+  renderPopup();
 }
 
-function nav(sc) { state.screen = sc; syncButtons('ctl-screen', sc); render(); }
-function setCtl(kind, val) {
-  if (kind === 'mode') state.mode = val;
-  if (kind === 'float') state.floating = val === 'true';
-  if (kind === 'theme') state.theme = val;
-  if (kind === 'lang') state.lang = val;
-  syncButtons('ctl-' + kind, val);
+function setCtl(key, val) {
+  if (key === 'float') state.floating = val === 'true';
+  else if (key === 'ov') state.ovState = val;
+  else state[key] = val;
+  document.querySelectorAll(`#ctl-${key} button`).forEach(b => b.classList.toggle('active', b.dataset.v === val));
   render();
 }
-function syncButtons(id, val) {
-  document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle('active', b.dataset.v === val));
-}
-['mode','float','theme','lang','screen'].forEach(k => {
-  document.getElementById('ctl-' + k).addEventListener('click', e => {
-    if (e.target.tagName !== 'BUTTON') return;
-    if (k === 'screen') nav(e.target.dataset.v); else setCtl(k, e.target.dataset.v);
+function nav(s) { state.popup = null; setCtl('screen', s); }
+
+['mode','float','theme','lang','ov','screen'].forEach(k => {
+  document.getElementById('ctl-'+k).addEventListener('click', e => {
+    const b = e.target.closest('button'); if (b) setCtl(k, b.dataset.v);
   });
 });
 render();

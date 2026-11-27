@@ -1,6 +1,6 @@
 # TailDroid Companion Screen Specifications
 
-This document specifies the information hierarchy, navigation flows, and per-screen behavior for `TailDroid` Companion v1. Every screen binds shared immutable `<Feature>UiState` + `<Feature>Actions` and renders natively under `UiMode.Miuix` and `UiMode.Material` per [`ui-design-system.md`](ui-design-system.md).
+This document specifies the Companion app's information hierarchy, navigation flows, and per-screen behavior. Each screen binds shared immutable `<Feature>UiState` and `<Feature>Actions` and renders natively under `UiMode.Miuix` and `UiMode.Material` per [`ui-design-system.md`](ui-design-system.md).
 
 Interactive reference: [`ui-prototype.html`](../proposals/proposed/2026-11-27-taildroid-initial-architecture/ui-prototype.html).
 
@@ -19,12 +19,12 @@ Top-Level Tabs (HorizontalPager)
 ├── Taildrop (Tab 3)
 │   └── ShareToTaildropActivity (external Android Share sheet entry)
 └── Settings (Tab 4)
-    ├── → AppearanceScreen (UI Style, Floating Bottom Bar, Language, Color Mode, Material 3 Accent)
+    ├── → AppearanceScreen (UI Style, Theme, Navigation, Language)
     ├── → AccountsScreen
     ├── → ExitNodeScreen
     ├── → SubnetsScreen
     ├── → NetworkAccessScreen (Accept DNS, Tailscale SSH, Shields Up, Control Server)
-    ├── → RuntimeScreen (Daemon control, Boot/TUN/Taildrop folder, Environment Check)
+    ├── → RuntimeScreen (Daemon control, Boot/TUN, Environment Readiness)
     ├── → NetcheckScreen
     ├── → LogsScreen
     └── → AboutScreen → LicenseDetailScreen
@@ -37,11 +37,10 @@ Top-Level Tabs (HorizontalPager)
 Designed with **pure vertical native card rhythm (zero Bento grids)** — keeping high-signal Tailnet status inside each design system's standard card and list patterns while delegating heavy daemon controls and troubleshooting to secondary screens:
 
 1. **Top Bar:** Collapsing title (`Overview`) with a circular Appearance action in Miuix and a filled tonal icon action in Material 3.
-2. **Conditional Health Alert (hidden when healthy):** Shown *only* when root access is denied, the Root module is missing, or `moduleVersionCode != BuildConfig.VERSION_CODE`. Offers one-tap module install/update (when `ALLOW_SELF_MODULE_INSTALL` is enabled and confirmed via dialog) and a secondary link to `RuntimeScreen`.
+2. **Conditional Health Banner:** Root access, module health, a down daemon, and account authentication surface as warning or error banners. Each banner has a tinted badge, a title, one line of guidance, and a chevron; tapping anywhere on it opens `RuntimeScreen`.
 3. **Card 1 — Primary Connection Status Card:**
-   - Both modes align the state headline and status pill on one row, place the monospace MagicDNS name below, and use a leading power glyph on the action button. `Sign In` and `Copy URL` appear when an auth URL is available.
-   - **Miuix:** A green connected surface and CTA adapt to Light, Dark, and AMOLED. Other states use neutral card surfaces and the native primary CTA.
-   - **Material 3 Expressive:** The tonal card uses `primaryContainer` when connected and `surfaceContainerHigh` otherwise, with a rounded status glyph and a full-pill power button.
+   - Running, Connecting, Needs Login, Stopped, Daemon Down, and Unknown each use a state icon in a medallion, a prominent state title, and a top-right status tag. The subtitle shows the MagicDNS name or Tailscale IP when connected, and guidance otherwise.
+   - The semantic gradient distinguishes running, offline, and authentication. The full-width primary action follows the current state: connect, disconnect, start the daemon, open sign-in, or open Runtime. When a sign-in URL is available, a compact trailing icon copies it.
 4. **Card 2 — Tailnet Summary Card (vertical stacked info — NO Bento grid):**
    - **Miuix:** One padded card with leading domain icons, stacked labels and values, and trailing copy or chevron affordances:
      - **Tailscale IP:** `100.84.12.9` + `fd7a:115c::4a2` (`tnum` monospace, tap to copy)
@@ -50,7 +49,7 @@ Designed with **pure vertical native card rhythm (zero Bento grids)** — keepin
    - **Material 3 Expressive:** Official segmented `ListItem` group (`ListItemDefaults.segmentedShapes(index, 3)`, `surfaceContainer`, `20.dp` outer / `4.dp` inner / `2.dp` gap, zero hairlines) with leading Material Rounded icons (`Dns`, `Hub`, `Public`) and trailing copy action / chevrons.
 5. **Card 3 — Service & Network Card (2 concise drill-down rows):**
    - **Network Path:** Shows `Direct · Tokyo DERP (28 ms)` (or current relay state); navigates to `NetcheckScreen`.
-   - **Daemon & Runtime:** Shows `tailscaled v1.104.7 · Running` (or stopped/error state); navigates to `RuntimeScreen` (keeping PID, restart button, session traffic, Standby seam, and Environment Readiness off the home screen).
+   - **Daemon & Runtime:** Shows the installed daemon version and state and navigates to `RuntimeScreen`, where process details and operations live.
    - **Miuix:** `SmallTitle` outside a Miuix `Card` containing two native `ArrowPreference` rows with outlined domain icons.
    - **Material 3 Expressive:** Section label + 2-row segmented `ListItem` group (`ListItemDefaults.segmentedShapes(index, 2)`) with leading Material Rounded icons (`Bolt`, `Memory`) and trailing chevrons.
 
@@ -62,15 +61,15 @@ Designed with **pure vertical native card rhythm (zero Bento grids)** — keepin
   - Sorted online first, alphabetical within group.
   - Each row shows: `40.dp` OS icon container with online/offline dot indicator, bold hostname, tabular-mono primary IP + optional `Exit` / `Subnet` capability badge, trailing `StatusTag` (`Direct` / `DERP` / `Offline`) and chevron.
   - Tapping a row opens `PeerDetailScreen`.
-  - Miuix separates peers with inset dividers within one card. Both themes place the empty message in a padded card.
+  - Miuix separates peers with inset dividers within one card. Both themes use an icon-led empty state, with distinct guidance for an empty peer list and a search or filter with no matches.
 
 ### 2.3 Taildrop (`ui/screen/taildrop/` + `ShareToTaildropActivity`)
 
-- **Transfer Card:** Primary `Send Files` button with an upload glyph (SAF `OpenMultipleDocuments` → online peer picker → foreground `TaildropTransferService`) and secondary `Check Pending Files` button with a download glyph (manual fallback invoking `taildroid-ctl taildrop receive --once` and scanning received files into MediaStore).
+- **Transfer Card:** A single `Send Files` CTA with an upload glyph (SAF `OpenMultipleDocuments` → online peer picker → foreground `TaildropTransferService`). The download icon in the top bar checks for pending files (`taildroid-ctl taildrop receive --once` and a MediaStore scan).
 - **Receive Settings Group:**
   - `Auto-Receive` toggle (**default ON** on supporting Root modules) — event-driven automatic saving on arrival via `tailscale file get --loop`. The toggle is off and disabled if the Root module does not expose the setting. TailDroid adds no periodic receiver polling; the stock CLI renews its long LocalAPI wait and retries transient errors.
   - `Save Folder` (displays `/sdcard/Download/Taildrop`, opens edit dialog)
-- **Recently Received Group:** File-icon-badged rows showing filename, size/timestamp, and explicit `Open` / `Share` actions, or a padded card when empty.
+- **Recently Received Group:** File-icon rows show filename, size, and timestamp. Tap a row to open it or its trailing icon to share it. Long-press a row for a quick menu with `Open` and `Share`. An icon-led empty state explains where saved files appear.
 - **Share Sheet (`ShareToTaildropActivity`):** Handles `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with an idiomatic peer-picker sheet matching the active `UiMode`.
 
 ### 2.4 Settings (`ui/screen/settings/`)
@@ -97,52 +96,47 @@ Kept intentionally concise (4 short groups, 9 navigable rows) so users scan and 
 
 Dedicated operational screen for `tailscaled` and the Root module:
 
-1. **Daemon Status Card:** Chip glyph and title with the status tag to the right. The full-width monospace subtitle shows the daemon version, PID, and socket readiness. The tonal `Restart Daemon` button has a leading refresh glyph.
+1. **Top Bar and Daemon Status Card:** The `More` menu contains `Restart daemon` and `Re-check environment`. When root access is granted and the installed APK bundles a Root module, a missing or mismatched module adds `Install module` or `Update module` with confirmation. The status card shares Overview's semantic gradient and uses a chip medallion, status tag, and monospace version, PID, and socket metadata.
 2. **Session & Standby Group:**
    - Session traffic (`RX` / `TX` formatted bytes in `tnum`)
    - Standby Mode: `Standard (Always-On)` (read-only extension seam reserved for the follow-up Wake Enhancer proposal)
 3. **Module Behavior Group:**
    - `Auto-Start on Boot` toggle
    - `Networking Mode` picker (`Kernel TUN` / `Userspace`)
-   - `Taildrop Folder` editable row
 4. **Environment Readiness Section (secondary troubleshooting list backed by `taildroid-ctl doctor --json`):**
-   - Collapsed or cleanly grouped at the bottom of `RuntimeScreen` with a `Re-check` action, displaying technical pass/warn/fail items (`Root access`, `Module installed`, `tailscaled binary`, `/dev/net/tun`, `Unix socket`) strictly as daemon runtime prerequisites rather than a hook-manager self-check showcase.
+   - The bottom group expands to show pass/warn/fail checks for daemon prerequisites. `Re-check environment` in `More` expands the group and reruns the checks; pull to refresh also reruns the checks when the module is available.
 
 ### 3.2 Appearance (`ui/screen/appearance/`)
 
 1. **UI Style Selector (2-column visual preview cards):**
    - Equal-height wireframes compare **Miuix** (green header and unified card) and **Material 3** (tonal indigo header and segmented rows) in the active color mode, with a primary border and check badge on the selected card.
-2. **Navigation Layout Group:**
+2. **Theme Group:**
+   - The `Color mode` row opens a native dropdown for System, Light, Dark, and AMOLED.
+   - Material 3 also shows `Accent color` with Dynamic Wallpaper and curated seed swatches. Miuix uses its fixed HyperOS palettes.
+3. **Navigation Group:**
    - **`Floating Bottom Bar`** (`悬浮底栏`) switch — default **ON** (`true`). When ON, Miuix renders `GlassNavigationBar`/`FloatingNavigationBar` and Material 3 renders `HorizontalFloatingToolbar`. When OFF, Miuix renders docked `NavigationBar` and Material 3 renders docked `ShortNavigationBar`.
-3. **Language Group:**
-   - `App Language` picker (`Follow System` / `简体中文` / `English`).
-4. **Color Mode Selector:**
-   - `Follow System`, `Light`, `Dark`, `AMOLED` (Connected Button Group in Material 3 Expressive; compact segmented/card picker in Miuix).
-5. **Accent Color (Material 3 only):**
-   - A tonal card holds the `Dynamic Wallpaper` swatch and curated seed colors. The selected swatch has a high-contrast checkmark.
+4. **Language Group:**
+   - The `App Language` row opens a dropdown for `Follow System`, `简体中文`, and `English`.
 
 ### 3.3 Network & Access (`ui/screen/networkaccess/`)
 
-Focused Tailscale client flags and control-plane overrides:
-- `Accept DNS (MagicDNS)` toggle
-- `Tailscale SSH` toggle
-- `Shields Up` toggle
-- `Custom Control Server` (Headscale URL) editable row
+- **DNS & Access:** `Accept DNS (MagicDNS)`, `Tailscale SSH`, and `Shields up` toggles.
+- **Control Server:** `Custom control server` editable row for a Headscale URL.
 
 ### 3.4 Peer Detail (`ui/screen/peerdetail/`)
 
 - **Identity Card:** Hostname, MagicDNS name, OS badge, Tailscale IPv4 & IPv6 with one-tap copy.
-- **Reachability Group:** Endpoint / DERP relay, RX/TX counters, last seen, and interactive `Ping Peer` (`tailscale ping -c 1`) displaying live latency in `tnum`.
-- **Actions Group:** `Use as Exit Node` / `Clear Exit Node` (when peer advertises exit node), `Send File via Taildrop`.
+- **Reachability Group:** Endpoint / DERP relay, RX/TX counters, and last seen.
+- **Actions Group:** A native grouped list with leading icons and trailing chevrons for `Ping peer` (with the latest result), `Use as exit node` / `Clear exit node` when applicable, and `Send via Taildrop`.
 
 ### 3.5 Accounts, Exit Node, Subnet Routes, Netcheck, Logs, About
 
-- **Accounts (`ui/screen/accounts/`):** Account list from `tailscale switch --list`, active marker, tap to switch, `Add Account`, and confirmed `Log Out`.
-- **Exit Node (`ui/screen/exitnode/`):** `None`, `Suggested`, eligible exit-node peers, and `Allow LAN Access` toggle.
-- **Subnet Routes (`ui/screen/subnets/`):** `Accept Routes` toggle + editable advertised CIDR list.
-- **Netcheck (`ui/screen/netcheck/`):** Refresh action, UDP/IPv4/IPv6/Mapping-Varies/Hairpinning summary badges, and sorted DERP region latency bars in `tnum`.
-- **Logs (`ui/screen/logs/`):** Native segmented source switcher (`Daemon` / `Service`), search filter, monospace log viewer, and `Copy` / `Share` actions.
-- **About (`ui/screen/about/`):** Adaptive Icon preview badge, `TailDroid` version, installed module version, `tailscaled` version, project license (`PolyForm-Noncommercial-1.0.0`), `NOTICE`, `THIRD_PARTY_NOTICES.md`, and generated dependency license catalog (`LicenseDetailScreen`).
+- **Accounts (`ui/screen/accounts/`):** Grouped accounts from `tailscale switch --list`, an active tag, and tap to switch. The top-bar plus icon adds an account; `More` contains `Refresh` and `Sign out` with confirmation. An icon-led card guides users when the list is empty.
+- **Exit Node (`ui/screen/exitnode/`):** `None`, `Suggested`, eligible exit-node peers, and `Allow LAN Access`. An icon-led card explains how to enable an exit node when there are no candidates.
+- **Subnet Routes (`ui/screen/subnets/`):** `Accept routes` and an editable advertised CIDR list. A loaded list with no routes points to `Advertise routes`. Before preferences are available, the card shows loading or daemon availability guidance.
+- **Netcheck (`ui/screen/netcheck/`):** Top-bar refresh and pull-to-refresh, the network capability summary, and one grouped list of DERP regions sorted by latency with tabular values and progress bars.
+- **Logs (`ui/screen/logs/`):** Native segmented source switcher (`Daemon` / `Service`), search filter, and monospace log viewer. `More` contains `Copy logs`, `Export logs`, and `Refresh`. An icon-led card covers empty sources and filters with no matches.
+- **About (`ui/screen/about/`):** The centered brand-gradient hero shows the rounded `76.dp` app icon, `TailDroid`, and a version pill. Its contents scale and fade as the list scrolls. A separate `kmou424` author/maintainer card follows. **Version & Runtime** lists the app version, installed module version, and `tailscaled` version. **Legal & Licenses** opens the project license, author notice, third-party notices, and generated dependency license catalog.
 
 ## 4. System Integration
 
