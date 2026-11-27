@@ -20,6 +20,7 @@ else:
 
 ELF64_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 ELF64_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
+ELF64_DYNAMIC_ENTRY = struct.Struct("<qQ")
 PAGE_SIZE = 16 * 1024
 ARM64_LIBRARY = re.compile(r"lib/arm64-v8a/[^/]+\.so")
 HOST_MAGICS = {
@@ -49,7 +50,7 @@ def elf_load_alignments(data: bytes, *, require_static: bool = False) -> list[in
     """Read AArch64 ELF64 program headers and validate 16 KB loadability."""
     if len(data) < ELF64_HEADER.size:
         raise ValueError("truncated ELF64 header")
-    ident, kind, machine, version, _, phoff, _, _, ehsize, phentsize, phnum, *_ = (
+    ident, kind, machine, version, entry, phoff, _, _, ehsize, phentsize, phnum, *_ = (
         ELF64_HEADER.unpack_from(data)
     )
     if ident[:7] != b"\x7fELF\x02\x01\x01" or machine != 183 or kind not in (2, 3) or version != 1:
@@ -58,8 +59,9 @@ def elf_load_alignments(data: bytes, *, require_static: bool = False) -> list[in
             phoff < ehsize or phoff + phnum * phentsize > len(data)):
         raise ValueError("invalid ELF64 program header table")
     alignments = []
+    entry_executable = False
     for index in range(phnum):
-        p_type, _, offset, vaddr, _, filesz, memsz, align = ELF64_PROGRAM_HEADER.unpack_from(
+        p_type, p_flags, offset, vaddr, _, filesz, memsz, align = ELF64_PROGRAM_HEADER.unpack_from(
             data, phoff + index * phentsize,
         )
         if p_type == 3:  # PT_INTERP
@@ -69,15 +71,28 @@ def elf_load_alignments(data: bytes, *, require_static: bool = False) -> list[in
                 b"/system/bin/linker64\0", b"/apex/com.android.runtime/bin/linker64\0",
             ):
                 raise ValueError("non-Android ELF interpreter")
+        if p_type == 2 and require_static:  # PT_DYNAMIC
+            if offset + filesz > len(data):
+                raise ValueError("invalid PT_DYNAMIC file range")
+            for dyn_offset in range(offset, offset + filesz - ELF64_DYNAMIC_ENTRY.size + 1, ELF64_DYNAMIC_ENTRY.size):
+                d_tag, _ = ELF64_DYNAMIC_ENTRY.unpack_from(data, dyn_offset)
+                if d_tag == 0:  # DT_NULL
+                    break
+                if d_tag == 1:  # DT_NEEDED
+                    raise ValueError("static ELF must not declare DT_NEEDED")
         if p_type != 1:  # PT_LOAD
             continue
         if filesz > memsz or offset + filesz > len(data):
             raise ValueError("invalid PT_LOAD file range")
         if align < PAGE_SIZE or align & (align - 1) or (vaddr - offset) % align:
             raise ValueError(f"invalid PT_LOAD alignment {align}; requires at least {PAGE_SIZE} bytes")
+        if (p_flags & 1) and vaddr <= entry < vaddr + memsz:
+            entry_executable = True
         alignments.append(align)
     if not alignments:
         raise ValueError("ELF64 file has no PT_LOAD segments")
+    if require_static and (entry == 0 or not entry_executable):
+        raise ValueError("static ELF executable lacks an entry point in an executable PT_LOAD segment")
     return alignments
 
 

@@ -76,6 +76,8 @@ class ToolchainTests(TempTest):
             build_ctl.verify(self.root)
         for data, error in (
             (elf_fixture(interpreter=True), "must not contain PT_INTERP"),
+            (elf_fixture(needed=True), "must not declare DT_NEEDED"),
+            (elf_fixture(entry=0), "lacks an entry point"),
             (elf_fixture(alignment=4096), "PT_LOAD alignment"),
             (elf_fixture(machine=62), "AArch64 ELF64"),
         ):
@@ -292,20 +294,25 @@ class PackagingTests(TempTest):
 
 
 def elf_fixture(
-    *, machine: int = 183, alignment: int = 16384, kind: int = 1, vaddr: int = 0, interpreter: bool = False,
+    *, machine: int = 183, alignment: int = 16384, kind: int = 1, vaddr: int = 0,
+    interpreter: bool = False, needed: bool = False, entry: int | None = None,
 ) -> bytes:
-    header, segment = verifier.ELF64_HEADER, verifier.ELF64_PROGRAM_HEADER
-    phnum = 2 if interpreter else 1
+    header, segment, dyn = verifier.ELF64_HEADER, verifier.ELF64_PROGRAM_HEADER, verifier.ELF64_DYNAMIC_ENTRY
+    phnum = 1 + int(interpreter) + int(needed)
     interp = b"/system/bin/linker64\0" if interpreter else b""
+    dynamic = dyn.pack(1, 0) + dyn.pack(0, 0) if needed else b""
     offset = header.size + phnum * segment.size
-    size = offset + len(interp)
+    size = offset + len(interp) + len(dynamic)
+    entry_addr = (vaddr + header.size) if entry is None else entry
     data = header.pack(
-        b"\x7fELF\x02\x01\x01".ljust(16, b"\0"), 3, machine, 1, 0, header.size, 0, 0,
+        b"\x7fELF\x02\x01\x01".ljust(16, b"\0"), 3, machine, 1, entry_addr, header.size, 0, 0,
         header.size, segment.size, phnum, 0, 0, 0,
     ) + segment.pack(kind, 5, 0, vaddr, 0, size, size, alignment)
     if interpreter:
-        data += segment.pack(3, 4, offset, 0, 0, len(interp), len(interp), 1) + interp
-    return data
+        data += segment.pack(3, 4, offset, 0, 0, len(interp), len(interp), 1)
+    if needed:
+        data += segment.pack(2, 6, offset + len(interp), 0, 0, len(dynamic), len(dynamic), 8)
+    return data + interp + dynamic
 
 
 class VerifierTests(TempTest):
@@ -465,10 +472,12 @@ class VerifierTests(TempTest):
 class ControlTests(TempTest):
     @classmethod
     def setUpClass(cls) -> None:
+        target_dir = ROOT / "ctl/target"
         subprocess.run(
-            [toolchain.find_cargo(), "build", "--manifest-path", "ctl/Cargo.toml"], cwd=ROOT, check=True,
+            [toolchain.find_cargo(), "build", "--manifest-path", "ctl/Cargo.toml", "--target-dir", str(target_dir)],
+            cwd=ROOT, check=True,
         )
-        cls.control = ROOT / "ctl/target/debug/taildroid-ctl"
+        cls.control = target_dir / "debug/taildroid-ctl"
 
     def setUp(self) -> None:
         super().setUp()

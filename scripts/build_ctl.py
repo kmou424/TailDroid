@@ -20,8 +20,12 @@ TARGET = "aarch64-unknown-linux-musl"
 
 def build(root: Path) -> None:
     crate = root / "ctl"
-    toolchain.run_checked([toolchain.find_cargo(), "build", "--release", "--target", TARGET], cwd=crate)
-    source = crate / "target" / TARGET / "release" / "taildroid-ctl"
+    target_dir = crate / "target"
+    toolchain.run_checked(
+        [toolchain.find_cargo(), "build", "--release", "--target", TARGET, "--target-dir", str(target_dir)],
+        cwd=crate,
+    )
+    source = target_dir / TARGET / "release" / "taildroid-ctl"
     output = toolchain.ctl_output(root)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".ctl-", dir=output.parent) as temporary:
