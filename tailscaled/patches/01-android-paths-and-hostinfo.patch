@@ -38,6 +38,63 @@ diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
  	case "js":
  		// The js/wasm client has no state storage so for now
  		// treat all interactive logins as ephemeral.
+diff --git a/feature/taildrop/fileops_fs.go b/feature/taildrop/fileops_fs.go
+--- a/feature/taildrop/fileops_fs.go
++++ b/feature/taildrop/fileops_fs.go
+@@ -14,6 +14,7 @@
+ 	"path"
+ 	"path/filepath"
++	"runtime"
+ 	"strings"
+ 	"sync"
+ 	"unicode/utf8"
+ )
+@@ -21,16 +22,25 @@
+ var renameMu sync.Mutex
+ 
+ // fsFileOps implements FileOps using the local filesystem rooted at a directory.
+-// It is used on non-Android platforms.
+ type fsFileOps struct{ rootDir string }
+ 
++func taildropDirPerm() os.FileMode {
++	if runtime.GOOS == "android" {
++		return 0o755
++	}
++	return 0o700
++}
++
+ func init() {
+ 	newFileOps = func(dir string) (FileOps, error) {
+ 		if dir == "" {
+ 			return nil, errors.New("rootDir cannot be empty")
+ 		}
+-		if err := os.MkdirAll(dir, 0o700); err != nil {
++		if runtime.GOOS == "android" {
++			// Shared storage may be unavailable until the first unlock.
++			_ = os.MkdirAll(dir, taildropDirPerm())
++		} else if err := os.MkdirAll(dir, 0o700); err != nil {
+ 			return nil, fmt.Errorf("mkdir %q: %w", dir, err)
+ 		}
+ 		return fsFileOps{rootDir: dir}, nil
+ 	}
+@@ -41,7 +51,7 @@
+ 	if err != nil {
+ 		return nil, "", err
+ 	}
+-	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
++	if err = os.MkdirAll(filepath.Dir(path), taildropDirPerm()); err != nil {
+ 		return nil, "", err
+ 	}
+ 	fi, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, perm)
+@@ -90,7 +100,7 @@
+ 	dst = filepath.Join(f.rootDir, newName)
+ 
+-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
++	if err := os.MkdirAll(filepath.Dir(dst), taildropDirPerm()); err != nil {
+ 		return "", err
+ 	}
+ 
+ 	st, err := os.Stat(oldPath)
 diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
 --- a/feature/taildrop/paths.go
 +++ b/feature/taildrop/paths.go
@@ -51,7 +108,7 @@ diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
  	"tailscale.com/version/distro"
  )
  
-@@ -22,6 +24,13 @@
+@@ -22,9 +24,24 @@
  // to call Android's Storage Access Framework APIs.
  func (e *Extension) SetFileOps(fileOps FileOps) {
  	e.fileOps = fileOps
@@ -65,6 +122,17 @@ diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
  }
  
  func (e *Extension) setPlatformDefaultDirectFileRoot() {
++	if runtime.GOOS == "android" {
++		if dir := os.Getenv("TAILDROID_TAILDROP_DIR"); dir != "" {
++			e.logf("android Taildrop: using direct directory %v", dir)
++			e.directFileRoot = dir
++			return
++		}
++	}
++
+ 	dg := distro.Get()
+ 
+ 	switch dg {
 diff --git a/hostinfo/hostinfo_android.go b/hostinfo/hostinfo_android.go
 new file mode 100644
 --- /dev/null
