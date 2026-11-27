@@ -87,10 +87,57 @@ data class TailscalePreferences(
     @SerialName("ControlURL") val controlUrl: String = "",
 )
 
+@Serializable
+internal data class UpOutput(
+    @SerialName("AuthURL") val authUrl: String = "",
+    @SerialName("BackendState") val backendState: String = "",
+    @SerialName("Error") val error: String = "",
+)
+
 object TailscaleStatusParser {
     fun status(payload: String): TailscaleStatus = WireJson.decodeFromString(payload)
 
     fun netcheck(payload: String): Netcheck = WireJson.decodeFromString(payload)
+
+    fun extractAuthUrl(payload: String): String? {
+        var depth = 0
+        var start = -1
+        var inString = false
+        var escaped = false
+        for (i in payload.indices) {
+            val ch = payload[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{' -> {
+                    if (depth == 0) start = i
+                    depth++
+                }
+                '}' -> {
+                    if (depth > 0) {
+                        depth--
+                        if (depth == 0 && start >= 0) {
+                            val block = payload.substring(start, i + 1)
+                            val parsed = runCatching { WireJson.decodeFromString<UpOutput>(block) }.getOrNull()
+                            val url = parsed?.authUrl?.takeIf(String::isNotBlank)
+                            if (url != null) return url
+                            start = -1
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
 }
 
 data class TailscaleOptions(
@@ -120,13 +167,13 @@ class TailscaleClient(
 ) {
     suspend fun status(): TailscaleStatus = TailscaleStatusParser.status(command("status", "--json"))
 
-    suspend fun up(flags: List<String> = emptyList()): String = command("up", "--timeout=15s", *flags.toTypedArray())
+    suspend fun up(flags: List<String> = emptyList()): String = interactiveCommand("up", "--json", "--timeout=15s", *flags.toTypedArray())
 
     suspend fun down(): String = boundedCommand("down")
 
     suspend fun logout(): String = boundedCommand("logout")
 
-    suspend fun login(flags: List<String>): String = command("login", "--timeout=15s", *flags.toTypedArray())
+    suspend fun login(flags: List<String>): String = interactiveCommand("login", "--json", "--timeout=15s", *flags.toTypedArray())
 
     suspend fun switchAccount(id: String): String = boundedCommand("switch", "--", id)
 
@@ -152,4 +199,17 @@ class TailscaleClient(
 
     private suspend fun boundedCommand(vararg args: String): String =
         withTimeout(20_000) { cancellableRunner.run(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args) }
+
+    private suspend fun interactiveCommand(vararg args: String): String =
+        withTimeout(20_000) {
+            val fullCommand = ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
+            val result =
+                when (cancellableRunner) {
+                    is StreamingCommandRunner ->
+                        cancellableRunner.executeUntil(fullCommand) { TailscaleStatusParser.extractAuthUrl(it) != null }
+                    else -> cancellableRunner.execute(fullCommand)
+                }
+            if (result.code != 0) throw CommandFailure(result)
+            result.output
+        }
 }

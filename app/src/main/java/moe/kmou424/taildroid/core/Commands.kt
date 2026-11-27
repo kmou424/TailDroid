@@ -30,6 +30,13 @@ fun interface CommandRunner {
     suspend fun execute(command: String): CommandResult
 }
 
+interface StreamingCommandRunner : CommandRunner {
+    suspend fun executeUntil(
+        command: String,
+        stopOnStdout: (String) -> Boolean,
+    ): CommandResult
+}
+
 internal suspend fun CommandRunner.run(vararg args: String): String {
     val result = execute(ShellEscaper.command(*args))
     if (result.code != 0) throw CommandFailure(result)

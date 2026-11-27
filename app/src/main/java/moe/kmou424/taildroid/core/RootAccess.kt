@@ -6,7 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import moe.kmou424.taildroid.BuildConfig
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
+import kotlin.concurrent.thread
 
 class RootUnavailable : Exception()
 
@@ -27,8 +29,13 @@ class LibsuRunner : CommandRunner {
         }
 }
 
-class CancellableRootRunner : CommandRunner {
-    override suspend fun execute(command: String): CommandResult =
+class CancellableRootRunner : StreamingCommandRunner {
+    override suspend fun execute(command: String): CommandResult = executeUntil(command) { false }
+
+    override suspend fun executeUntil(
+        command: String,
+        stopOnStdout: (String) -> Boolean,
+    ): CommandResult =
         suspendCancellableCoroutine { continuation ->
             // The caller can resume on cancellation even if the root process stops responding.
             Dispatchers.IO.dispatch(continuation.context) {
@@ -42,12 +49,36 @@ class CancellableRootRunner : CommandRunner {
                                 "su",
                                 "-c",
                                 ShellEscaper.command("/system/bin/sh", "-c", WRAPPER, "taildrop", "/system/bin/sh", "-c", "exec $command"),
-                            ).redirectErrorStream(true).start()
+                            ).start()
                         continuation.invokeOnCancellation { runCatching { process.outputStream.close() } }
-                        process.outputStream.use {
-                            val text = process.inputStream.bufferedReader().use { it.readText() }
-                            CommandResult(text, "", process.waitFor())
+                        val errRef = AtomicReference("")
+                        val errThread =
+                            thread(isDaemon = true, name = "taildroid-stderr") {
+                                errRef.set(
+                                    runCatching {
+                                        process.errorStream.bufferedReader().use { it.readText().trimEnd('\r', '\n') }
+                                    }.getOrDefault(""),
+                                )
+                            }
+                        val outBuilder = StringBuilder()
+                        var stoppedEarly = false
+                        process.outputStream.use { control ->
+                            process.inputStream.bufferedReader().use { reader ->
+                                while (true) {
+                                    val line = reader.readLine() ?: break
+                                    if (outBuilder.isNotEmpty()) outBuilder.append('\n')
+                                    outBuilder.append(line)
+                                    if (stopOnStdout(outBuilder.toString())) {
+                                        stoppedEarly = true
+                                        runCatching { control.close() }
+                                        break
+                                    }
+                                }
+                            }
                         }
+                        val exitCode = process.waitFor()
+                        errThread.join(2_000)
+                        CommandResult(outBuilder.toString(), errRef.get(), if (stoppedEarly) 0 else exitCode)
                     }
                 continuation.resumeWith(result)
             }

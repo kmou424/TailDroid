@@ -56,7 +56,15 @@ class TailscaleClientTest {
                 }
             val client = TailscaleClient(CommandRunner { error("Expected the cancellable root runner") }, hanging)
             val actions: List<suspend () -> Any> =
-                listOf({ client.switchAccount("id") }, client::down, client::logout, { client.ping("peer") }, client::netcheck)
+                listOf(
+                    { client.up() },
+                    { client.login(emptyList()) },
+                    { client.switchAccount("id") },
+                    client::down,
+                    client::logout,
+                    { client.ping("peer") },
+                    client::netcheck,
+                )
             for ((index, action) in actions.withIndex()) {
                 val start = currentTime
                 val result = runCatching { action() }
@@ -64,5 +72,59 @@ class TailscaleClientTest {
                 assertEquals(20_000L, currentTime - start)
                 assertEquals(index + 1, cancelled)
             }
+        }
+
+    @Test
+    fun extractsAuthUrlFromStreamingUpJson() =
+        runBlocking {
+            val chunks =
+                listOf(
+                    "{",
+                    "  \"BackendState\": \"NeedsLogin\",",
+                    "  \"AuthURL\": \"https://login.tailscale.com/a/abc123\"",
+                    "}",
+                )
+            var matched = false
+            val streaming =
+                object : StreamingCommandRunner {
+                    override suspend fun execute(command: String): CommandResult = error("Expected executeUntil")
+
+                    override suspend fun executeUntil(
+                        command: String,
+                        stopOnStdout: (String) -> Boolean,
+                    ): CommandResult {
+                        assertTrue(command.contains("'--json'"))
+                        val out = StringBuilder()
+                        for (line in chunks) {
+                            if (out.isNotEmpty()) out.append('\n')
+                            out.append(line)
+                            if (stopOnStdout(out.toString())) {
+                                matched = true
+                                return CommandResult(out.toString(), "", 0)
+                            }
+                        }
+                        return CommandResult(out.toString(), "timeout", 1)
+                    }
+                }
+            val client = TailscaleClient(CommandRunner { error("Expected streaming runner") }, streaming)
+            val output = client.up()
+            assertTrue(matched)
+            assertEquals("https://login.tailscale.com/a/abc123", TailscaleStatusParser.extractAuthUrl(output))
+        }
+
+    @Test
+    fun netcheckIgnoresStderrWarningWhenRunnerSeparatesStreams() =
+        runBlocking {
+            val runner =
+                CommandRunner {
+                    CommandResult(
+                        output = """{"UDP":true,"IPv4":true,"PreferredDERP":3}""",
+                        error = "# Warning: this JSON format is not yet considered a stable interface",
+                        code = 0,
+                    )
+                }
+            val report = TailscaleClient(CommandRunner { error("Expected cancellable runner") }, runner).netcheck()
+            assertTrue(report.udp)
+            assertEquals(3, report.preferredDerp)
         }
 }
