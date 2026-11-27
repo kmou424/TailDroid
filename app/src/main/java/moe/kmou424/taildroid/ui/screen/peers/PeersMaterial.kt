@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,7 +40,7 @@ import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSegments
-import moe.kmou424.taildroid.ui.component.material.TonalCard
+import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
@@ -86,7 +87,7 @@ fun PeersMaterial(
                 }
             }
         }
-        if (shown.isEmpty()) item { TonalCard { Text(stringResource(R.string.empty)) } }
+        if (shown.isEmpty()) item { MaterialEmptyState(Icons.Rounded.Hub, state.emptyTitle, state.emptyHint) }
         itemsIndexed(shown, key = { _, peer -> peer.id }) { index, peer ->
             val path = peer.pathStatus()
             ExpressiveRow(

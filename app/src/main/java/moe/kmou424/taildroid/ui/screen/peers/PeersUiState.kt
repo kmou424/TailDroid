@@ -28,6 +28,9 @@ data class PeersUiState(
     val query: String = "",
     val filter: PeerFilter = PeerFilter.All,
 ) {
+    internal val emptyTitle get() = if (peers.isEmpty()) R.string.empty_peers else R.string.empty_peers_filter
+    internal val emptyHint get() = if (peers.isEmpty()) R.string.empty_peers_hint else R.string.empty_peers_filter_hint
+
     val shown: List<Peer> get() =
         peers.filter { peer ->
             val matchesQuery =

@@ -1,10 +1,6 @@
 package moe.kmou424.taildroid.ui.screen.overview
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
@@ -17,19 +13,9 @@ fun OverviewScreen(
     state: OverviewUiState,
     actions: OverviewActions,
 ) {
-    var confirm by rememberSaveable { mutableStateOf(false) }
-    val bound =
-        actions.copy(
-            askInstall = { confirm = true },
-            dismissInstall = { confirm = false },
-            install = {
-                confirm = false
-                actions.install()
-            },
-        )
     when (LocalUiMode.current) {
-        UiMode.Miuix -> OverviewMiuix(state, bound, confirm)
-        UiMode.Material -> OverviewMaterial(state, bound, confirm)
+        UiMode.Miuix -> OverviewMiuix(state, actions)
+        UiMode.Material -> OverviewMaterial(state, actions)
     }
 }
 

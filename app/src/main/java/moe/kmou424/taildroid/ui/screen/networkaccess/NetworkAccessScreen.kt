@@ -19,39 +19,38 @@ data class NetworkAccessUiState(
     val runtime: RuntimeState,
     val editing: Boolean = false,
 ) {
-    fun section(actions: NetworkAccessActions): SettingSection {
+    fun sections(actions: NetworkAccessActions): List<SettingSection> {
         val preferences = runtime.preferences
         val enabled = preferences != null && !runtime.busy
-        return SettingSection(
-            null,
-            buildList {
-                add(
+        return listOf(
+            SettingSection(
+                text(R.string.dns_access),
+                listOf(
                     SettingEntry.Toggle(text(R.string.accept_dns), preferences?.acceptDns == true, enabled) {
                         actions.options(TailscaleOptions(acceptDns = it))
                     },
-                )
-                add(
                     SettingEntry.Toggle(text(R.string.ssh), preferences?.ssh == true, enabled) {
                         actions.options(TailscaleOptions(ssh = it))
                     },
-                )
-                add(
                     SettingEntry.Toggle(text(R.string.shields_up), preferences?.shieldsUp == true, enabled) {
                         actions.options(TailscaleOptions(shieldsUp = it))
                     },
-                )
-                if (runtime.module?.socketReady == true) {
-                    add(
+                ),
+            ),
+            SettingSection(
+                text(R.string.control_server_section),
+                listOf(
+                    if (runtime.module?.socketReady == true) {
                         SettingEntry.Link(
                             text(R.string.control_server),
                             preferences?.controlUrl?.takeIf(String::isNotBlank)?.let(::text),
                             actions.edit,
-                        ),
-                    )
-                } else {
-                    add(SettingEntry.Value(text(R.string.control_server), text(R.string.unavailable)))
-                }
-            },
+                        )
+                    } else {
+                        SettingEntry.Value(text(R.string.control_server), text(R.string.unavailable))
+                    },
+                ),
+            ),
         )
     }
 

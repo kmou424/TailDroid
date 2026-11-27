@@ -130,7 +130,6 @@ fun TaildroidApp(
                     OverviewActions(
                         model::refresh,
                         model::power,
-                        model::installModule,
                         { page(SettingsPage.Runtime) },
                         { page(SettingsPage.Appearance) },
                         { select(Tab.Peers.ordinal) },
@@ -299,7 +298,7 @@ private fun SettingsDestination(
         SettingsPage.Runtime ->
             RuntimeScreen(
                 RuntimeUiState(state),
-                RuntimeActions(back, model::restartDaemon, model::setConfig, model::doctor),
+                RuntimeActions(back, model::restartDaemon, model::setConfig, model::doctor, model::refresh, model::installModule),
             )
         SettingsPage.NetworkAccess ->
             NetworkAccessScreen(

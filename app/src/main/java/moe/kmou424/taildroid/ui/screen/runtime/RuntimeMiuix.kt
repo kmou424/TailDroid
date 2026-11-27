@@ -1,34 +1,29 @@
 package moe.kmou424.taildroid.ui.screen.runtime
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.miuix.MiuixEditDialog
+import moe.kmou424.taildroid.ui.component.PageAction
+import moe.kmou424.taildroid.ui.component.SemanticHero
+import moe.kmou424.taildroid.ui.component.miuix.MiuixOverflowMenu
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingsGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
+import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.theme.StatusTone
+import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
+import moe.kmou424.taildroid.ui.theme.UiMode
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -39,41 +34,69 @@ fun RuntimeMiuix(
     MiuixPageScaffold(
         stringResource(R.string.runtime),
         back = actions.back,
-        overlay = { if (state.editing) MiuixEditDialog(state.folderRequest(actions), actions.dismissEdit) },
+        refreshing = state.runtime.busy || state.runtime.refreshing,
+        refresh = actions.refresh,
+        actions = {
+            MiuixOverflowMenu(
+                buildList {
+                    add(
+                        PageAction(
+                            stringResource(R.string.restart_daemon),
+                            MiuixTaildroidIcons.Refresh,
+                            state.canManageDaemon,
+                            run = actions.restart,
+                        ),
+                    )
+                    add(
+                        PageAction(
+                            stringResource(R.string.recheck_environment),
+                            MiuixTaildroidIcons.CheckCircle,
+                            state.canManageDaemon,
+                            run = actions.check,
+                        ),
+                    )
+                    if (state.canInstallModule) {
+                        add(
+                            PageAction(
+                                stringResource(state.installLabel),
+                                MiuixTaildroidIcons.DownloadArrow,
+                                !state.runtime.busy,
+                                run = actions.askInstall,
+                            ),
+                        )
+                    }
+                },
+            )
+        },
+        overlay = { RuntimeInstallDialog(state, actions) },
     ) {
         item {
-            val colors = MiuixTheme.colorScheme
-            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp), cornerRadius = 20.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(MiuixTaildroidIcons.Chip, null, Modifier.size(26.dp), tint = colors.onSurfaceContainer)
-                        Text(stringResource(R.string.daemon), Modifier.weight(1f), style = MiuixTheme.textStyles.title3)
-                        StatusTagMiuix(stringResource(state.daemonLabel), state.daemonTone)
-                    }
-                    val socket = stringResource(if (state.socket) R.string.socket_ready else R.string.socket_unavailable)
-                    val subtitle = listOfNotNull(state.version, state.pid?.let { stringResource(R.string.daemon_pid, it) }, socket)
+            val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Miuix)
+            SemanticHero(
+                palette,
+                RoundedCornerShape(20.dp),
+                CircleShape,
+                44.dp,
+                18.dp,
+                icon = { Icon(MiuixTaildroidIcons.Chip, null, tint = palette.icon) },
+                title = {
                     Text(
-                        subtitle.joinToString(" · "),
-                        Modifier.fillMaxWidth(),
-                        color = colors.onSurfaceVariantSummary,
+                        stringResource(state.daemonTitle),
+                        color = palette.foreground,
+                        style = MiuixTheme.textStyles.title3,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                tag = { StatusTagMiuix(stringResource(state.daemonLabel), state.daemonTone) },
+                subtitle = {
+                    Text(
+                        state.daemonSubtitle(),
+                        color = palette.summary,
                         style = MiuixTheme.textStyles.footnote1,
                         fontFamily = FontFamily.Monospace,
                     )
-                    Button(
-                        actions.restart,
-                        Modifier.fillMaxWidth(),
-                        enabled = state.available && !state.runtime.busy,
-                        cornerRadius = ButtonDefaults.CornerRadius,
-                        minHeight = 48.dp,
-                        colors = ButtonDefaults.buttonColors(),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(MiuixIcons.Refresh, null, Modifier.size(18.dp))
-                            Text(stringResource(R.string.restart_daemon))
-                        }
-                    }
-                }
-            }
+                },
+            )
         }
         item {
             SmallTitle(stringResource(R.string.session_standby))
@@ -98,12 +121,5 @@ fun RuntimeMiuix(
         }
         item { MiuixSettingsGroup(state.behavior(actions)) }
         item { MiuixSettingsGroup(state.environment(actions)) }
-        if (state.expanded) {
-            item {
-                Button(actions.check, Modifier.fillMaxWidth(), enabled = state.available && !state.runtime.busy, minHeight = 48.dp) {
-                    Text(stringResource(R.string.recheck))
-                }
-            }
-        }
     }
 }

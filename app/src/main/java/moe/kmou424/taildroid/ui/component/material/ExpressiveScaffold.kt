@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +48,7 @@ fun ExpressiveScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     overlay: @Composable () -> Unit = {},
     itemSpacing: Dp = TaildroidDesignTokens.MaterialSectionGap,
+    listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -91,6 +94,7 @@ fun ExpressiveScaffold(
         val list: @Composable () -> Unit = {
             LazyColumn(
                 Modifier.fillMaxSize(),
+                state = listState,
                 contentPadding = padding,
                 verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 content = content,

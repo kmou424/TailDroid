@@ -24,8 +24,8 @@ import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.miuix.MiuixChoice
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
-import moe.kmou424.taildroid.ui.component.miuix.MiuixSegments
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
+import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.miuix.MiuixToggle
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import moe.kmou424.taildroid.ui.theme.ColorMode
@@ -82,6 +82,17 @@ fun AppearanceMiuix(
             }
         }
         item {
+            SmallTitle(stringResource(R.string.theme_section))
+            MiuixSettingGroup {
+                MiuixChoice(
+                    stringResource(R.string.color_mode),
+                    state.colorModes.map { stringResource(it) },
+                    state.settings.colorMode.ordinal,
+                    leading = { Icon(MiuixTaildroidIcons.Palette, null) },
+                ) { actions.color(ColorMode.entries[it]) }
+            }
+        }
+        item {
             SmallTitle(stringResource(R.string.navigation_layout))
             MiuixSettingGroup {
                 MiuixToggle(
@@ -90,6 +101,11 @@ fun AppearanceMiuix(
                     actions.floating,
                     summary = stringResource(R.string.floating_bottom_bar_hint),
                 )
+            }
+        }
+        item {
+            SmallTitle(stringResource(R.string.language_section))
+            MiuixSettingGroup {
                 MiuixChoice(
                     stringResource(R.string.app_language),
                     AppLanguage.entries.map { stringResource(it.label) },
@@ -97,13 +113,6 @@ fun AppearanceMiuix(
                     leading = { Icon(MiuixIcons.Translate, null) },
                 ) { actions.language(AppLanguage.entries[it]) }
             }
-        }
-        item {
-            SmallTitle(stringResource(R.string.color_mode))
-            MiuixSegments(
-                state.colorModes.map { stringResource(it) },
-                state.settings.colorMode.ordinal,
-            ) { actions.color(ColorMode.entries[it]) }
         }
     }
 }

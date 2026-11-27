@@ -1,15 +1,21 @@
 package moe.kmou424.taildroid.ui.screen.accounts
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.ui.component.PageAction
 import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
+import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
+import moe.kmou424.taildroid.ui.component.miuix.MiuixOverflowMenu
+import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
-import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingsGroup
-import top.yukonga.miuix.kmp.basic.TextButton
+import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
+import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
+import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
+import moe.kmou424.taildroid.ui.theme.StatusTone
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 @Composable
 fun AccountsMiuix(
@@ -21,6 +27,21 @@ fun AccountsMiuix(
         back = actions.back,
         refresh = actions.refresh.takeIf { state.available },
         refreshing = state.busy,
+        actions = {
+            MiuixPageIconButton(MiuixTaildroidIcons.Add, stringResource(R.string.add_account), actions.add, state.canManage)
+            MiuixOverflowMenu(
+                listOf(
+                    PageAction(stringResource(R.string.refresh), MiuixTaildroidIcons.Refresh, state.canManage, run = actions.refresh),
+                    PageAction(
+                        stringResource(R.string.logout),
+                        MiuixTaildroidIcons.SignOut,
+                        state.canSignOut,
+                        destructive = true,
+                        run = actions.confirmLogout,
+                    ),
+                ),
+            )
+        },
         overlay = {
             if (state.confirm) {
                 val title = stringResource(R.string.logout)
@@ -28,16 +49,34 @@ fun AccountsMiuix(
             }
         },
     ) {
-        item { MiuixSettingsGroup(state.group(actions)) }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(stringResource(R.string.add_account), actions.add, enabled = state.available && !state.busy)
-                TextButton(
-                    stringResource(R.string.logout),
-                    actions.confirmLogout,
-                    enabled =
-                        state.available && !state.busy && state.accounts.orEmpty().any { it.active },
-                )
+            when {
+                state.loading -> MiuixSettingGroup { BasicComponent(title = stringResource(R.string.loading)) }
+                state.rows.isEmpty() -> MiuixEmptyState(MiuixTaildroidIcons.AccountCircle, R.string.empty_accounts, state.emptyHint)
+                else ->
+                    MiuixSettingGroup {
+                        state.rows.forEach { account ->
+                            val name = account.name.ifBlank { account.id }
+                            val tailnet = account.tailnet.takeIf(String::isNotBlank)
+                            val icon: @Composable () -> Unit = { Icon(MiuixTaildroidIcons.AccountCircle, null) }
+                            if (account.active) {
+                                BasicComponent(
+                                    title = name,
+                                    summary = tailnet,
+                                    startAction = icon,
+                                    endActions = { StatusTagMiuix(stringResource(R.string.active_account), StatusTone.POSITIVE) },
+                                )
+                            } else {
+                                ArrowPreference(
+                                    name,
+                                    summary = tailnet,
+                                    startAction = icon,
+                                    enabled = state.canManage,
+                                    onClick = { actions.select(account.id) },
+                                )
+                            }
+                        }
+                    }
             }
         }
     }

@@ -17,6 +17,6 @@ fun NetworkAccessMiuix(
         back = actions.back,
         overlay = { if (state.editing) MiuixEditDialog(state.request(actions), actions.dismiss) },
     ) {
-        item { MiuixSettingsGroup(state.section(actions)) }
+        state.sections(actions).forEach { section -> item { MiuixSettingsGroup(section) } }
     }
 }

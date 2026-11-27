@@ -15,8 +15,10 @@ data class ExitNodeUiState(
     val preferences: TailscalePreferences?,
     val busy: Boolean,
 ) {
+    private val candidates = peers.filter { it.exitNodeOption && it.target != null }
+    internal val hasCandidates get() = candidates.isNotEmpty()
+
     fun sections(actions: ExitNodeActions): List<SettingSection> {
-        val candidates = peers.filter { it.exitNodeOption && it.target != null }
         val labels = listOf(text(R.string.none), text(R.string.suggested)) + candidates.map { text(it.name) }
         val index =
             when {

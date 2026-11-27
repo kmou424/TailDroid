@@ -1,17 +1,27 @@
 package moe.kmou424.taildroid.ui.screen.accounts
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.ui.component.PageAction
 import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
+import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
-import moe.kmou424.taildroid.ui.component.material.ExpressiveSettingsGroup
+import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
+import moe.kmou424.taildroid.ui.component.material.MaterialOverflowMenu
+import moe.kmou424.taildroid.ui.component.material.MaterialPageIconButton
+import moe.kmou424.taildroid.ui.component.material.SegmentedList
+import moe.kmou424.taildroid.ui.component.material.TonalCard
+import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
+import moe.kmou424.taildroid.ui.theme.StatusTone
 
 @Composable
 fun AccountsMaterial(
@@ -23,6 +33,21 @@ fun AccountsMaterial(
         back = actions.back,
         refresh = actions.refresh.takeIf { state.available },
         refreshing = state.busy,
+        actions = {
+            MaterialPageIconButton(Icons.Rounded.Add, stringResource(R.string.add_account), actions.add, state.canManage)
+            MaterialOverflowMenu(
+                listOf(
+                    PageAction(stringResource(R.string.refresh), Icons.Rounded.Refresh, state.canManage, run = actions.refresh),
+                    PageAction(
+                        stringResource(R.string.logout),
+                        Icons.AutoMirrored.Rounded.Logout,
+                        state.canSignOut,
+                        destructive = true,
+                        run = actions.confirmLogout,
+                    ),
+                ),
+            )
+        },
         overlay = {
             if (state.confirm) {
                 val title = stringResource(R.string.logout)
@@ -30,19 +55,28 @@ fun AccountsMaterial(
             }
         },
     ) {
-        item { ExpressiveSettingsGroup(state.group(actions)) }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(actions.add, enabled = state.available && !state.busy) { Text(stringResource(R.string.add_account)) }
-                TextButton(
-                    actions.confirmLogout,
-                    enabled =
-                        state.available &&
-                            !state.busy &&
-                            state.accounts.orEmpty().any {
-                                it.active
+            when {
+                state.loading -> TonalCard { Text(stringResource(R.string.loading)) }
+                state.rows.isEmpty() -> MaterialEmptyState(Icons.Rounded.AccountCircle, R.string.empty_accounts, state.emptyHint)
+                else ->
+                    SegmentedList(state.rows.size) { index ->
+                        val account = state.rows[index]
+                        ExpressiveRow(
+                            index,
+                            state.rows.size,
+                            onClick = if (!account.active && state.canManage) ({ actions.select(account.id) }) else null,
+                            leading = { Icon(Icons.Rounded.AccountCircle, null) },
+                            supporting = account.tailnet.takeIf(String::isNotBlank)?.let { { Text(it) } },
+                            trailing = {
+                                if (account.active) {
+                                    StatusTagMaterial(stringResource(R.string.active_account), StatusTone.POSITIVE)
+                                } else {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                                }
                             },
-                ) { Text(stringResource(R.string.logout)) }
+                        ) { Text(account.name.ifBlank { account.id }) }
+                    }
             }
         }
     }

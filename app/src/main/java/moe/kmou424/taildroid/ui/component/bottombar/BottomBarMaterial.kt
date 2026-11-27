@@ -1,12 +1,14 @@
 package moe.kmou424.taildroid.ui.component.bottombar
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -33,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -60,35 +63,41 @@ fun BottomBarMaterial(
     if (floating) {
         HorizontalFloatingToolbar(
             expanded = true,
-            modifier = modifier,
+            modifier =
+                modifier
+                    .shadow(6.dp, CircleShape)
+                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.5f), CircleShape)
+                    .selectableGroup(),
             shape = CircleShape,
-            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
+            colors =
+                FloatingToolbarDefaults.standardFloatingToolbarColors(
+                    toolbarContainerColor = colors.surfaceContainerHigh,
+                ),
         ) {
             for (tab in Tab.entries) {
                 val active = selected == tab.ordinal
                 val label = stringResource(tab.title)
                 val foreground = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant
-                Row(
+                Column(
                     Modifier
-                        .heightIn(min = 48.dp)
-                        .sizeIn(minWidth = 48.dp)
+                        .weight(1f)
+                        .height(52.dp)
                         .clip(CircleShape)
                         .background(if (active) colors.secondaryContainer else Color.Transparent)
                         .selectable(active, role = Role.Tab, onClick = { select(tab.ordinal) })
-                        .padding(horizontal = if (active) 12.dp else 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
-                    Icon(tab.icon(active), if (active) null else label, tint = foreground)
-                    if (active) {
-                        Text(
-                            label,
-                            color = foreground,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Icon(tab.icon(active), null, Modifier.size(22.dp), tint = foreground)
+                    Text(
+                        label,
+                        color = foreground,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

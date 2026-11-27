@@ -43,6 +43,18 @@ internal object MiuixTaildroidIcons {
     val AccountCircle by icon("AccountCircle", circle(12f, 12f, 9f) + circle(12f, 9f, 2.7f) + "M5.7 18.4a7 7 0 0 1 12.6 0")
     val Traffic by icon("Traffic", "M7 17V5m0 0-3 3m3-3 3 3M17 7v12m0 0-3-3m3 3 3-3")
     val Standby by icon("Standby", "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z")
+    val More by icon("More", "", fill = circle(12f, 5.5f, 1.4f) + circle(12f, 12f, 1.4f) + circle(12f, 18.5f, 1.4f))
+    val Add by icon("Add", "M12 5v14M5 12h14")
+    val Refresh by icon("Refresh", "M20 12a8 8 0 1 1-2.3-5.6L20 8.5M20 4v4.5h-4.5")
+    val Copy by icon("Copy", roundedRect(9f, 9f, 11f, 11f, 2f) + "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1")
+    val Share by icon(
+        "Share",
+        circle(18f, 5f, 2.5f) + circle(6f, 12f, 2.5f) + circle(18f, 19f, 2.5f) + "M8.3 13.3l7.4 4.4M15.7 6.3l-7.4 4.4",
+    )
+    val SignOut by icon("SignOut", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9")
+    val File by icon("File", "M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5ZM14 3.5v5h5")
+    val Lock by icon("Lock", roundedRect(5f, 11f, 14f, 10f, 2f) + "M8 11V7a4 4 0 0 1 8 0v4")
+    val Info by icon("Info", circle(12f, 12f, 9f) + "M12 11v5", fill = circle(12f, 8f, 0.8f))
 
     private fun icon(
         name: String,

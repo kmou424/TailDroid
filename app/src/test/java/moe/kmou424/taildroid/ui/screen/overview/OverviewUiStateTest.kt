@@ -1,0 +1,101 @@
+package moe.kmou424.taildroid.ui.screen.overview
+
+import moe.kmou424.taildroid.ModuleHealth
+import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.RuntimeState
+import moe.kmou424.taildroid.core.ModuleConfig
+import moe.kmou424.taildroid.core.ModuleStatus
+import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.TailscaleStatus
+import moe.kmou424.taildroid.ui.theme.StatusTone
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class OverviewUiStateTest {
+    @Test
+    fun allSixConnectionStatesHaveAHeroAndAnAppropriateAction() {
+        val scenarios =
+            listOf(
+                Triple(running("Running"), ConnectionState.Running, R.string.disconnect),
+                Triple(running("Starting"), ConnectionState.Connecting, R.string.disconnect),
+                Triple(running("NeedsLogin", "https://login.example"), ConnectionState.NeedsLogin, R.string.open_auth),
+                Triple(running("Stopped"), ConnectionState.Stopped, R.string.connect),
+                Triple(
+                    RuntimeState(ModuleHealth.Ready, module.copy(daemonRunning = false)),
+                    ConnectionState.DaemonDown,
+                    R.string.start_daemon,
+                ),
+                Triple(running(null), ConnectionState.Unknown, R.string.connect),
+                Triple(running("Unrecognized"), ConnectionState.Unknown, R.string.connect),
+                Triple(RuntimeState(), ConnectionState.Unknown, R.string.open_runtime),
+            )
+        for ((runtime, connection, label) in scenarios) {
+            val state = OverviewUiState(runtime)
+            assertEquals(connection, state.connection)
+            assertEquals(label, state.heroActionLabel)
+        }
+    }
+
+    @Test
+    fun moduleMismatchOnlySuggestsRuntimeUpdateWhenThePackageCanInstallIt() {
+        val mismatch = running("Running").copy(health = ModuleHealth.Mismatch)
+        assertEquals(R.string.module_unbundled_hint, OverviewUiState(mismatch).alert?.summary)
+        assertEquals(R.string.update_module_hint, OverviewUiState(mismatch.copy(installable = true)).alert?.summary)
+    }
+
+    @Test
+    fun bannerSeverityPrioritizesRootAndModuleHealthOverConnectionState() {
+        assertNull(OverviewUiState(RuntimeState()).alert)
+        assertNull(OverviewUiState(running("Running")).alert)
+        assertEquals(StatusTone.ERROR, OverviewUiState(RuntimeState(ModuleHealth.Ready)).alert?.tone)
+        assertEquals(StatusTone.WARNING, OverviewUiState(running("NeedsLogin")).alert?.tone)
+        val mismatch = OverviewUiState(running("NeedsLogin").copy(health = ModuleHealth.Mismatch))
+        assertEquals(R.string.mismatch_module_title, mismatch.alert?.title)
+        assertEquals(StatusTone.WARNING, mismatch.alert?.tone)
+        val denied = OverviewUiState(RuntimeState(ModuleHealth.RootDenied, installable = true))
+        assertEquals(R.string.root_required, denied.alert?.title)
+        assertEquals(StatusTone.ERROR, denied.alert?.tone)
+    }
+
+    @Test
+    fun primaryActionPreservesPowerAndAuthenticationWithRuntimeFallback() {
+        val events = mutableListOf<String>()
+        val actions =
+            OverviewActions(
+                refresh = {},
+                power = { events.add("power") },
+                runtime = { events.add("runtime") },
+                appearance = {},
+                peers = {},
+                exitNode = {},
+                netcheck = {},
+                copy = {},
+                open = { events.add(it) },
+            )
+        OverviewUiState(running("Running")).performHeroAction(actions)
+        OverviewUiState(running("NeedsLogin")).performHeroAction(actions)
+        OverviewUiState(running("NeedsLogin", "https://login.example")).performHeroAction(actions)
+        OverviewUiState(running(null)).performHeroAction(actions)
+        OverviewUiState(running("Unrecognized")).performHeroAction(actions)
+        OverviewUiState(running(null).copy(busy = true)).performHeroAction(actions)
+        OverviewUiState(RuntimeState()).performHeroAction(actions)
+        OverviewUiState(RuntimeState(ModuleHealth.RootDenied)).performHeroAction(actions)
+        assertEquals(listOf("power", "power", "https://login.example", "power", "power", "runtime", "runtime"), events)
+        assertEquals("node.tailnet.example", OverviewUiState(running("Running")).metadata)
+    }
+
+    private fun running(
+        backend: String?,
+        auth: String = "",
+    ) = RuntimeState(
+        ModuleHealth.Ready,
+        module,
+        backend?.let {
+            TailscaleStatus(it, Peer(id = "self", dnsName = "node.tailnet.example."), authUrl = auth)
+        },
+    )
+
+    private val module =
+        ModuleStatus("v1", 1, true, 42, "running", true, "1.104.7", "off", ModuleConfig())
+}

@@ -14,6 +14,14 @@ data class SubnetsUiState(
     val editing: Boolean = false,
 ) {
     private val routes = prefs?.advertiseRoutes.orEmpty().filterNot { it == "0.0.0.0/0" || it == "::/0" }
+    internal val emptyState: Pair<Int, Int>?
+        get() =
+            when {
+                prefs == null && busy -> R.string.loading to R.string.subnet_routes_loading_hint
+                prefs == null -> R.string.unavailable to R.string.subnet_routes_unavailable_hint
+                routes.isEmpty() -> R.string.empty_subnets to R.string.empty_subnets_hint
+                else -> null
+            }
 
     fun section(actions: SubnetsActions) =
         SettingSection(
@@ -24,7 +32,7 @@ data class SubnetsUiState(
                 },
                 SettingEntry.Link(
                     text(R.string.advertise_routes),
-                    if (routes.isEmpty()) text(R.string.none) else text(routes.joinToString(", ")),
+                    routes.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let(::text),
                 ) { if (prefs != null && !busy) actions.edit() },
             ),
         )

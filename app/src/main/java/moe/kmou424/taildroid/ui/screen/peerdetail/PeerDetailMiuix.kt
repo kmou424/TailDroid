@@ -1,7 +1,5 @@
 package moe.kmou424.taildroid.ui.screen.peerdetail
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -12,14 +10,18 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.miuix.MiuixLink
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
+import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.statustag.StatusTag
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Send
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 @Composable
 fun PeerDetailMiuix(
@@ -48,20 +50,26 @@ fun PeerDetailMiuix(
                     Text(it, style = TaildroidDesignTokens.Numerals)
                 }
                 peer.lastSeen?.takeUnless { it.startsWith("0001") }?.let { Text(stringResource(R.string.last_seen, it)) }
-                state.ping?.let { Text(it, style = TaildroidDesignTokens.Numerals) }
-                TextButton(stringResource(R.string.ping_peer), { actions.ping(peer) }, enabled = !state.busy && peer.target != null)
             }
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (peer.exitNodeOption || state.activeExitNode) {
-                    TextButton(
-                        stringResource(if (state.activeExitNode) R.string.clear_exit_node else R.string.use_exit_node),
-                        { actions.exitNode(if (state.activeExitNode) "" else peer.target.orEmpty()) },
-                        enabled = !state.busy && (state.activeExitNode || peer.target != null),
+            SmallTitle(stringResource(R.string.peer_actions))
+            MiuixSettingGroup {
+                state.quickActions(actions).forEach { entry ->
+                    val icon =
+                        when (entry.kind) {
+                            PeerActionKind.Ping -> MiuixTaildroidIcons.Bolt
+                            PeerActionKind.ExitNode -> MiuixTaildroidIcons.Globe
+                            PeerActionKind.Taildrop -> MiuixIcons.Send
+                        }
+                    ArrowPreference(
+                        stringResource(entry.label),
+                        summary = entry.summary,
+                        startAction = { Icon(icon, null) },
+                        enabled = entry.enabled,
+                        onClick = entry.run,
                     )
                 }
-                TextButton(stringResource(R.string.send_via_taildrop), { actions.send(peer) }, enabled = peer.online && peer.target != null)
             }
         }
     }

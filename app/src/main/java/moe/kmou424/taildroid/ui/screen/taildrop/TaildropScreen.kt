@@ -34,6 +34,14 @@ fun TaildropScreen(
 internal fun TaildropUiState.folderRequest(actions: TaildropActions) =
     EditRequest(text(R.string.receive_folder), folder, save = actions.setFolder)
 
+internal val TaildropUiState.sendHint: Int
+    get() =
+        when {
+            !receiveEnabled -> R.string.socket_unavailable
+            autoReceive -> R.string.send_auto_receive_hint
+            else -> R.string.send_manual_receive_hint
+        }
+
 @Composable
 internal fun ReceivedFile.displayMetadata(): String {
     val context = LocalContext.current

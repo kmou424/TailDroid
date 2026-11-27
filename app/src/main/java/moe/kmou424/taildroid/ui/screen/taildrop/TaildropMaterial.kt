@@ -1,8 +1,10 @@
 package moe.kmou424.taildroid.ui.screen.taildrop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,33 +14,53 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.transfer.ReceivedFile
+import moe.kmou424.taildroid.ui.component.PageAction
 import moe.kmou424.taildroid.ui.component.material.ExpressiveEditDialog
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSwitch
+import moe.kmou424.taildroid.ui.component.material.MaterialActionMenu
+import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
+import moe.kmou424.taildroid.ui.component.material.MaterialPageIconButton
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
-import moe.kmou424.taildroid.ui.component.material.TonalCard
+import moe.kmou424.taildroid.ui.component.resolvedColorMode
+import moe.kmou424.taildroid.ui.theme.HeroKind
+import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
+import moe.kmou424.taildroid.ui.theme.UiMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +71,16 @@ fun TaildropMaterial(
     ExpressiveScaffold(
         stringResource(R.string.taildrop),
         back = actions.dismiss.takeIf { state.shareOnly },
+        actions = {
+            if (!state.shareOnly) {
+                MaterialPageIconButton(
+                    Icons.Rounded.Download,
+                    stringResource(R.string.receive_waiting),
+                    actions.receive,
+                    state.receiveEnabled && !state.busy,
+                )
+            }
+        },
         overlay = {
             if (state.editingFolder) ExpressiveEditDialog(state.folderRequest(actions), actions.dismissFolder)
             if (state.choosing) {
@@ -84,31 +116,32 @@ fun TaildropMaterial(
             return@ExpressiveScaffold
         }
         item {
-            TonalCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        actions.pick,
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        enabled = state.receiveEnabled,
-                        shape = CircleShape,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Upload, null, Modifier.size(18.dp))
-                            Text(stringResource(R.string.pick_files))
-                        }
-                    }
-                    FilledTonalButton(
-                        actions.receive,
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        enabled = state.receiveEnabled && !state.busy,
-                        shape = CircleShape,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
-                            Text(stringResource(R.string.receive_waiting))
-                        }
+            val palette = TaildroidDesignTokens.hero(HeroKind.Offline, resolvedColorMode(), UiMode.Material)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.linearGradient(listOf(palette.start, palette.end)), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    actions.pick,
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    enabled = state.receiveEnabled,
+                    shape = CircleShape,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Upload, null, Modifier.size(18.dp))
+                        Text(stringResource(R.string.pick_files))
                     }
                 }
+                Text(
+                    stringResource(state.sendHint),
+                    Modifier.fillMaxWidth(),
+                    color = palette.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
         item {
@@ -147,28 +180,67 @@ fun TaildropMaterial(
             }
         }
         item {
-            Text(
-                stringResource(R.string.received_files),
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        if (state.files.isEmpty()) item { TonalCard { Text(stringResource(R.string.no_received_files)) } }
-        if (state.files.isNotEmpty()) {
-            item {
-                SegmentedList(state.files.size) { index ->
-                    val file = state.files[index]
-                    ExpressiveRow(index, state.files.size, leading = { Icon(Icons.Rounded.Description, null) }, supporting = {
-                        Column {
-                            Text(file.displayMetadata())
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TextButton({ actions.open(file, false) }) { Text(stringResource(R.string.open)) }
-                                TextButton({ actions.open(file, true) }) { Text(stringResource(R.string.share)) }
-                            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.received_files),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (state.files.isEmpty()) {
+                    MaterialEmptyState(Icons.Rounded.Description, R.string.no_received_files, R.string.empty_received_hint)
+                } else {
+                    SegmentedList(state.files.size) { index ->
+                        val file = state.files[index]
+                        key(file.path) {
+                            ReceivedFileMaterial(file, index, state.files.size, actions.open)
                         }
-                    }) { Text(file.name) }
+                    }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ReceivedFileMaterial(
+    file: ReceivedFile,
+    index: Int,
+    count: Int,
+    action: (ReceivedFile, Boolean) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val open = { action(file, false) }
+    val share = { action(file, true) }
+    val openLabel = stringResource(R.string.open)
+    val shareLabel = stringResource(R.string.share)
+    val actionLabel = stringResource(R.string.file_actions)
+    Box {
+        ExpressiveRow(
+            index,
+            count,
+            modifier =
+                Modifier.clip(ListItemDefaults.segmentedShapes(index, count).shape).combinedClickable(
+                    onClickLabel = openLabel,
+                    onClick = open,
+                    onLongClickLabel = actionLabel,
+                    onLongClick = { expanded = true },
+                ),
+            leading = { Icon(Icons.Rounded.Description, null) },
+            supporting = { Text(file.displayMetadata(), style = TaildroidDesignTokens.Numerals) },
+            trailing = {
+                FilledTonalIconButton(onClick = share) { Icon(Icons.Rounded.Share, shareLabel, Modifier.size(20.dp)) }
+            },
+        ) { Text(file.name) }
+        Box(Modifier.align(Alignment.BottomEnd)) {
+            MaterialActionMenu(
+                expanded,
+                { expanded = false },
+                listOf(
+                    PageAction(openLabel, Icons.Rounded.Description, run = open),
+                    PageAction(shareLabel, Icons.Rounded.Share, run = share),
+                ),
+            )
         }
     }
 }

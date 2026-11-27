@@ -1,17 +1,24 @@
 package moe.kmou424.taildroid.ui.screen.peerdetail
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
+import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.material.TonalCard
 import moe.kmou424.taildroid.ui.component.statustag.StatusTag
 import moe.kmou424.taildroid.ui.pathStatus
@@ -49,25 +56,38 @@ fun PeerDetailMaterial(
                     Text(it, style = TaildroidDesignTokens.Numerals)
                 }
                 peer.lastSeen?.takeUnless { it.startsWith("0001") }?.let { Text(stringResource(R.string.last_seen, it)) }
-                state.ping?.let { Text(it, style = TaildroidDesignTokens.Numerals) }
-                FilledTonalButton(
-                    { actions.ping(peer) },
-                    enabled = !state.busy && peer.target != null,
-                ) { Text(stringResource(R.string.ping_peer)) }
             }
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (peer.exitNodeOption || state.activeExitNode) {
-                    FilledTonalButton(
-                        { actions.exitNode(if (state.activeExitNode) "" else peer.target.orEmpty()) },
-                        enabled = !state.busy && (state.activeExitNode || peer.target != null),
-                    ) { Text(stringResource(if (state.activeExitNode) R.string.clear_exit_node else R.string.use_exit_node)) }
+            val entries = state.quickActions(actions)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.peer_actions),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                SegmentedList(entries.size) { index ->
+                    val entry = entries[index]
+                    val icon =
+                        when (entry.kind) {
+                            PeerActionKind.Ping -> Icons.Rounded.Bolt
+                            PeerActionKind.ExitNode -> Icons.Rounded.Public
+                            PeerActionKind.Taildrop -> Icons.Rounded.SwapVert
+                        }
+                    ExpressiveRow(
+                        index,
+                        entries.size,
+                        onClick = entry.run.takeIf { entry.enabled },
+                        leading = { Icon(icon, null) },
+                        supporting = entry.summary?.let { { Text(it, style = TaildroidDesignTokens.Numerals) } },
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                    ) {
+                        Text(
+                            stringResource(entry.label),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (entry.enabled) 1f else 0.55f),
+                        )
+                    }
                 }
-                Button(
-                    { actions.send(peer) },
-                    enabled = peer.online && peer.target != null,
-                ) { Text(stringResource(R.string.send_via_taildrop)) }
             }
         }
     }

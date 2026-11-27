@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -88,7 +90,10 @@ internal fun MaterialShell(
                                         Modifier
                                             .align(Alignment.BottomCenter)
                                             .navigationBarsPadding()
-                                            .padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
+                                            .padding(bottom = 16.dp)
+                                            .padding(horizontal = 20.dp)
+                                            .widthIn(max = 332.dp)
+                                            .fillMaxWidth(),
                                 )
                             }
                             else ->

@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSegments
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
@@ -28,11 +28,9 @@ import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InputField
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Phone
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -73,7 +71,7 @@ fun PeersMiuix(
         }
         if (peers.isEmpty()) {
             item {
-                Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) { Text(stringResource(R.string.empty)) }
+                MiuixEmptyState(MiuixTaildroidIcons.MeshNodes, state.emptyTitle, state.emptyHint)
             }
         } else {
             itemsIndexed(peers, key = { _, peer -> peer.id }) { index, peer ->

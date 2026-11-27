@@ -1,13 +1,20 @@
 package moe.kmou424.taildroid.ui.screen.about
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
@@ -19,17 +26,65 @@ fun AboutMaterial(
     state: AboutUiState,
     actions: AboutActions,
 ) {
-    ExpressiveScaffold(stringResource(state.notice?.resource ?: R.string.about), back = actions.back) {
+    val listState = rememberLazyListState()
+    val colors = MaterialTheme.colorScheme
+    ExpressiveScaffold(stringResource(state.notice?.resource ?: R.string.about), back = actions.back, listState = listState) {
         if (state.notice == null) {
             item {
-                TonalCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AboutIcon()
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                    }
+                AboutHero(
+                    listState,
+                    listOf(lerp(colors.surfaceContainer, colors.primaryContainer, 0.75f), colors.surfaceContainer),
+                    radius = 28,
+                    pillColor = colors.onSurface.copy(alpha = 0.07f),
+                    name = {
+                        Text(
+                            stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    version = {
+                        Text(
+                            state.heroVersion,
+                            color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    },
+                )
+            }
+            item {
+                Column {
+                    Text(
+                        stringResource(R.string.author_section),
+                        Modifier.padding(start = 4.dp, bottom = 8.dp),
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    AboutAuthor(
+                        colors.surfaceContainer,
+                        radius = 20,
+                        monogram = {
+                            Text(
+                                "K",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        },
+                        name = { Text("kmou424", style = MaterialTheme.typography.titleSmall) },
+                        role = {
+                            Text(
+                                stringResource(R.string.author_role),
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        },
+                    )
                 }
             }
             state.sections(actions).forEach { section -> item { ExpressiveSettingsGroup(section) } }
+            item { Spacer(Modifier.height(40.dp)) }
         } else {
             item { TonalCard { SelectionContainer { Text(state.content ?: stringResource(R.string.loading)) } } }
         }

@@ -1,13 +1,22 @@
 package moe.kmou424.taildroid.ui.screen.overview
 
-import moe.kmou424.taildroid.BuildConfig
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.ui.PathStatus
-import moe.kmou424.taildroid.ui.UiText
 import moe.kmou424.taildroid.ui.text
+import moe.kmou424.taildroid.ui.theme.HeroKind
 import moe.kmou424.taildroid.ui.theme.StatusTone
+
+internal enum class ConnectionState { Running, Connecting, NeedsLogin, Stopped, DaemonDown, Unknown }
+
+internal data class OverviewAlert(
+    val title: Int,
+    val summary: Int,
+    val tone: StatusTone,
+)
+
+internal enum class HeroAction { Power, SignIn, Runtime }
 
 data class OverviewUiState(
     val runtime: RuntimeState,
@@ -28,40 +37,116 @@ data class OverviewUiState(
             backend in setOf("Running", "Starting") -> R.string.disconnect
             else -> R.string.connect
         }
-    val title =
+    internal val connection =
         when {
-            runtime.health == ModuleHealth.Loading -> R.string.loading
-            module?.daemonRunning != true -> R.string.daemon_down
-            backend == "Running" -> R.string.connected
-            backend == "NeedsMachineAuth" -> R.string.needs_machine_auth
-            needsLogin -> R.string.needs_login
-            backend in setOf("Starting", "NoState") || !module.socketReady -> R.string.connecting
-            else -> R.string.stopped
+            runtime.health == ModuleHealth.Loading -> ConnectionState.Unknown
+            module?.daemonRunning != true -> ConnectionState.DaemonDown
+            backend == "Running" -> ConnectionState.Running
+            needsLogin -> ConnectionState.NeedsLogin
+            backend in setOf("Starting", "NoState") || !module.socketReady -> ConnectionState.Connecting
+            backend == "Stopped" -> ConnectionState.Stopped
+            else -> ConnectionState.Unknown
         }
-    val path =
+    val title =
+        when (connection) {
+            ConnectionState.Running -> R.string.connected
+            ConnectionState.Connecting -> R.string.connecting
+            ConnectionState.NeedsLogin -> if (backend == "NeedsMachineAuth") R.string.needs_machine_auth else R.string.needs_login
+            ConnectionState.Stopped -> R.string.stopped
+            ConnectionState.DaemonDown -> R.string.daemon_down
+            ConnectionState.Unknown -> if (runtime.health == ModuleHealth.Loading) R.string.loading else R.string.unknown
+        }
+    internal val heroKind =
+        when (connection) {
+            ConnectionState.Running -> HeroKind.Running
+            ConnectionState.NeedsLogin -> HeroKind.Authentication
+            else -> HeroKind.Offline
+        }
+    internal val heroAction =
         when {
-            backend == "Running" && !self?.endpoint.isNullOrBlank() -> PathStatus(text(R.string.direct), StatusTone.POSITIVE)
-            backend == "Running" && !self?.relay.isNullOrBlank() -> PathStatus(text(R.string.derp_label, self.relay), StatusTone.INFO)
-            backend == "Running" -> PathStatus(text(R.string.connected), StatusTone.POSITIVE)
-            needsLogin -> PathStatus(text(R.string.needs_login), StatusTone.WARNING)
-            backend == "Starting" -> PathStatus(text(R.string.connecting), StatusTone.INFO)
+            authUrl != null -> HeroAction.SignIn
+            connection == ConnectionState.Unknown && !powerEnabled -> HeroAction.Runtime
+            else -> HeroAction.Power
+        }
+    internal val heroActionLabel =
+        when (heroAction) {
+            HeroAction.SignIn -> R.string.open_auth
+            HeroAction.Runtime -> R.string.open_runtime
+            HeroAction.Power -> powerLabel
+        }
+    internal val heroActionEnabled = heroAction != HeroAction.Power || powerEnabled
+    internal val fallbackSubtitle =
+        when (connection) {
+            ConnectionState.Running -> R.string.connected_hint
+            ConnectionState.Connecting -> R.string.connecting_hint
+            ConnectionState.NeedsLogin -> if (backend == "NeedsMachineAuth") R.string.approval_hint else R.string.sign_in_hint
+            ConnectionState.Stopped -> R.string.stopped_hint
+            ConnectionState.DaemonDown ->
+                if (runtime.health ==
+                    ModuleHealth.RootDenied
+                ) {
+                    R.string.root_required_hint
+                } else {
+                    R.string.daemon_down_hint
+                }
+            ConnectionState.Unknown -> R.string.status_unknown_hint
+        }
+    internal val metadata =
+        self?.takeIf { connection == ConnectionState.Running }?.let {
+            it.dnsName.trimEnd('.').takeIf(String::isNotBlank) ?: it.ips?.firstOrNull()
+        }
+
+    val path =
+        when (connection) {
+            ConnectionState.Running ->
+                when {
+                    !self?.endpoint.isNullOrBlank() -> PathStatus(text(R.string.direct), StatusTone.POSITIVE)
+                    !self?.relay.isNullOrBlank() -> PathStatus(text(R.string.derp_label, self.relay), StatusTone.INFO)
+                    else -> PathStatus(text(R.string.connected), StatusTone.POSITIVE)
+                }
+            ConnectionState.NeedsLogin -> PathStatus(text(title), StatusTone.WARNING)
+            ConnectionState.Connecting -> PathStatus(text(R.string.connecting), StatusTone.INFO)
+            ConnectionState.Unknown -> PathStatus(text(R.string.unknown), StatusTone.NEUTRAL)
             else -> PathStatus(text(R.string.offline), StatusTone.NEUTRAL)
         }
-    val healthMessage: UiText? =
+    internal val alert =
         when (runtime.health) {
-            ModuleHealth.Loading, ModuleHealth.Ready -> null
-            ModuleHealth.Missing -> text(R.string.module_missing)
-            ModuleHealth.Mismatch -> text(R.string.module_mismatch, BuildConfig.VERSION_CODE, module?.moduleVersionCode ?: 0)
-            ModuleHealth.RootDenied -> text(R.string.root_denied)
-            ModuleHealth.Error -> text(R.string.module_error)
+            ModuleHealth.Loading -> null
+            ModuleHealth.Ready ->
+                when (connection) {
+                    ConnectionState.DaemonDown -> OverviewAlert(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR)
+                    ConnectionState.NeedsLogin -> OverviewAlert(title, fallbackSubtitle, StatusTone.WARNING)
+                    else -> null
+                }
+            ModuleHealth.Missing ->
+                OverviewAlert(
+                    R.string.missing_module_title,
+                    if (runtime.installable) R.string.install_module_hint else R.string.module_unbundled_hint,
+                    StatusTone.ERROR,
+                )
+            ModuleHealth.Mismatch ->
+                OverviewAlert(
+                    R.string.mismatch_module_title,
+                    if (runtime.installable) R.string.update_module_hint else R.string.module_unbundled_hint,
+                    StatusTone.WARNING,
+                )
+            ModuleHealth.RootDenied -> OverviewAlert(R.string.root_required, R.string.root_required_hint, StatusTone.ERROR)
+            ModuleHealth.Error -> OverviewAlert(R.string.module_status_error, R.string.status_unknown_hint, StatusTone.ERROR)
         }
-    val canInstall = runtime.installable && runtime.health in setOf(ModuleHealth.Missing, ModuleHealth.Mismatch)
+
+    internal fun performHeroAction(actions: OverviewActions) {
+        if (!heroActionEnabled) return
+        when (heroAction) {
+            HeroAction.SignIn -> authUrl?.let(actions.open)
+            HeroAction.Runtime -> actions.runtime()
+            HeroAction.Power -> actions.power()
+        }
+    }
 }
 
 data class OverviewActions(
     val refresh: () -> Unit,
     val power: () -> Unit,
-    val install: () -> Unit,
     val runtime: () -> Unit,
     val appearance: () -> Unit,
     val peers: () -> Unit,
@@ -69,6 +154,4 @@ data class OverviewActions(
     val netcheck: () -> Unit,
     val copy: (String) -> Unit,
     val open: (String) -> Unit,
-    val askInstall: () -> Unit = {},
-    val dismissInstall: () -> Unit = {},
 )

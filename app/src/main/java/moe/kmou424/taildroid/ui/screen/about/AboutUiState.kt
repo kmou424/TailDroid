@@ -22,10 +22,12 @@ data class AboutUiState(
     val notice: Notice? = null,
     val content: String? = null,
 ) {
+    val heroVersion = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
     fun sections(actions: AboutActions) =
         listOf(
             SettingSection(
-                text(R.string.project_credit),
+                text(R.string.version_runtime),
                 listOf(
                     SettingEntry.Value(text(R.string.app_version), text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")),
                     SettingEntry.Value(text(R.string.module_version), module?.moduleVersion?.let(::text) ?: text(R.string.unavailable)),
@@ -35,7 +37,10 @@ data class AboutUiState(
                     ),
                 ),
             ),
-            SettingSection(null, Notice.entries.map { notice -> SettingEntry.Link(text(notice.resource)) { actions.notice(notice) } }),
+            SettingSection(
+                text(R.string.legal_licenses),
+                Notice.entries.map { notice -> SettingEntry.Link(text(notice.resource)) { actions.notice(notice) } },
+            ),
         )
 }
 

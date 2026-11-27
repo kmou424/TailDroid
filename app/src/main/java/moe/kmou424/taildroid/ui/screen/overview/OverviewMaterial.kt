@@ -2,9 +2,7 @@ package moe.kmou424.taildroid.ui.screen.overview
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,43 +17,45 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
+import moe.kmou424.taildroid.ui.component.SemanticBanner
+import moe.kmou424.taildroid.ui.component.SemanticHero
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
-import moe.kmou424.taildroid.ui.component.material.TonalCard
+import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.resolve
-import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
+import moe.kmou424.taildroid.ui.theme.UiMode
 
 @Composable
 fun OverviewMaterial(
     state: OverviewUiState,
     actions: OverviewActions,
-    confirm: Boolean,
 ) {
-    val install = stringResource(if (state.runtime.health == ModuleHealth.Mismatch) R.string.update_module else R.string.install_module)
     ExpressiveScaffold(
         title = stringResource(R.string.overview),
         refreshing = state.runtime.refreshing,
@@ -63,23 +63,35 @@ fun OverviewMaterial(
         actions = {
             FilledTonalIconButton(onClick = actions.appearance) { Icon(Icons.Outlined.Palette, stringResource(R.string.appearance)) }
         },
-        overlay = {
-            if (confirm) ConfirmDialog(install, stringResource(R.string.confirm_install), install, actions.dismissInstall, actions.install)
-        },
     ) {
-        state.healthMessage?.let { message ->
+        state.alert?.let { alert ->
             item {
-                TonalCard {
-                    StatusTagMaterial(stringResource(R.string.module_health), StatusTone.WARNING)
-                    Text(message.resolve())
-                    if (!state.runtime.installable && state.runtime.health == ModuleHealth.Missing) {
-                        Text(stringResource(R.string.module_unbundled))
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.canInstall) FilledTonalButton(actions.askInstall, enabled = !state.runtime.busy) { Text(install) }
-                        TextButton(actions.runtime) { Text(stringResource(R.string.runtime)) }
-                    }
-                }
+                val palette = TaildroidDesignTokens.banner(alert.tone, resolvedColorMode())
+                SemanticBanner(
+                    palette,
+                    RoundedCornerShape(20.dp),
+                    RoundedCornerShape(14.dp),
+                    actions.runtime,
+                    icon = { Icon(Icons.Rounded.Shield, null, tint = palette.foreground) },
+                    title = {
+                        Text(
+                            stringResource(alert.title),
+                            color = palette.foreground,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    summary = {
+                        Text(
+                            stringResource(alert.summary),
+                            color = palette.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    chevron = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = palette.summary) },
+                )
             }
         }
         item { StatusCardMaterial(state, actions) }
@@ -165,7 +177,7 @@ private fun SummaryMaterial(
     ExpressiveRow(
         index,
         count,
-        action,
+        onClick = action,
         leading = { Icon(icon, null) },
         supporting = { Text(value, style = TaildroidDesignTokens.Numerals) },
         trailing =
@@ -185,52 +197,75 @@ private fun StatusCardMaterial(
     state: OverviewUiState,
     actions: OverviewActions,
 ) {
+    val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Material)
+    val icon =
+        when (state.connection) {
+            ConnectionState.Running -> Icons.Rounded.CheckCircle
+            ConnectionState.NeedsLogin -> Icons.Rounded.Lock
+            ConnectionState.Connecting -> Icons.Rounded.Bolt
+            ConnectionState.Stopped -> Icons.Filled.PowerSettingsNew
+            ConnectionState.DaemonDown -> Icons.Rounded.CloudOff
+            ConnectionState.Unknown -> Icons.Rounded.Info
+        }
     val colors = MaterialTheme.colorScheme
-    val running = state.backend == "Running"
-    TonalCard(
-        hero = true,
-        container = if (running) colors.primaryContainer else colors.surfaceContainerHigh,
-        foreground = if (running) colors.onPrimaryContainer else colors.onSurface,
+    SemanticHero(
+        palette,
+        RoundedCornerShape(28.dp),
+        RoundedCornerShape(16.dp),
+        46.dp,
+        20.dp,
+        icon = { Icon(icon, null, tint = palette.icon) },
+        title = {
+            Text(
+                stringResource(state.title),
+                color = palette.foreground,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        tag = { StatusTagMaterial(state.path.label.resolve(), state.path.tone) },
+        subtitle = {
+            Text(
+                state.metadata ?: stringResource(state.fallbackSubtitle),
+                color = palette.summary,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = if (state.metadata != null) FontFamily.Monospace else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
     ) {
-        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(
-                Modifier.size(46.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = if (running) colors.surface.copy(alpha = 0.55f) else colors.surfaceContainerHighest,
-                contentColor = if (running) colors.onPrimaryContainer else colors.onSurface,
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = { state.performHeroAction(actions) },
+                enabled = state.heroActionEnabled,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = palette.action?.let { Color(it.background) } ?: colors.primary,
+                        contentColor = palette.action?.let { Color(it.foreground) } ?: colors.onPrimary,
+                        disabledContainerColor = palette.badge,
+                        disabledContentColor = palette.foreground,
+                    ),
             ) {
-                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                    val icon =
-                        when {
-                            running -> Icons.Rounded.CheckCircle
-                            state.needsLogin -> Icons.Rounded.VpnKey
-                            else -> Icons.Rounded.CloudOff
-                        }
-                    Icon(icon, null)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.heroAction == HeroAction.Power) Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
+                    Text(stringResource(state.heroActionLabel))
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(state.title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    StatusTagMaterial(state.path.label.resolve(), state.path.tone)
+            state.authUrl?.let { auth ->
+                FilledTonalIconButton(
+                    onClick = { actions.copy(auth) },
+                    modifier = Modifier.size(48.dp),
+                    colors =
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = palette.badge,
+                            contentColor = palette.foreground,
+                        ),
+                ) {
+                    Icon(Icons.Filled.ContentCopy, stringResource(R.string.copy_auth), Modifier.size(18.dp))
                 }
-                state.self
-                    ?.dnsName
-                    ?.trimEnd('.')
-                    ?.takeIf(String::isNotBlank)
-                    ?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
-            }
-        }
-        Button(actions.power, enabled = state.powerEnabled, shape = CircleShape, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
-                Text(stringResource(state.powerLabel))
-            }
-        }
-        state.authUrl?.let { auth ->
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilledTonalButton(onClick = { actions.open(auth) }) { Text(stringResource(R.string.open_auth)) }
-                TextButton(onClick = { actions.copy(auth) }) { Text(stringResource(R.string.copy_auth)) }
             }
         }
     }

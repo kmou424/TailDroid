@@ -2,20 +2,23 @@ package moe.kmou424.taildroid.ui.screen.runtime
 
 import android.text.format.Formatter
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
-import moe.kmou424.taildroid.ui.component.EditRequest
 import moe.kmou424.taildroid.ui.component.SettingEntry
 import moe.kmou424.taildroid.ui.component.SettingSection
+import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
 import moe.kmou424.taildroid.ui.text
+import moe.kmou424.taildroid.ui.theme.HeroKind
 import moe.kmou424.taildroid.ui.theme.LocalUiMode
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.UiMode
@@ -23,15 +26,40 @@ import moe.kmou424.taildroid.ui.theme.UiMode
 data class RuntimeUiState(
     val runtime: RuntimeState,
     val expanded: Boolean = false,
-    val editing: Boolean = false,
+    val confirmInstall: Boolean = false,
 ) {
     val running get() = runtime.module?.daemonRunning == true
     val socket get() = runtime.module?.socketReady == true
     val available get() = runtime.module != null
     val version get() = runtime.module?.tailscaleVersion?.takeIf(String::isNotBlank)
     val pid get() = runtime.module?.daemonPid
-    val daemonLabel get() = if (running) R.string.daemon_running else R.string.stopped
+    val daemonLabel get() =
+        if (running) {
+            R.string.daemon_running
+        } else if (available) {
+            R.string.stopped
+        } else {
+            R.string.unknown
+        }
     val daemonTone get() = if (running) StatusTone.POSITIVE else StatusTone.NEUTRAL
+    internal val heroKind get() = if (running) HeroKind.Running else HeroKind.Offline
+    internal val daemonTitle get() =
+        if (running) {
+            R.string.daemon_is_running
+        } else if (available) {
+            R.string.daemon_down
+        } else {
+            R.string.daemon
+        }
+    internal val canInstallModule get() = runtime.installable && runtime.health in setOf(ModuleHealth.Missing, ModuleHealth.Mismatch)
+    internal val installLabel get() = if (runtime.health == ModuleHealth.Mismatch) R.string.update_module else R.string.install_module
+    internal val canManageDaemon get() = available && !runtime.busy && !runtime.refreshing
+
+    @Composable
+    internal fun daemonSubtitle(): String {
+        val socketLabel = stringResource(if (socket) R.string.socket_ready else R.string.socket_unavailable)
+        return listOfNotNull(version, pid?.let { stringResource(R.string.daemon_pid, it) }, socketLabel).joinToString(" · ")
+    }
 
     @Composable
     fun sessionTraffic(): String {
@@ -62,7 +90,6 @@ data class RuntimeUiState(
                             if (config.tunMode == "kernel") 0 else 1,
                         ) { actions.config(ConfigKey.TUN_MODE, if (it == 0) "kernel" else "userspace") },
                     )
-                    add(SettingEntry.Link(text(R.string.taildrop_folder), text(config.taildropDir), actions.editFolder))
                 }
             },
         )
@@ -107,8 +134,15 @@ data class RuntimeUiState(
         )
     }
 
-    fun folderRequest(actions: RuntimeActions) =
-        EditRequest(text(R.string.taildrop_folder), runtime.taildropDir) { actions.config(ConfigKey.TAILDROP_DIR, it) }
+    internal fun retainInstallRequest(requestedHealth: ModuleHealth?): ModuleHealth? =
+        requestedHealth?.takeIf { canInstallModule && it == runtime.health }
+
+    internal fun installIfEligible(
+        requestedHealth: ModuleHealth?,
+        install: () -> Unit,
+    ) {
+        if (retainInstallRequest(requestedHealth) != null && !runtime.busy) install()
+    }
 }
 
 data class RuntimeActions(
@@ -116,9 +150,11 @@ data class RuntimeActions(
     val restart: () -> Unit,
     val config: (ConfigKey, String) -> Unit,
     val check: () -> Unit,
+    val refresh: () -> Unit,
+    val install: () -> Unit,
     val toggleEnvironment: () -> Unit = {},
-    val editFolder: () -> Unit = {},
-    val dismissEdit: () -> Unit = {},
+    val askInstall: () -> Unit = {},
+    val dismissInstall: () -> Unit = {},
 )
 
 @Composable
@@ -127,19 +163,53 @@ fun RuntimeScreen(
     actions: RuntimeActions,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var editing by rememberSaveable { mutableStateOf(false) }
-    val renderState = state.copy(expanded = expanded, editing = editing)
+    var pendingInstallHealth by rememberSaveable { mutableStateOf<ModuleHealth?>(null) }
+    val requestedHealth = pendingInstallHealth
+    val validRequest = state.retainInstallRequest(requestedHealth)
+    if (requestedHealth != validRequest) {
+        SideEffect { if (pendingInstallHealth == requestedHealth) pendingInstallHealth = null }
+    }
+    val renderState = state.copy(expanded = expanded, confirmInstall = validRequest != null)
     val callbacks =
         actions.copy(
             toggleEnvironment = {
                 expanded = !expanded
                 if (expanded && state.available && state.runtime.doctor == null) actions.check()
             },
-            editFolder = { editing = true },
-            dismissEdit = { editing = false },
+            check = {
+                if (state.canManageDaemon) {
+                    expanded = true
+                    actions.check()
+                }
+            },
+            refresh = {
+                if (state.canManageDaemon) {
+                    actions.check()
+                } else if (!state.available && !state.runtime.busy && !state.runtime.refreshing) {
+                    actions.refresh()
+                }
+            },
+            askInstall = { if (state.canInstallModule && !state.runtime.busy) pendingInstallHealth = state.runtime.health },
+            dismissInstall = { pendingInstallHealth = null },
+            install = {
+                val request = pendingInstallHealth
+                pendingInstallHealth = null
+                state.installIfEligible(request, actions.install)
+            },
         )
     when (LocalUiMode.current) {
         UiMode.Miuix -> RuntimeMiuix(renderState, callbacks)
         UiMode.Material -> RuntimeMaterial(renderState, callbacks)
+    }
+}
+
+@Composable
+internal fun RuntimeInstallDialog(
+    state: RuntimeUiState,
+    actions: RuntimeActions,
+) {
+    if (state.confirmInstall) {
+        val title = stringResource(state.installLabel)
+        ConfirmDialog(title, stringResource(R.string.confirm_install), title, actions.dismissInstall, actions.install)
     }
 }

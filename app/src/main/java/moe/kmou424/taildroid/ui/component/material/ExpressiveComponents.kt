@@ -1,6 +1,7 @@
 package moe.kmou424.taildroid.ui.component.material
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,8 +33,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
@@ -81,6 +85,7 @@ fun SegmentedList(
 fun ExpressiveRow(
     index: Int,
     count: Int,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     leading: @Composable (() -> Unit)? = null,
     supporting: @Composable (() -> Unit)? = null,
@@ -91,7 +96,7 @@ fun ExpressiveRow(
     val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     if (onClick == null) {
         ListItem(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
             leadingContent = leading,
             supportingContent = supporting,
             trailingContent = trailing,
@@ -102,7 +107,7 @@ fun ExpressiveRow(
     } else {
         ListItem(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
             leadingContent = leading,
             supportingContent = supporting,
             trailingContent = trailing,
@@ -147,6 +152,45 @@ fun ExpressiveMenu(
                     expanded = false
                     change(index)
                 })
+            }
+        }
+    }
+}
+
+@Composable
+fun ExpressiveMenuRow(
+    title: String,
+    icon: ImageVector,
+    items: List<String>,
+    selected: Int,
+    change: (Int) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        ExpressiveRow(
+            0,
+            1,
+            onClick = { expanded = true },
+            leading = { Icon(icon, null) },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(items[selected])
+                    Icon(Icons.Rounded.UnfoldMore, null, Modifier.size(18.dp))
+                }
+            },
+        ) { Text(title) }
+        Box(Modifier.align(Alignment.BottomEnd)) {
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                items.forEachIndexed { index, label ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        trailingIcon = if (index == selected) ({ Icon(Icons.Filled.Check, null) }) else null,
+                        onClick = {
+                            expanded = false
+                            change(index)
+                        },
+                    )
+                }
             }
         }
     }

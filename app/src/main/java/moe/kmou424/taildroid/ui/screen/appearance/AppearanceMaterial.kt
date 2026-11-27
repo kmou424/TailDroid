@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,12 +29,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.material.ExpressiveMenu
+import moe.kmou424.taildroid.ui.component.material.ExpressiveMenuRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
-import moe.kmou424.taildroid.ui.component.material.ExpressiveSegments
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSwitch
-import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.material.TonalCard
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import moe.kmou424.taildroid.ui.theme.ColorMode
@@ -85,50 +84,45 @@ fun AppearanceMaterial(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.navigation_layout), color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                SegmentedList(2) { index ->
-                    if (index == 0) {
-                        ExpressiveRow(
-                            0,
-                            2,
-                            supporting = { Text(stringResource(R.string.floating_bottom_bar_hint)) },
-                            trailing = { ExpressiveSwitch(state.settings.floatingBottomBar, actions.floating) },
-                        ) {
-                            Text(stringResource(R.string.floating_bottom_bar))
-                        }
-                    } else {
-                        ExpressiveRow(
-                            1,
-                            2,
-                            leading = { Icon(Icons.Rounded.Translate, null) },
-                            trailing = {
-                                ExpressiveMenu(AppLanguage.entries.map { stringResource(it.label) }, state.settings.language.ordinal) {
-                                    actions.language(AppLanguage.entries[it])
-                                }
-                            },
-                        ) { Text(stringResource(R.string.app_language)) }
+                Text(stringResource(R.string.theme_section), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                ExpressiveMenuRow(
+                    stringResource(R.string.color_mode),
+                    Icons.Rounded.Palette,
+                    state.colorModes.map { stringResource(it) },
+                    state.settings.colorMode.ordinal,
+                ) {
+                    actions.color(ColorMode.entries[it])
+                }
+                Text(stringResource(R.string.accent_color), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                TonalCard {
+                    AccentSwatches(state, actions, colors.primary) {
+                        Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = Color.White)
                     }
                 }
             }
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.color_mode), color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                ExpressiveSegments(state.colorModes.map { stringResource(it) }, state.settings.colorMode.ordinal) {
-                    actions.color(ColorMode.entries[it])
+                Text(stringResource(R.string.navigation_layout), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                ExpressiveRow(
+                    0,
+                    1,
+                    supporting = { Text(stringResource(R.string.floating_bottom_bar_hint)) },
+                    trailing = { ExpressiveSwitch(state.settings.floatingBottomBar, actions.floating) },
+                ) {
+                    Text(stringResource(R.string.floating_bottom_bar))
                 }
             }
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.accent_color), color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                TonalCard {
-                    AccentSwatches(
-                        state,
-                        actions,
-                        colors.primary,
-                    ) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = Color.White) }
-                }
+                Text(stringResource(R.string.language_section), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                ExpressiveMenuRow(
+                    stringResource(R.string.app_language),
+                    Icons.Rounded.Translate,
+                    AppLanguage.entries.map { stringResource(it.label) },
+                    state.settings.language.ordinal,
+                ) { actions.language(AppLanguage.entries[it]) }
             }
         }
     }

@@ -17,6 +17,6 @@ fun NetworkAccessMaterial(
         back = actions.back,
         overlay = { if (state.editing) ExpressiveEditDialog(state.request(actions), actions.dismiss) },
     ) {
-        item { ExpressiveSettingsGroup(state.section(actions)) }
+        state.sections(actions).forEach { section -> item { ExpressiveSettingsGroup(section) } }
     }
 }

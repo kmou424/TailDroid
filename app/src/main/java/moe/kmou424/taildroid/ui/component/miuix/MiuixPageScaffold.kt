@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,10 +62,10 @@ fun MiuixPageScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     overlay: @Composable () -> Unit = {},
     itemSpacing: Dp = TaildroidDesignTokens.MiuixGutter,
+    listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     val scroll = MiuixScrollBehavior()
-    val list = rememberLazyListState()
     val backdrop = if (supportsMiuixGlass()) rememberLayerBackdrop() else null
     val extraBottom = LocalBottomOverlay.current
     val navBottom = if (LocalExternalBottomBar.current) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -78,7 +79,7 @@ fun MiuixPageScaffold(
                         title = title,
                         expandable = back == null,
                         progressiveBlur = true,
-                        isContentScrolled = list.canScrollBackward,
+                        isContentScrolled = listState.canScrollBackward,
                         scrollBehavior = scroll,
                         backdrop = backdrop,
                         style = LocalTaildroidGlass.current,
@@ -137,7 +138,7 @@ fun MiuixPageScaffold(
             val body: @Composable () -> Unit = {
                 val modifier = Modifier.fillMaxSize().scrollEndHaptic().overScrollVertical()
                 LazyColumn(
-                    state = list,
+                    state = listState,
                     modifier = if (refresh == null) modifier.nestedScroll(scroll.nestedScrollConnection) else modifier,
                     contentPadding = padding,
                     verticalArrangement = Arrangement.spacedBy(itemSpacing),

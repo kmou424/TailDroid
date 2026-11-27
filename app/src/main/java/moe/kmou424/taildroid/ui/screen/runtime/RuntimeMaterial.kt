@@ -2,35 +2,35 @@ package moe.kmou424.taildroid.ui.screen.runtime
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.material.ExpressiveEditDialog
+import moe.kmou424.taildroid.ui.component.PageAction
+import moe.kmou424.taildroid.ui.component.SemanticHero
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSettingsGroup
+import moe.kmou424.taildroid.ui.component.material.MaterialOverflowMenu
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
-import moe.kmou424.taildroid.ui.component.material.TonalCard
+import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.theme.StatusTone
+import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
+import moe.kmou424.taildroid.ui.theme.UiMode
 
 @Composable
 fun RuntimeMaterial(
@@ -40,35 +40,69 @@ fun RuntimeMaterial(
     ExpressiveScaffold(
         stringResource(R.string.runtime),
         back = actions.back,
-        overlay = { if (state.editing) ExpressiveEditDialog(state.folderRequest(actions), actions.dismissEdit) },
+        refreshing = state.runtime.busy || state.runtime.refreshing,
+        refresh = actions.refresh,
+        actions = {
+            MaterialOverflowMenu(
+                buildList {
+                    add(
+                        PageAction(
+                            stringResource(R.string.restart_daemon),
+                            Icons.Rounded.Refresh,
+                            state.canManageDaemon,
+                            run = actions.restart,
+                        ),
+                    )
+                    add(
+                        PageAction(
+                            stringResource(R.string.recheck_environment),
+                            Icons.Rounded.CheckCircle,
+                            state.canManageDaemon,
+                            run = actions.check,
+                        ),
+                    )
+                    if (state.canInstallModule) {
+                        add(
+                            PageAction(
+                                stringResource(state.installLabel),
+                                Icons.Rounded.Download,
+                                !state.runtime.busy,
+                                run = actions.askInstall,
+                            ),
+                        )
+                    }
+                },
+            )
+        },
+        overlay = { RuntimeInstallDialog(state, actions) },
     ) {
         item {
-            TonalCard(hero = true) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.Memory, null, Modifier.size(26.dp))
-                    Text(stringResource(R.string.daemon), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    StatusTagMaterial(stringResource(state.daemonLabel), state.daemonTone)
-                }
-                val socket = stringResource(if (state.socket) R.string.socket_ready else R.string.socket_unavailable)
-                val subtitle = listOfNotNull(state.version, state.pid?.let { stringResource(R.string.daemon_pid, it) }, socket)
-                Text(
-                    subtitle.joinToString(" · "),
-                    Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-                FilledTonalButton(
-                    actions.restart,
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    state.available && !state.runtime.busy,
-                    CircleShape,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
-                        Text(stringResource(R.string.restart_daemon))
-                    }
-                }
-            }
+            val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Material)
+            SemanticHero(
+                palette,
+                RoundedCornerShape(28.dp),
+                RoundedCornerShape(16.dp),
+                46.dp,
+                20.dp,
+                icon = { Icon(Icons.Rounded.Memory, null, tint = palette.icon) },
+                title = {
+                    Text(
+                        stringResource(state.daemonTitle),
+                        color = palette.foreground,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                tag = { StatusTagMaterial(stringResource(state.daemonLabel), state.daemonTone) },
+                subtitle = {
+                    Text(
+                        state.daemonSubtitle(),
+                        color = palette.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                },
+            )
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -104,17 +138,5 @@ fun RuntimeMaterial(
         }
         item { ExpressiveSettingsGroup(state.behavior(actions)) }
         item { ExpressiveSettingsGroup(state.environment(actions)) }
-        if (state.expanded) {
-            item {
-                FilledTonalButton(
-                    actions.check,
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    state.available && !state.runtime.busy,
-                    CircleShape,
-                ) {
-                    Text(stringResource(R.string.recheck))
-                }
-            }
-        }
     }
 }

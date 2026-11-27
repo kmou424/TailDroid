@@ -1,8 +1,8 @@
 package moe.kmou424.taildroid.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
-import moe.kmou424.taildroid.ui.screen.overview.runningStatusButtonColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -35,6 +35,8 @@ class TaildroidContrastTest {
                 assertAa("$label primary", colors.onPrimary, colors.primary)
                 assertAa("$label surface", colors.onSurface, colors.surface)
                 assertAa("$label primaryContainer", colors.onPrimaryContainer, colors.primaryContainer)
+                assertAa("$label active navigation slot", colors.onSecondaryContainer, colors.secondaryContainer)
+                assertAa("$label empty state summary", colors.onSurfaceVariant, colors.surfaceContainer)
                 if (mode == ColorMode.Amoled) {
                     assertEquals(Color.Black, colors.background)
                     assertEquals(Color.Black, colors.surface)
@@ -57,6 +59,7 @@ class TaildroidContrastTest {
             assertAa("Miuix $mode secondary", colors.onSecondaryVariant, colors.secondaryVariant)
             assertAa("Miuix $mode disabled secondary", colors.disabledOnSecondaryVariant, colors.disabledSecondaryVariant)
             assertAa("Miuix $mode card", colors.onSurfaceContainer, colors.surfaceContainer)
+            assertAa("Miuix $mode empty state summary", colors.onSurfaceVariantSummary, colors.surfaceContainer)
             assertNotEquals("Miuix $mode card and page", colors.surface, colors.surfaceContainer)
             if (mode == ColorMode.Light) {
                 assertTrue(luminance(colors.surfaceContainer.toArgb()) > luminance(colors.surface.toArgb()))
@@ -68,10 +71,35 @@ class TaildroidContrastTest {
     }
 
     @Test
-    fun miuixRunningStatusButtonMeetsWcagAaInLightAndDark() {
-        for (mode in listOf(ColorMode.Light, ColorMode.Dark)) {
-            val pair = runningStatusButtonColors(dark = mode == ColorMode.Dark)
-            assertAa("Miuix $mode running status button", pair.foreground, pair.background)
+    fun semanticBannersMeetWcagAaInLightDarkAndAmoled() {
+        for (mode in explicitModes) {
+            for (tone in listOf(StatusTone.WARNING, StatusTone.ERROR)) {
+                val banner = TaildroidDesignTokens.banner(tone, mode)
+                val label = "$tone banner $mode"
+                assertAa("$label title", banner.foreground, banner.background)
+                assertAa("$label summary and chevron", banner.summary, banner.background)
+                assertAa("$label icon", banner.foreground, banner.badge)
+            }
+        }
+    }
+
+    @Test
+    fun semanticHeroesMeetWcagAaInBothToolkitsAndAllPalettes() {
+        for (ui in UiMode.entries) {
+            for (mode in explicitModes) {
+                for (kind in HeroKind.entries) {
+                    val hero = TaildroidDesignTokens.hero(kind, mode, ui)
+                    val label = "$ui $mode $kind hero"
+                    for (step in 0..10) {
+                        val stop = lerp(hero.start, hero.end, step / 10f)
+                        assertAa("$label title ($step)", hero.foreground, stop)
+                        assertAa("$label summary ($step)", hero.summary, stop)
+                    }
+                    assertAa("$label medallion", hero.icon, hero.badge)
+                    assertAa("$label tonal action", hero.foreground, hero.badge)
+                    hero.action?.let { assertAa("$label primary action", it.foreground, it.background) }
+                }
+            }
         }
     }
 

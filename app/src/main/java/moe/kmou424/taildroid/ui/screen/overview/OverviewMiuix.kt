@@ -3,12 +3,13 @@ package moe.kmou424.taildroid.ui.screen.overview
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,36 +18,31 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
+import moe.kmou424.taildroid.ui.component.SemanticBanner
+import moe.kmou424.taildroid.ui.component.SemanticHero
+import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
-import moe.kmou424.taildroid.ui.component.miuix.supportsMiuixGlass
+import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.resolve
-import moe.kmou424.taildroid.ui.theme.ColorMode
-import moe.kmou424.taildroid.ui.theme.ContrastPair
-import moe.kmou424.taildroid.ui.theme.LocalTaildroidColorMode
-import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
-import moe.kmou424.taildroid.ui.theme.StatusTone
+import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
+import moe.kmou424.taildroid.ui.theme.UiMode
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -54,48 +50,38 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun OverviewMiuix(
     state: OverviewUiState,
     actions: OverviewActions,
-    confirm: Boolean,
 ) {
-    val install = stringResource(if (state.runtime.health == ModuleHealth.Mismatch) R.string.update_module else R.string.install_module)
     MiuixPageScaffold(
         title = stringResource(R.string.overview),
         refreshing = state.runtime.refreshing,
         refresh = actions.refresh,
         actions = {
-            val icon: @Composable () -> Unit = { Icon(MiuixTaildroidIcons.Palette, stringResource(R.string.appearance)) }
-            if (supportsMiuixGlass()) {
-                GlassIconButton(onClick = actions.appearance, content = icon)
-            } else {
-                val colors = MiuixTheme.colorScheme
-                IconButton(
-                    onClick = actions.appearance,
-                    backgroundColor = colors.onSurface.copy(alpha = 0.07f),
-                    cornerRadius = 24.dp,
-                    minWidth = 48.dp,
-                    minHeight = 48.dp,
-                    content = icon,
-                )
-            }
-        },
-        overlay = {
-            if (confirm) ConfirmDialog(install, stringResource(R.string.confirm_install), install, actions.dismissInstall, actions.install)
+            MiuixPageIconButton(MiuixTaildroidIcons.Palette, stringResource(R.string.appearance), actions.appearance)
         },
     ) {
-        state.healthMessage?.let { message ->
+        state.alert?.let { alert ->
             item {
-                Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusTagMiuix(stringResource(R.string.module_health), StatusTone.WARNING)
-                        Text(message.resolve(), style = MiuixTheme.textStyles.body2)
-                        if (!state.runtime.installable && state.runtime.health == ModuleHealth.Missing) {
-                            Text(stringResource(R.string.module_unbundled))
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (state.canInstall) TextButton(install, actions.askInstall, enabled = !state.runtime.busy)
-                            TextButton(stringResource(R.string.runtime), actions.runtime)
-                        }
-                    }
-                }
+                val palette = TaildroidDesignTokens.banner(alert.tone, resolvedColorMode())
+                SemanticBanner(
+                    palette,
+                    RoundedCornerShape(18.dp),
+                    CircleShape,
+                    actions.runtime,
+                    icon = { Icon(MiuixTaildroidIcons.Shield, null, tint = palette.foreground) },
+                    title = {
+                        Text(stringResource(alert.title), color = palette.foreground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    },
+                    summary = {
+                        Text(
+                            stringResource(alert.summary),
+                            color = palette.summary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    chevron = { Icon(MiuixIcons.ChevronForward, null, Modifier.size(18.dp), tint = palette.summary) },
+                )
             }
         }
         item { StatusCardMiuix(state, actions) }
@@ -190,84 +176,66 @@ private fun StatusCardMiuix(
     state: OverviewUiState,
     actions: OverviewActions,
 ) {
-    val running = state.backend == "Running"
-    val dark = LocalTaildroidDarkTheme.current
-    val amoled = LocalTaildroidColorMode.current == ColorMode.Amoled
-    val colors = MiuixTheme.colorScheme
-    val container =
-        when {
-            !running -> colors.surfaceContainer
-            amoled -> Color(0xFF132C1D)
-            dark -> Color(0xFF1A3825)
-            else -> Color(0xFFDFFAE4)
+    val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Miuix)
+    val icon =
+        when (state.connection) {
+            ConnectionState.Running -> MiuixTaildroidIcons.CheckCircle
+            ConnectionState.NeedsLogin -> MiuixTaildroidIcons.Lock
+            ConnectionState.Connecting -> MiuixTaildroidIcons.Bolt
+            ConnectionState.Stopped -> MiuixTaildroidIcons.Power
+            ConnectionState.DaemonDown -> MiuixTaildroidIcons.CloudOff
+            ConnectionState.Unknown -> MiuixTaildroidIcons.Info
         }
-    val foreground = if (running) Color(if (dark) 0xFFD7F9E2 else 0xFF0F3D20) else colors.onSurfaceContainer
-    val summary = if (running) Color(if (dark) 0xFF8DD1A6 else 0xFF2D6641) else colors.onSurfaceVariantSummary
     val buttonColors = ButtonDefaults.buttonColorsPrimary()
-    val powerColors =
-        if (running) {
-            val pair = runningStatusButtonColors(dark)
-            buttonColors.copy(color = Color(pair.background), contentColor = Color(pair.foreground))
-        } else {
-            buttonColors
-        }
-    Card(
-        Modifier.fillMaxWidth(),
-        insideMargin = PaddingValues(18.dp),
-        cornerRadius = 20.dp,
-        colors = CardDefaults.defaultColors(color = container),
+    SemanticHero(
+        palette,
+        RoundedCornerShape(20.dp),
+        CircleShape,
+        44.dp,
+        18.dp,
+        icon = { Icon(icon, null, tint = palette.icon) },
+        title = {
+            Text(stringResource(state.title), color = palette.foreground, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        },
+        tag = { StatusTagMiuix(state.path.label.resolve(), state.path.tone) },
+        subtitle = {
+            Text(
+                state.metadata ?: stringResource(state.fallbackSubtitle),
+                color = palette.summary,
+                style = MiuixTheme.textStyles.body2,
+                fontFamily = if (state.metadata != null) FontFamily.Monospace else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val icon =
-                    when {
-                        running -> MiuixTaildroidIcons.CheckCircle
-                        state.needsLogin -> MiuixIcons.Lock
-                        else -> MiuixTaildroidIcons.CloudOff
-                    }
-                Icon(icon, null, Modifier.size(30.dp), tint = foreground)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            stringResource(state.title),
-                            Modifier.weight(1f),
-                            color = foreground,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        StatusTagMiuix(state.path.label.resolve(), state.path.tone)
-                    }
-                    state.self?.dnsName?.trimEnd('.')?.takeIf(String::isNotBlank)?.let {
-                        Text(it, color = summary, style = MiuixTheme.textStyles.body2, fontFamily = FontFamily.Monospace)
-                    }
-                }
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
-                actions.power,
-                Modifier.fillMaxWidth(),
-                enabled = state.powerEnabled,
+                { state.performHeroAction(actions) },
+                Modifier.weight(1f),
+                enabled = state.heroActionEnabled,
                 cornerRadius = 16.dp,
-                minHeight = 46.dp,
-                colors = powerColors,
+                minHeight = 48.dp,
+                colors =
+                    palette.action?.let { buttonColors.copy(color = Color(it.background), contentColor = Color(it.foreground)) }
+                        ?: buttonColors,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(MiuixTaildroidIcons.Power, null, Modifier.size(18.dp))
-                    Text(stringResource(state.powerLabel))
+                    if (state.heroAction == HeroAction.Power) Icon(MiuixTaildroidIcons.Power, null, Modifier.size(18.dp))
+                    Text(stringResource(state.heroActionLabel))
                 }
             }
             state.authUrl?.let { auth ->
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(stringResource(R.string.open_auth), { actions.open(auth) })
-                    TextButton(stringResource(R.string.copy_auth), { actions.copy(auth) })
+                IconButton(
+                    onClick = { actions.copy(auth) },
+                    backgroundColor = palette.badge,
+                    cornerRadius = 16.dp,
+                    minWidth = 48.dp,
+                    minHeight = 48.dp,
+                ) {
+                    Icon(MiuixTaildroidIcons.Copy, stringResource(R.string.copy_auth), Modifier.size(18.dp), tint = palette.foreground)
                 }
             }
         }
     }
 }
-
-internal fun runningStatusButtonColors(dark: Boolean): ContrastPair =
-    if (dark) {
-        ContrastPair(foreground = 0xFF072110.toInt(), background = 0xFF4ADE80.toInt())
-    } else {
-        ContrastPair(foreground = 0xFFFFFFFF.toInt(), background = 0xFF148040.toInt())
-    }
