@@ -27,12 +27,14 @@ All runtime components (`module/`, `tailscaled/`, and `app/`) bind to one immuta
     - `TUN_NAME` (default `tailscale0`)
     - `PORT` (default `41641`, `0` for random)
     - `TAILDROP_DIR` (default `/sdcard/Download/Taildrop`)
+    - `TAILDROP_AUTO_RECEIVE` (`true` | `false`, default `true`) — enables event-driven zero-polling Taildrop reception via `tailscale file get --loop --conflict=rename` (`AwaitWaitingFiles`) while `tailscaled` is running
     - `VERBOSE` (`0`..`2`, default `0`)
     - `EXTRA_DAEMON_FLAGS` (optional validated flags)
     - Reserved Wake Enhancer seam: `WAKE_MODE` (`off`, reserved for follow-up proposal)
   - `state/tailscaled.state` — persistent Tailscale node identity/state (survives module upgrades)
   - `run/tailscaled.sock` — canonical LocalAPI Unix domain socket
   - `run/tailscaled.pid` — active daemon PID
+  - `run/taildrop-receiver.pid` — active event-driven `tailscale file get --loop` PID (when `TAILDROP_AUTO_RECEIVE=true`)
   - `run/daemon.wanted` — desired state (`running` | `stopped` | reserved `wake-standby`)
   - `run/tailscaled.log` (+ `.bak` on restart) and `run/service.log`
 
@@ -46,9 +48,9 @@ All runtime components (`module/`, `tailscaled/`, and `app/`) bind to one immuta
 - **`taildroid-ctl`**:
   - Deterministic POSIX `/system/bin/sh` CLI invoked by `service.sh`, `inotifyd`, and the Companion app (`libsu`):
     - `start` / `stop` / `restart` — manages `tailscaled` with exact PID verification (matching `/proc/$pid/comm` against `tailscaled`, never `pgrep -f`), graceful `SIGTERM` -> bounded wait -> `SIGKILL` fallback, log rotation, `daemon.wanted` recording, and atomic `module.prop` `description=` status update (`[Running]` / `[Stopped]` with zero background polling; finer-grained live `BackendState`/IP updates via an edge-triggered `tailscaled` patch are scheduled for the follow-up Wake Enhancer proposal).
-    - `status --json` — emits a compact machine-readable JSON snapshot (`moduleVersion`, `moduleVersionCode`, `daemonRunning`, `daemonPid`, `daemonWanted`, `socketReady`, `tailscaleVersion`, `wakeMode`, `config`) so the Companion app reads module health in one root call.
-    - `config get` / `config set <KEY> <VALUE>` — validated atomic read/write of `/data/adb/taildroid/runtime.conf` (`tmp` + `mv`).
-    - `taildrop receive [--once | --watch]` — on-demand Taildrop file pull via `tailscale --socket=... file get`, triggered only when the user opens Taildrop or enables an active receive session.
+    - `status --json` — emits a compact machine-readable JSON snapshot (`moduleVersion`, `moduleVersionCode`, `daemonRunning`, `daemonPid`, `daemonWanted`, `socketReady`, `taildropAutoReceiveRunning`, `tailscaleVersion`, `wakeMode`, `config`) so the Companion app reads module health in one root call.
+    - `config get` / `config set <KEY> <VALUE>` — validated atomic read/write of `/data/adb/taildroid/runtime.conf` (`tmp` + `mv`); changing `TAILDROP_AUTO_RECEIVE` or `TAILDROP_DIR` reconciles the event-driven Taildrop receiver immediately without restarting `tailscaled`.
+    - `taildrop receive [--once]` — on-demand manual Taildrop pull via `tailscale --socket=... file get --conflict=rename "$TAILDROP_DIR"`.
     - `logs <daemon|service> [--lines N]` — bounded log tailing.
     - `doctor --json` — checks root manager, `/dev/net/tun`, `ip`/`iptables`/`ip6tables`, binary executable bit, socket availability, and `CONFIG_WIREGUARD` presence (informational readiness check for future Wake Enhancer).
 

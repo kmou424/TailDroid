@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>TailDroid — Native Dual-Theme Interactive Prototype</title>
+<title>TailDroid — Pure Miuix (HyperOS) &amp; Material 3 Expressive Prototype</title>
 <style>
   :root {
     --font-sans: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Roboto", "Noto Sans CJK SC", sans-serif;
@@ -65,7 +65,7 @@
   /* Phone Frame */
   .phone {
     width: 392px;
-    height: 828px;
+    height: 836px;
     border-radius: 44px;
     border: 8px solid #222733;
     box-shadow: 0 28px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
@@ -73,7 +73,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    transition: background .25s ease, color .25s ease;
+    transition: background .22s ease, color .22s ease;
   }
   .status-bar {
     height: 36px;
@@ -94,22 +94,18 @@
     flex-shrink: 0;
     z-index: 10;
   }
-  .topbar-back {
-    width: 36px; height: 36px; border-radius: 999px; border: none; cursor: pointer;
-    display: grid; place-items: center; font-size: 16px;
-    background: var(--chip-bg); color: var(--fg);
-  }
-  .topbar-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; flex: 1; }
-  .topbar-title.sub { font-size: 20px; font-weight: 650; }
-  .topbar-action {
+  .topbar-back, .topbar-action {
     width: 38px; height: 38px; border-radius: 999px; border: none; cursor: pointer;
     display: grid; place-items: center;
-    background: var(--chip-bg); color: var(--fg);
+    background: var(--icon-btn-bg); color: var(--fg);
   }
+  .topbar-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; flex: 1; }
+  .phone[data-mode="material"] .topbar-title { font-size: 30px; font-weight: 600; letter-spacing: -0.025em; }
+  .topbar-title.sub { font-size: 20px; font-weight: 650; }
   .scroll-area {
     flex: 1;
     overflow-y: auto;
-    padding: 4px var(--gutter) 110px;
+    padding: 4px var(--gutter) 112px;
     display: flex;
     flex-direction: column;
     gap: var(--section-gap);
@@ -117,115 +113,156 @@
   .scroll-area.docked { padding-bottom: 24px; }
   .scroll-area::-webkit-scrollbar { display: none; }
 
-  /* Theme Variables */
+  /* Theme Variables: Pure Miuix (HyperOS) */
   .phone[data-mode="miuix"][data-theme="light"] {
-    --bg: #f6f6f7; --card: #ffffff; --card-alt: #f0f2f7; --fg: #111318; --fg-sub: #666c7a;
-    --primary: #3b5bdb; --on-primary: #ffffff; --primary-tint: rgba(59,91,219,0.12);
-    --hero-bg: #ffffff; --hero-fg: #111318; --hero-sub: #596275; --hero-border: rgba(17,19,24,0.06);
-    --chip-bg: #eceff5; --divider: rgba(17,19,24,0.06);
-    --pos-bg: #d8f5e2; --pos-fg: #0e4f28; --info-bg: #dce8ff; --info-fg: #174ea6; --neu-bg: #eceff4; --neu-fg: #334155;
-    --gutter: 14px; --section-gap: 14px; --card-radius: 18px; --hero-radius: 20px; --row-radius: 18px;
-    --dock-bg: rgba(255,255,255,0.82); --dock-border: rgba(255,255,255,0.75); --dock-shadow: 0 10px 30px rgba(15,23,42,0.12);
-    --dock-pill: rgba(59,91,219,0.14); --dock-active: #3b5bdb;
+    --bg: #f7f7f7; --card: #ffffff; --card-alt: #ebebee; --fg: #111318; --fg-sub: #6b7280;
+    --primary: #3482ff; --on-primary: #ffffff; --primary-tint: rgba(52,130,255,0.12);
+    --status-card-bg: #dffae4; --status-card-fg: #0f3d20; --status-card-sub: #2d6641; --status-accent: #168a45;
+    --icon-btn-bg: rgba(17,19,24,0.05); --chip-bg: rgba(15,61,32,0.08); --divider: rgba(17,19,24,0.08);
+    --pos-bg: #c7f2d2; --pos-fg: #0e4f28; --info-bg: #dce8ff; --info-fg: #174ea6; --neu-bg: #eceff4; --neu-fg: #334155;
+    --gutter: 12px; --section-gap: 12px; --card-radius: 18px; --hero-radius: 20px;
+    --dock-bg: rgba(255,255,255,0.84); --dock-border: rgba(255,255,255,0.80); --dock-shadow: 0 10px 30px rgba(15,23,42,0.12);
+    --dock-pill: rgba(52,130,255,0.13); --dock-active: #3482ff;
+    --miuix-tab-well: #ececef; --miuix-tab-active: #ffffff; --miuix-switch-off: #e2e4e8;
+    --miuix-nav-fg: #111318;
   }
   .phone[data-mode="miuix"][data-theme="dark"] {
-    --bg: #111216; --card: #1d1f26; --card-alt: #252833; --fg: #f1f3f8; --fg-sub: #959cad;
-    --primary: #6b8cff; --on-primary: #0b1433; --primary-tint: rgba(107,140,255,0.18);
-    --hero-bg: #1d1f26; --hero-fg: #f1f3f8; --hero-sub: #9ea6b8; --hero-border: rgba(255,255,255,0.06);
-    --chip-bg: #292d38; --divider: rgba(255,255,255,0.07);
+    --bg: #111216; --card: #1d1f26; --card-alt: #282b34; --fg: #f1f3f8; --fg-sub: #959cad;
+    --primary: #5796ff; --on-primary: #071936; --primary-tint: rgba(87,150,255,0.18);
+    --status-card-bg: #1a3825; --status-card-fg: #d7f9e2; --status-card-sub: #8dd1a6; --status-accent: #4ade80;
+    --icon-btn-bg: rgba(255,255,255,0.08); --chip-bg: rgba(255,255,255,0.10); --divider: rgba(255,255,255,0.09);
     --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #23262c; --neu-fg: #dce1ea;
-    --gutter: 14px; --section-gap: 14px; --card-radius: 18px; --hero-radius: 20px; --row-radius: 18px;
-    --dock-bg: rgba(34,37,46,0.82); --dock-border: rgba(255,255,255,0.10); --dock-shadow: 0 12px 32px rgba(0,0,0,0.45);
-    --dock-pill: rgba(107,140,255,0.22); --dock-active: #8aa7ff;
+    --gutter: 12px; --section-gap: 12px; --card-radius: 18px; --hero-radius: 20px;
+    --dock-bg: rgba(34,37,46,0.84); --dock-border: rgba(255,255,255,0.10); --dock-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    --dock-pill: rgba(87,150,255,0.22); --dock-active: #7fb0ff;
+    --miuix-tab-well: #1d1f26; --miuix-tab-active: #313542; --miuix-switch-off: #353844;
+    --miuix-nav-fg: #f1f3f8;
   }
   .phone[data-mode="miuix"][data-theme="amoled"] {
-    --bg: #000000; --card: #14151a; --card-alt: #1c1e26; --fg: #f4f6fa; --fg-sub: #8e96a8;
-    --primary: #6b8cff; --on-primary: #0b1433; --primary-tint: rgba(107,140,255,0.18);
-    --hero-bg: #14151a; --hero-fg: #f4f6fa; --hero-sub: #969fb2; --hero-border: rgba(255,255,255,0.08);
-    --chip-bg: #21242e; --divider: rgba(255,255,255,0.07);
+    --bg: #000000; --card: #14151a; --card-alt: #1f212a; --fg: #f4f6fa; --fg-sub: #8e96a8;
+    --primary: #5796ff; --on-primary: #071936; --primary-tint: rgba(87,150,255,0.18);
+    --status-card-bg: #132c1d; --status-card-fg: #d7f9e2; --status-card-sub: #87c9a0; --status-accent: #4ade80;
+    --icon-btn-bg: rgba(255,255,255,0.09); --chip-bg: rgba(255,255,255,0.10); --divider: rgba(255,255,255,0.10);
     --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #1f2228; --neu-fg: #dce1ea;
-    --gutter: 14px; --section-gap: 14px; --card-radius: 18px; --hero-radius: 20px; --row-radius: 18px;
+    --gutter: 12px; --section-gap: 12px; --card-radius: 18px; --hero-radius: 20px;
     --dock-bg: rgba(24,26,33,0.86); --dock-border: rgba(255,255,255,0.12); --dock-shadow: 0 12px 32px rgba(0,0,0,0.65);
-    --dock-pill: rgba(107,140,255,0.22); --dock-active: #8aa7ff;
+    --dock-pill: rgba(87,150,255,0.22); --dock-active: #7fb0ff;
+    --miuix-tab-well: #14151a; --miuix-tab-active: #272a34; --miuix-switch-off: #2c2f3a;
+    --miuix-nav-fg: #f4f6fa;
   }
+
+  /* Theme Variables: Pure Material 3 Expressive */
   .phone[data-mode="material"][data-theme="light"] {
-    --bg: #f9f9ff; --card: #eef1fa; --card-alt: #e4e8f6; --fg: #191b23; --fg-sub: #575d6d;
-    --primary: #3b5bdb; --on-primary: #ffffff; --primary-tint: #dde3ff;
-    --hero-bg: #dde3ff; --hero-fg: #0b1d63; --hero-sub: #304282; --hero-border: transparent;
-    --chip-bg: rgba(255,255,255,0.68); --divider: transparent;
+    --bg: #faf9ff; --card: #eef0fa; --card-alt: #e3e6f5; --fg: #191b23; --fg-sub: #575d6d;
+    --primary: #3b5bdb; --on-primary: #ffffff; --primary-tint: #dce2ff;
+    --status-card-bg: #dce2ff; --status-card-fg: #0b1d63; --status-card-sub: #304282; --status-accent: #2c4cc9;
+    --icon-btn-bg: #eceef9; --chip-bg: rgba(255,255,255,0.70); --divider: transparent;
     --pos-bg: #d8f5e2; --pos-fg: #0e4f28; --info-bg: #dce8ff; --info-fg: #174ea6; --neu-bg: #eceff4; --neu-fg: #334155;
-    --gutter: 16px; --section-gap: 16px; --card-radius: 20px; --hero-radius: 28px; --row-radius: 20px;
-    --dock-bg: #eef1fa; --dock-border: rgba(59,91,219,0.08); --dock-shadow: 0 6px 20px rgba(25,27,35,0.14);
+    --gutter: 16px; --section-gap: 14px; --card-radius: 20px; --hero-radius: 28px;
+    --dock-bg: #eceef9; --dock-border: rgba(59,91,219,0.08); --dock-shadow: 0 6px 22px rgba(25,27,35,0.14);
     --dock-pill: #d3dcff; --dock-active: #1c3aa9;
+    --m3-switch-track-off: #e3e6f5; --m3-switch-outline: #747889;
   }
   .phone[data-mode="material"][data-theme="dark"] {
-    --bg: #11131a; --card: #1d2029; --card-alt: #272b37; --fg: #e4e6f0; --fg-sub: #9ea4b7;
+    --bg: #11131a; --card: #1d202a; --card-alt: #272b38; --fg: #e4e6f0; --fg-sub: #9ea4b7;
     --primary: #b5c4ff; --on-primary: #102678; --primary-tint: #25387a;
-    --hero-bg: #23346e; --hero-fg: #e2e8ff; --hero-sub: #b9c7f8; --hero-border: transparent;
-    --chip-bg: rgba(17,19,26,0.36); --divider: transparent;
+    --status-card-bg: #23346e; --status-card-fg: #e2e8ff; --status-card-sub: #b9c7f8; --status-accent: #b5c4ff;
+    --icon-btn-bg: #222634; --chip-bg: rgba(17,19,26,0.36); --divider: transparent;
     --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #23262c; --neu-fg: #dce1ea;
-    --gutter: 16px; --section-gap: 16px; --card-radius: 20px; --hero-radius: 28px; --row-radius: 20px;
+    --gutter: 16px; --section-gap: 14px; --card-radius: 20px; --hero-radius: 28px;
     --dock-bg: #252936; --dock-border: rgba(255,255,255,0.06); --dock-shadow: 0 8px 24px rgba(0,0,0,0.45);
     --dock-pill: #344788; --dock-active: #dce3ff;
+    --m3-switch-track-off: #272b38; --m3-switch-outline: #8d92a6;
   }
   .phone[data-mode="material"][data-theme="amoled"] {
     --bg: #000000; --card: #161820; --card-alt: #20232e; --fg: #e8eaf4; --fg-sub: #969cb0;
     --primary: #b5c4ff; --on-primary: #102678; --primary-tint: #223269;
-    --hero-bg: #1d2b5b; --hero-fg: #e2e8ff; --hero-sub: #b4c2f5; --hero-border: transparent;
-    --chip-bg: rgba(0,0,0,0.34); --divider: transparent;
+    --status-card-bg: #1d2b5b; --status-card-fg: #e2e8ff; --status-card-sub: #b4c2f5; --status-accent: #b5c4ff;
+    --icon-btn-bg: #1d202b; --chip-bg: rgba(0,0,0,0.34); --divider: transparent;
     --pos-bg: #143524; --pos-fg: #a6f4c5; --info-bg: #172c4d; --info-fg: #a8c7fa; --neu-bg: #1f2228; --neu-fg: #dce1ea;
-    --gutter: 16px; --section-gap: 16px; --card-radius: 20px; --hero-radius: 28px; --row-radius: 20px;
+    --gutter: 16px; --section-gap: 14px; --card-radius: 20px; --hero-radius: 28px;
     --dock-bg: #1d202b; --dock-border: rgba(255,255,255,0.08); --dock-shadow: 0 8px 24px rgba(0,0,0,0.65);
     --dock-pill: #314380; --dock-active: #dce3ff;
+    --m3-switch-track-off: #20232e; --m3-switch-outline: #858a9e;
   }
   .phone { background: var(--bg); color: var(--fg); }
 
-  /* Cards & Lists */
+  svg.ic { width: 22px; height: 22px; flex-shrink: 0; display: block; }
+  svg.ic-sm { width: 18px; height: 18px; flex-shrink: 0; display: block; }
+  svg.ic-lg { width: 26px; height: 26px; flex-shrink: 0; display: block; }
+
   .section-label {
-    font-size: 12px; font-weight: 650; color: var(--fg-sub);
-    padding: 4px 6px 0; letter-spacing: 0.01em;
+    font-size: 12.5px; font-weight: 600; color: var(--fg-sub);
+    padding: 4px 10px 0; letter-spacing: 0.01em;
   }
-  .hero-card {
-    background: var(--hero-bg);
-    color: var(--hero-fg);
-    border: 1px solid var(--hero-border);
+  .phone[data-mode="material"] .section-label { font-size: 13px; color: var(--primary); padding: 4px 6px 0; }
+
+  /* Card 1: Status Card (Miuix HyperOS card vs M3 Expressive tonal surface) */
+  .status-card {
+    background: var(--status-card-bg);
+    color: var(--status-card-fg);
     border-radius: var(--hero-radius);
-    padding: 20px;
+    padding: 18px 20px;
     display: flex;
     flex-direction: column;
     gap: 14px;
   }
+  .phone[data-mode="material"] .status-card { padding: 20px 22px; gap: 16px; }
+  .status-head { display: flex; align-items: flex-start; gap: 12px; }
+  .phone[data-mode="miuix"] .status-icon-wrap {
+    width: 30px; height: 30px; display: grid; place-items: center; flex-shrink: 0;
+    color: var(--status-accent); margin-top: 2px;
+  }
+  .phone[data-mode="material"] .status-icon-wrap {
+    width: 46px; height: 46px; border-radius: 16px;
+    display: grid; place-items: center; flex-shrink: 0;
+    background: var(--chip-bg); color: var(--status-accent);
+  }
+  .status-title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .phone[data-mode="material"] .status-title { font-size: 24px; font-weight: 650; }
+  .status-sub { font-size: 13px; color: var(--status-card-sub); font-family: var(--font-mono); margin-top: 3px; }
   .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .pill {
-    display: inline-flex; align-items: center; gap: 6px;
+    display: inline-flex; align-items: center; gap: 5px;
     padding: 4px 10px; border-radius: 999px;
-    font-size: 11.5px; font-weight: 650;
+    font-size: 11.5px; font-weight: 650; flex-shrink: 0;
   }
   .pill.pos { background: var(--pos-bg); color: var(--pos-fg); }
   .pill.info { background: var(--info-bg); color: var(--info-fg); }
   .pill.neu { background: var(--neu-bg); color: var(--neu-fg); }
-  .dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; }
-  .hero-title { font-size: 24px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; }
-  .hero-sub { font-size: 13px; color: var(--hero-sub); font-family: var(--font-mono); margin-top: 2px; }
-  .ip-row { display: flex; flex-wrap: wrap; gap: 8px; }
-  .ip-chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 6px 11px; border-radius: 999px;
-    background: var(--chip-bg); color: var(--hero-fg);
-    font-family: var(--font-mono); font-size: 12px; font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
+  .dot { width: 6.5px; height: 6.5px; border-radius: 999px; background: currentColor; }
+
+  /* Buttons: Miuix 16dp rounded rectangle vs Material 3 full stadium pill */
   .cta-btn {
-    border: none; border-radius: 999px; height: 46px; padding: 0 20px;
+    border: none; height: 46px; padding: 0 18px;
     background: var(--primary); color: var(--on-primary);
     font: inherit; font-size: 14px; font-weight: 650;
     cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   }
+  .phone[data-mode="miuix"] .cta-btn { border-radius: 16px; }
+  .phone[data-mode="miuix"] .status-card .cta-btn { background: var(--status-accent); color: #ffffff; }
+  .phone[data-mode="miuix"][data-theme="dark"] .status-card .cta-btn,
+  .phone[data-mode="miuix"][data-theme="amoled"] .status-card .cta-btn { color: #072110; }
+  .phone[data-mode="material"] .cta-btn { border-radius: 999px; height: 48px; }
   .cta-btn.tonal { background: var(--primary-tint); color: var(--primary); }
-  .cta-row { display: flex; gap: 10px; }
-  .cta-row .cta-btn { flex: 1; }
 
-  /* Native Grouped List (Miuix Card vs M3 Expressive Segmented List) */
+  /* Miuix Info Card (Native stacked icon + title/value rows inside Card(insideMargin = 16dp)) */
+  .miuix-info-card {
+    background: var(--card);
+    border-radius: var(--card-radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .miuix-info-row {
+    display: flex; align-items: flex-start; gap: 14px; cursor: pointer;
+  }
+  .miuix-info-row .mi-ic { color: var(--fg); opacity: 0.82; margin-top: 2px; }
+  .miuix-info-row .mi-k { font-size: 14.5px; font-weight: 600; color: var(--fg); line-height: 1.25; }
+  .miuix-info-row .mi-v { font-size: 13px; color: var(--fg-sub); margin-top: 3px; line-height: 1.35; }
+
+  /* Grouped List: Miuix Card vs Material 3 Expressive Segmented List */
   .group { display: flex; flex-direction: column; }
   .phone[data-mode="miuix"] .group {
     background: var(--card);
@@ -235,67 +272,109 @@
   .phone[data-mode="material"] .group { gap: 2px; }
 
   .list-row {
-    display: flex; align-items: center; gap: 12px;
+    display: flex; align-items: center; gap: 14px;
     padding: 14px 16px;
     background: var(--card);
     cursor: pointer;
     position: relative;
   }
   .phone[data-mode="miuix"] .list-row + .list-row::before {
-    content: ""; position: absolute; top: 0; left: 60px; right: 16px; height: 1px; background: var(--divider);
+    content: ""; position: absolute; top: 0; left: 52px; right: 16px; height: 1px; background: var(--divider);
   }
-  .phone[data-mode="material"] .list-row { border-radius: 4px; }
+  .phone[data-mode="material"] .list-row { border-radius: 4px; padding: 14px 16px; }
   .phone[data-mode="material"] .list-row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
   .phone[data-mode="material"] .list-row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
 
-  .icon-badge {
-    width: 36px; height: 36px; flex-shrink: 0;
-    display: grid; place-items: center;
-    background: var(--primary-tint); color: var(--primary);
-    font-size: 16px; font-weight: 700;
-  }
-  .phone[data-mode="miuix"] .icon-badge { width: 32px; height: 32px; border-radius: 999px; }
-  .phone[data-mode="material"] .icon-badge { border-radius: 12px; }
+  .row-ic { color: var(--fg); opacity: 0.82; display: grid; place-items: center; flex-shrink: 0; }
+  .phone[data-mode="material"] .row-ic { color: var(--fg-sub); opacity: 1; }
   .row-text { flex: 1; min-width: 0; }
-  .row-title { font-size: 14.5px; font-weight: 600; line-height: 1.25; }
+  .row-title { font-size: 15px; font-weight: 560; line-height: 1.28; }
+  .phone[data-mode="miuix"] .row-title { font-weight: 600; font-size: 14.5px; }
   .row-sub { font-size: 12.5px; color: var(--fg-sub); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-  .row-val { font-size: 12.5px; color: var(--fg-sub); font-weight: 550; }
-  .chev { color: var(--fg-sub); opacity: 0.7; font-size: 15px; }
+  .row-val { font-size: 12.5px; color: var(--fg-sub); font-weight: 500; flex-shrink: 0; }
+  .chev { color: var(--fg-sub); opacity: 0.65; display: grid; place-items: center; flex-shrink: 0; }
 
-  /* Switch */
+  /* Switch: Pure HyperOS Miuix Switch vs Pure Material 3 Switch */
   .switch {
-    width: 46px; height: 28px; border-radius: 999px;
-    background: var(--chip-bg); position: relative; transition: background .2s ease; flex-shrink: 0;
+    position: relative; transition: all .2s ease; flex-shrink: 0; border-radius: 999px;
   }
-  .switch.on { background: var(--primary); }
-  .switch::after {
+  .phone[data-mode="miuix"] .switch {
+    width: 48px; height: 28px; background: var(--miuix-switch-off);
+  }
+  .phone[data-mode="miuix"] .switch.on { background: var(--primary); }
+  .phone[data-mode="miuix"] .switch::after {
     content: ""; width: 22px; height: 22px; border-radius: 999px;
-    background: #fff; position: absolute; top: 3px; left: 3px;
-    transition: transform .2s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.22);
+    background: #ffffff; position: absolute; top: 3px; left: 3px;
+    transition: transform .2s ease;
   }
-  .switch.on::after { transform: translateX(18px); }
+  .phone[data-mode="miuix"] .switch.on::after { transform: translateX(20px); }
 
-  /* Search & Filter */
+  .phone[data-mode="material"] .switch {
+    width: 52px; height: 32px;
+    background: var(--m3-switch-track-off);
+    border: 2px solid var(--m3-switch-outline);
+  }
+  .phone[data-mode="material"] .switch.on {
+    background: var(--primary);
+    border-color: var(--primary);
+  }
+  .phone[data-mode="material"] .switch::after {
+    content: ""; width: 16px; height: 16px; border-radius: 999px;
+    background: var(--m3-switch-outline);
+    position: absolute; top: 6px; left: 6px;
+    transition: all .2s ease;
+  }
+  .phone[data-mode="material"] .switch.on::after {
+    content: "✓"; width: 24px; height: 24px; top: 2px; left: 22px;
+    background: var(--on-primary); color: var(--primary);
+    display: grid; place-items: center; font-size: 13px; font-weight: 800;
+  }
+
+  /* Search Bar: HyperOS recessed bar vs Material 3 SearchBar */
   .search-box {
-    background: var(--card); border-radius: 999px; padding: 11px 16px;
+    border-radius: 999px; padding: 11px 16px;
     font-size: 13.5px; color: var(--fg-sub); display: flex; align-items: center; gap: 10px;
   }
-  .filter-strip { display: flex; gap: 6px; }
-  .phone[data-mode="material"] .filter-strip { gap: 2px; }
-  .filter-btn {
-    border: none; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
-    padding: 8px 13px; background: var(--card); color: var(--fg-sub);
+  .phone[data-mode="miuix"] .search-box { background: var(--miuix-tab-well); border-radius: 14px; }
+  .phone[data-mode="material"] .search-box { background: var(--card); border-radius: 28px; padding: 13px 18px; }
+
+  /* Segmented Selector: Miuix TabRowWithContour vs M3 Expressive Connected Button Group */
+  .filter-strip { display: flex; }
+  .phone[data-mode="miuix"] .filter-strip {
+    background: var(--miuix-tab-well);
+    border-radius: 12px;
+    padding: 4px;
+    gap: 4px;
   }
-  .phone[data-mode="miuix"] .filter-btn { border-radius: 999px; }
-  .phone[data-mode="material"] .filter-btn { border-radius: 6px; flex: 1; }
+  .phone[data-mode="miuix"] .filter-btn {
+    border: none; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    flex: 1; height: 36px; border-radius: 8px;
+    background: transparent; color: var(--fg-sub); transition: all .16s ease;
+  }
+  .phone[data-mode="miuix"] .filter-btn.active {
+    background: var(--miuix-tab-active); color: var(--fg);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  }
+  .phone[data-mode="material"] .filter-strip { gap: 2px; }
+  .phone[data-mode="material"] .filter-btn {
+    border: none; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    flex: 1; height: 40px; border-radius: 6px;
+    background: var(--card); color: var(--fg-sub); transition: all .18s ease;
+  }
   .phone[data-mode="material"] .filter-btn:first-child { border-top-left-radius: 999px; border-bottom-left-radius: 999px; }
   .phone[data-mode="material"] .filter-btn:last-child { border-top-right-radius: 999px; border-bottom-right-radius: 999px; }
-  .filter-btn.active { background: var(--primary-tint); color: var(--primary); }
-  .phone[data-mode="material"] .filter-btn.active { border-radius: 999px; background: var(--primary); color: var(--on-primary); }
+  .phone[data-mode="material"] .filter-btn.active {
+    border-radius: 999px; background: var(--primary); color: var(--on-primary);
+  }
 
   /* Peer Avatar */
-  .peer-avatar { position: relative; }
+  .peer-avatar {
+    width: 38px; height: 38px; border-radius: 999px;
+    background: var(--card-alt); color: var(--fg);
+    display: grid; place-items: center; position: relative; flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .peer-avatar { border-radius: 12px; background: var(--primary-tint); color: var(--primary); }
   .online-dot {
     width: 10px; height: 10px; border-radius: 999px;
     position: absolute; right: -1px; bottom: -1px;
@@ -316,20 +395,19 @@
     height: 82px; border-radius: 12px; background: var(--bg); padding: 8px;
     display: flex; flex-direction: column; justify-content: space-between;
   }
-  .mini-bar { height: 18px; border-radius: 6px; background: var(--primary-tint); }
-  .mini-lines { display: flex; flex-direction: column; gap: 4px; }
-  .mini-lines span { height: 6px; border-radius: 99px; background: var(--chip-bg); display: block; }
-  .mini-dock { height: 14px; border-radius: 99px; background: var(--card-alt); width: 72%; margin: 0 auto; }
-  .mini-dock.docked { width: 100%; border-radius: 5px; }
+  .mini-bar { height: 22px; border-radius: 7px; background: var(--status-card-bg); }
+  .mini-rows { display: flex; flex-direction: column; gap: 4px; }
+  .mini-rows span { height: 10px; border-radius: 4px; background: var(--card-alt); display: block; }
+  .mini-dock { height: 12px; border-radius: 99px; background: var(--card-alt); width: 72%; margin: 0 auto; }
+  .mini-dock.docked { width: 100%; border-radius: 4px; }
   .swatch-row { display: flex; gap: 10px; padding: 14px 16px; background: var(--card); border-radius: var(--card-radius); justify-content: space-between; }
   .swatch {
     width: 40px; height: 40px; border-radius: 999px; cursor: pointer;
     display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px;
-    border: 2px solid transparent;
   }
   .swatch.active { box-shadow: 0 0 0 2.5px var(--bg), 0 0 0 4.5px var(--primary); }
 
-  /* Bottom Navigation — Floating vs Docked across BOTH modes */
+  /* Bottom Navigation — Floating (Miuix GlassNavigationBar vs M3 HorizontalFloatingToolbar) */
   .nav-floating-wrap {
     position: absolute; left: 0; right: 0; bottom: 16px;
     display: flex; justify-content: center; pointer-events: none; z-index: 20;
@@ -345,7 +423,7 @@
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);
   }
-  .phone[data-mode="miuix"] .nav-floating { min-width: 312px; justify-content: space-between; }
+  .phone[data-mode="miuix"] .nav-floating { min-width: 316px; justify-content: space-between; }
   .phone[data-mode="material"] .nav-floating { height: 64px; padding: 6px 10px; gap: 6px; }
 
   .nav-item {
@@ -354,34 +432,52 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 2px; border-radius: 999px; transition: all .18s ease;
   }
-  .nav-floating .nav-item { min-width: 68px; height: 48px; padding: 0 12px; }
+  .nav-floating .nav-item { min-width: 70px; height: 48px; padding: 0 10px; }
   .phone[data-mode="material"] .nav-floating .nav-item { flex-direction: row; gap: 6px; height: 48px; padding: 0 14px; min-width: 52px; }
   .phone[data-mode="material"] .nav-floating .nav-item:not(.active) .nav-lbl { display: none; }
   .nav-floating .nav-item.active { background: var(--dock-pill); color: var(--dock-active); }
-  .nav-lbl { font-size: 11px; font-weight: 650; }
+  .nav-lbl { font-size: 11px; font-weight: 600; }
   .phone[data-mode="material"] .nav-floating .nav-lbl { font-size: 12.5px; }
 
-  /* Docked Bottom Bar */
-  .nav-docked {
+  /* Docked Bottom Bar: STRICTLY DIFFERENT per Design System! */
+  /* 1) Pure HyperOS Miuix NavigationBar: surface bg, 1px top hairline divider, ZERO pill indicator, full-opacity active vs 0.4 alpha inactive */
+  .nav-docked-miuix {
     flex-shrink: 0;
     display: flex; align-items: center; justify-content: space-around;
-    background: var(--card);
+    background: var(--bg);
     border-top: 1px solid var(--divider);
     padding: 8px 8px 14px;
     z-index: 20;
   }
-  .nav-docked .nav-item { flex: 1; padding: 4px 0; border-radius: 12px; }
-  .nav-docked .nav-pill-ind {
+  .nav-docked-miuix .nav-item {
+    flex: 1; padding: 2px 0; border-radius: 0; gap: 3px;
+    color: var(--miuix-nav-fg); opacity: 0.40;
+  }
+  .nav-docked-miuix .nav-item.active {
+    color: var(--miuix-nav-fg); opacity: 1;
+  }
+  .nav-docked-miuix .nav-lbl { font-size: 10.5px; font-weight: 500; }
+  .nav-docked-miuix .nav-item.active .nav-lbl { font-weight: 650; }
+
+  /* 2) Pure Material 3 Expressive ShortNavigationBar: surfaceContainer bg, NO divider, 56x30 secondaryContainer active pill indicator */
+  .nav-docked-m3 {
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-around;
+    background: var(--card);
+    padding: 10px 8px 14px;
+    z-index: 20;
+  }
+  .nav-docked-m3 .nav-item { flex: 1; padding: 2px 0; border-radius: 12px; gap: 4px; color: var(--fg-sub); }
+  .nav-docked-m3 .nav-pill-ind {
     width: 56px; height: 30px; border-radius: 999px;
     display: grid; place-items: center; transition: background .18s ease;
   }
-  .nav-docked .nav-item.active { color: var(--dock-active); }
-  .nav-docked .nav-item.active .nav-pill-ind { background: var(--dock-pill); }
+  .nav-docked-m3 .nav-item.active { color: var(--dock-active); }
+  .nav-docked-m3 .nav-item.active .nav-pill-ind { background: var(--dock-pill); }
+  .nav-docked-m3 .nav-lbl { font-size: 11.5px; font-weight: 600; }
 
   /* Side Info Panel */
-  .side {
-    display: flex; flex-direction: column; gap: 16px;
-  }
+  .side { display: flex; flex-direction: column; gap: 16px; }
   .info-card {
     background: rgba(22,27,38,0.88);
     border: 1px solid rgba(255,255,255,0.08);
@@ -403,7 +499,7 @@
 <body>
 
 <div class="toolbar">
-  <h1>TailDroid UI Prototype <span>Native Miuix &amp; Material 3 Expressive</span></h1>
+  <h1>TailDroid UI Prototype <span>Pure HyperOS Miuix vs Pure Material 3 Expressive</span></h1>
   <div class="ctrl-group">Style
     <div class="seg" id="ctl-mode">
       <button data-v="miuix" class="active">Miuix</button>
@@ -443,7 +539,7 @@
 
 <div class="workspace">
   <div class="phone" id="phone" data-mode="miuix" data-theme="light">
-    <div class="status-bar"><span>03:42</span><span>5G · 94%</span></div>
+    <div class="status-bar"><span>08:32</span><span>5G · 94%</span></div>
     <div class="topbar" id="topbar"></div>
     <div class="scroll-area" id="content"></div>
     <div id="nav-host"></div>
@@ -451,11 +547,10 @@
 
   <div class="side">
     <div class="info-card">
-      <h2>Design Guardrails Reflected Here</h2>
+      <h2>Zero Hybrid Mixing — Pure Native Anatomy</h2>
       <ul>
-        <li><b>Calm Overview, Layered Disclosure:</b> Overview keeps only the Connection Hero Card plus 3 concise routing/service rows. Daemon PID, restart control, traffic, Wake Enhancer seam, and environment checks live in the dedicated <b>Daemon &amp; Runtime</b> secondary screen (no Bento clutter, no Sakiko-cloned hook self-check).</li>
-        <li><b>Native Floating Bottom Bar (Toggleable, Default ON):</b> Miuix uses centered <code>GlassNavigationBar</code> / <code>FloatingNavigationBar</code>; Material 3 Expressive uses native <code>HorizontalFloatingToolbar</code> pill capsule. Turning <b>Floating Bottom Bar</b> OFF switches Miuix to docked <code>NavigationBar</code> and Material 3 to docked <code>ShortNavigationBar</code>.</li>
-        <li><b>True Toolkit Fidelity:</b> Miuix uses squircle <code>Card</code> + <code>SmallTitle</code> + hairline inset dividers; Material 3 Expressive uses <code>28dp</code> tonal hero, segmented <code>ListItem</code> groups (<code>20dp</code> outer / <code>4dp</code> inner / <code>2dp</code> gap), and Connected Button Groups.</li>
+        <li><b>Pure HyperOS Miuix:</b> Docked <code>NavigationBar</code> uses surface background + 1px top divider + <b>zero pill indicator</b> (100% vs 40% alpha <code>onSurfaceContainer</code> per <code>NavigationBar.kt</code>); floating uses <code>GlassNavigationBar</code>; buttons use <code>16dp</code> corners; switches use flat HyperOS tracks; filters use <code>TabRowWithContour</code>.</li>
+        <li><b>Pure Material 3 Expressive:</b> Docked <code>ShortNavigationBar</code> uses <code>surfaceContainer</code> + <code>56×30dp</code> active pill indicator (no divider); floating uses <code>HorizontalFloatingToolbar</code>; buttons use full stadium pills; switches use outlined track + expanded checkmark thumb; filters use Connected Button Groups; lists use <code>ListItemDefaults.segmentedShapes</code>.</li>
       </ul>
     </div>
     <div class="info-card">
@@ -469,17 +564,12 @@
               <circle cx="88" cy="20" r="34" fill="#38BDF8" opacity="0.16"/>
               <line x1="34" y1="56" x2="74" y2="56" stroke="#93C5FD" stroke-width="2.6" stroke-linecap="round" opacity="0.32"/>
               <line x1="34" y1="76" x2="74" y2="76" stroke="#93C5FD" stroke-width="2.6" stroke-linecap="round" opacity="0.22"/>
-              <circle cx="34" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/>
-              <circle cx="74" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/>
-              <circle cx="34" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/>
-              <circle cx="74" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/>
+              <circle cx="34" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/><circle cx="74" cy="56" r="6.5" fill="#93C5FD" opacity="0.42"/>
+              <circle cx="34" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/><circle cx="74" cy="76" r="6.5" fill="#93C5FD" opacity="0.28"/>
               <line x1="34" y1="36" x2="74" y2="36" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
               <line x1="54" y1="36" x2="54" y2="76" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
-              <circle cx="34" cy="36" r="7.5" fill="#FFFFFF"/>
-              <circle cx="54" cy="36" r="7.5" fill="#FFFFFF"/>
-              <circle cx="74" cy="36" r="7.5" fill="#FFFFFF"/>
-              <circle cx="54" cy="56" r="7.5" fill="#FFFFFF"/>
-              <circle cx="54" cy="76" r="7.5" fill="#FFFFFF"/>
+              <circle cx="34" cy="36" r="7.5" fill="#FFFFFF"/><circle cx="54" cy="36" r="7.5" fill="#FFFFFF"/><circle cx="74" cy="36" r="7.5" fill="#FFFFFF"/>
+              <circle cx="54" cy="56" r="7.5" fill="#FFFFFF"/><circle cx="54" cy="76" r="7.5" fill="#FFFFFF"/>
             </svg>
           </div>
           Squircle
@@ -532,37 +622,99 @@
 <script>
 const state = { mode: 'miuix', floating: true, theme: 'light', lang: 'zh', screen: 'overview', filter: 0, envOpen: false, swatch: 0 };
 
+function svg(cls, body, fill = false) {
+  return fill
+    ? `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor">${body}</svg>`
+    : `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
+
+function ic(name, filled = false, cls = 'ic') {
+  const m3 = state.mode === 'material';
+  const map = {
+    back: () => svg(cls, `<path d="M15 18l-6-6 6-6"/>`),
+    chevron: () => svg('ic-sm', `<path d="M9 6l6 6-6 6"/>`),
+    theme: () => m3
+      ? svg(cls, `<path d="M12 3a9 9 0 0 0 0 18c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.4-4-7.6-9-7.6Zm-4.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm2.5 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/>`, true)
+      : svg(cls, `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 7.5l4.5 4.5M12 12l4 4"/>`),
+    home: () => m3 && filled
+      ? svg(cls, `<path d="M4 19V9.8c0-.5.2-1 .6-1.3l6.4-5c.6-.5 1.4-.5 2 0l6.4 5c.4.3.6.8.6 1.3V19c0 1.1-.9 2-2 2h-3.5a1 1 0 0 1-1-1v-4.5a1.5 1.5 0 0 0-3 0V20a1 1 0 0 1-1 1H6c-1.1 0-2-.9-2-2Z"/>`, true)
+      : svg(cls, `<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H14.5v-5.5h-5v5.5H5.5A1.5 1.5 0 0 1 4 19v-8.5Z"/>`),
+    peers: () => m3 && filled
+      ? svg(cls, `<path d="M12 3a2.5 2.5 0 1 0 1 4.8v2.4a3.5 3.5 0 0 0-2 0V7.8A2.5 2.5 0 0 0 12 3Zm0 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM5.5 14a2.5 2.5 0 1 0 2.3 1.5l1.9-1.1a3.5 3.5 0 0 1-.8-1.4l-1.9 1.1c-.4-.1-.9-.1-1.5-.1Zm13 0c-.6 0-1.1 0-1.5.1l-1.9-1.1a3.5 3.5 0 0 1-.8 1.4l1.9 1.1a2.5 2.5 0 1 0 2.3-1.5Z"/>`, true)
+      : svg(cls, `<circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="5" r="2"/><circle cx="5.5" cy="17.5" r="2"/><circle cx="18.5" cy="17.5" r="2"/><path d="M12 7v2.4M9.8 13.5 7.2 16M14.2 13.5l2.6 2.5"/>`),
+    taildrop: () => m3 && filled
+      ? svg(cls, `<path d="M9 4a1 1 0 0 1 1 1v9.6l1.8-1.8a1 1 0 1 1 1.4 1.4l-3.5 3.5a1 1 0 0 1-1.4 0l-3.5-3.5a1 1 0 1 1 1.4-1.4L8 14.6V5a1 1 0 0 1 1-1Zm6 16a1 1 0 0 1-1-1V9.4l-1.8 1.8a1 1 0 1 1-1.4-1.4l3.5-3.5a1 1 0 0 1 1.4 0l3.5 3.5a1 1 0 1 1-1.4 1.4L16 9.4V19a1 1 0 0 1-1 1Z"/>`, true)
+      : svg(cls, `<path d="M4 11.5 20 4l-4.5 16-3.8-5.7L4 11.5Z"/><path d="M20 4 11.7 14.3"/>`),
+    settings: () => m3 && filled
+      ? svg(cls, `<path d="M10.4 3.2c.3-1 1.7-1 2 0l.5 1.4c.3.2.7.3 1 .5l1.4-.6c.9-.4 1.9.6 1.5 1.5l-.6 1.4c.2.3.3.7.5 1l1.4.5c1 .3 1 1.7 0 2l-1.4.5c-.2.3-.3.7-.5 1l.6 1.4c.4.9-.6 1.9-1.5 1.5l-1.4-.6c-.3.2-.7.3-1 .5l-.5 1.4c-.3 1-1.7 1-2 0l-.5-1.4c-.3-.2-.7-.3-1-.5l-1.4.6c-.9.4-1.9-.6-1.5-1.5l.6-1.4c-.2-.3-.3-.7-.5-1l-1.4-.5c-1-.3-1-1.7 0-2l1.4-.5c.2-.3.3-.7.5-1l-.6-1.4c-.4-.9.6-1.9 1.5-1.5l1.4.6c.3-.2.7-.3 1-.5l.5-1.4ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/>`, true)
+      : svg(cls, `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/>`),
+    check: () => m3
+      ? svg(cls, `<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.2 7.8-4.8 4.8a1 1 0 0 1-1.4 0l-2.2-2.2a1 1 0 1 1 1.4-1.4l1.5 1.5 4.1-4.1a1 1 0 1 1 1.4 1.4Z"/>`, true)
+      : svg(cls, `<circle cx="12" cy="12" r="9"/><path d="m8.5 12.3 2.4 2.4 4.8-5.1"/>`),
+    power: () => svg('ic-sm', `<path d="M12 3v8"/><path d="M6.8 6.4a7.5 7.5 0 1 0 10.4 0"/>`),
+    ip: () => svg(cls, `<rect x="3.5" y="4.5" width="17" height="6" rx="2"/><rect x="3.5" y="13.5" width="17" height="6" rx="2"/><circle cx="7.5" cy="7.5" r=".8" fill="currentColor"/><circle cx="7.5" cy="16.5" r=".8" fill="currentColor"/>`),
+    copy: () => svg('ic-sm', `<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>`),
+    exit: () => svg(cls, `<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>`),
+    bolt: () => m3
+      ? svg(cls, `<path d="M11 21h-1l1-7H7.5c-.6 0-.9-.7-.5-1.2l6.4-9.5c.3-.4 1-.2.9.4L13 10h3.5c.6 0 .9.7.5 1.2l-6 9.8Z"/>`, true)
+      : svg(cls, `<path d="M13 3 4.5 13.5H12L11 21l8.5-10.5H12L13 3Z"/>`),
+    daemon: () => svg(cls, `<rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>`),
+    refresh: () => svg('ic-sm', `<path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/>`),
+    traffic: () => svg(cls, `<path d="M7 17V5m0 0-3 3m3-3 3 3M17 7v12m0 0-3-3m3 3 3-3"/>`),
+    standby: () => svg(cls, `<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/>`),
+    search: () => svg('ic-sm', `<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>`),
+    laptop: () => svg('ic-sm', `<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>`),
+    server: () => svg('ic-sm', `<rect x="4" y="4" width="16" height="6" rx="1.8"/><rect x="4" y="14" width="16" height="6" rx="1.8"/>`),
+    phone: () => svg('ic-sm', `<rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/>`),
+    folder: () => svg(cls, `<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/>`),
+    file: () => svg(cls, `<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5Z"/><path d="M14 3.5v5h5"/>`),
+    account: () => svg(cls, `<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/>`),
+    route: () => svg(cls, `<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H13a3 3 0 0 0 3-3V8.5"/>`),
+    shield: () => svg(cls, `<path d="M12 3 5 6v5.5c0 4.5 3 8.2 7 9.5 4-1.3 7-5 7-9.5V6l-7-3Z"/>`),
+    logs: () => svg(cls, `<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m7.5 10 2.5 2-2.5 2M12.5 14h4"/>`),
+    lang: () => svg(cls, `<path d="M4 6h10M9 4v2m0 0c0 4.2-2.2 7.5-5 9.5m2-6.5c1.2 2.4 3 4.4 5.2 6"/><path d="M13.5 19.5 17 10.5l3.5 9M14.8 16.5h4.4"/>`),
+    info: () => svg(cls, `<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".7" fill="currentColor"/>`),
+    down: () => svg('ic-sm', `<path d="M12 4v12m0 0-4.5-4.5M12 16l4.5-4.5M4 20h16"/>`),
+    up: () => svg('ic-sm', `<path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 20h16"/>`)
+  };
+  return (map[name] || map.info)();
+}
+
 const T = {
   zh: {
     overview: '概览', runtime: '服务与运行状态', peers: '设备', taildrop: '文件传输', settings: '设置', appearance: '外观',
-    connected: '已连接', direct: '直连', peersOnline: '6/9 在线', disconnect: '断开连接',
-    routingAndService: '连接与服务', exitNode: '出口节点', exitNone: '未使用', netPath: '网络路径', netPathVal: 'Tokyo DERP · 28 ms',
-    daemonRow: '服务与运行状态', daemonVal: '运行中 · v1.104.7',
+    connected: '已连接', direct: '直连 P2P', disconnect: '断开连接',
+    tsIp: 'Tailscale 地址', onlinePeers: '在线设备', peersVal: '6 / 9 台设备在线',
+    exitNode: '出口节点', exitNone: '未启用（直连当前网络）',
+    networkAndService: '服务与网络', netPath: '网络路径', netPathVal: 'Tokyo DERP · 28 ms',
+    daemonRow: '服务与运行状态', daemonVal: 'tailscaled v1.104.7 · 运行中',
     daemonCard: 'tailscaled 运行中', pid: 'PID 14820 · Unix Socket 就绪', restart: '重启守护进程',
     sessionStandby: '会话与待机', traffic: '会话流量', standby: '待机模式', standbyVal: '标准（常驻）',
     moduleCfg: '模块行为', autoStart: '开机自启', netMode: '网络模式', kernelTun: '内核 TUN', folder: 'Taildrop 目录',
-    envTitle: '运行环境检查', envSub: '点击展开底层依赖状态（仅用于排障）', envOk: '5/5 项就绪',
+    envTitle: '运行环境检查', envSub: '按需展开底层依赖状态（仅用于排障）', envOk: '5/5 项就绪',
     searchPeers: '搜索设备、IP 或系统…', filters: ['全部', '在线', '出口', '子网'],
-    receiveNow: '接收等待中的文件', pickSend: '选择文件发送', receiveOpts: '接收选项', fgAuto: '前台自动接收', recent: '最近接收',
+    receiveNow: '检查待接收文件', pickSend: '选择文件发送', receiveOpts: '接收设置', fgAuto: '自动接收', fgAutoSub: '收到文件时自动保存（事件驱动，无轮询）', recent: '最近接收',
     gPersonal: '个性化', gTailscale: 'Tailscale', gService: '服务与诊断', gAbout: '关于',
     accounts: '账号管理', subnets: '子网路由', netAccess: 'DNS 与访问控制', netcheck: '网络探测', logs: '日志查看', about: '关于 TailDroid',
-    uiStyle: '界面风格', navLayout: '导航栏', floatingBar: '悬浮底栏', floatingSub: '关闭后在两套主题下均切换为贴底导航栏',
+    uiStyle: '界面风格', navLayout: '导航栏', floatingBar: '悬浮底栏', floatingSub: '关闭后在两套主题下均切换为各自原生贴底导航栏',
     appLang: '应用语言', langVal: '简体中文', colorMode: '色彩模式', modes: ['跟随系统', '浅色', '深色', '纯黑'], accent: '主题色'
   },
   en: {
     overview: 'Overview', runtime: 'Daemon & Runtime', peers: 'Peers', taildrop: 'Taildrop', settings: 'Settings', appearance: 'Appearance',
-    connected: 'Connected', direct: 'Direct', peersOnline: '6/9 Online', disconnect: 'Disconnect',
-    routingAndService: 'Routing & Service', exitNode: 'Exit Node', exitNone: 'None', netPath: 'Network Path', netPathVal: 'Tokyo DERP · 28 ms',
-    daemonRow: 'Daemon & Runtime', daemonVal: 'Running · v1.104.7',
+    connected: 'Connected', direct: 'Direct P2P', disconnect: 'Disconnect',
+    tsIp: 'Tailscale Addresses', onlinePeers: 'Online Peers', peersVal: '6 of 9 devices online',
+    exitNode: 'Exit Node', exitNone: 'None (Direct egress)',
+    networkAndService: 'Network & Service', netPath: 'Network Path', netPathVal: 'Tokyo DERP · 28 ms',
+    daemonRow: 'Daemon & Runtime', daemonVal: 'tailscaled v1.104.7 · Running',
     daemonCard: 'tailscaled Running', pid: 'PID 14820 · Unix Socket Ready', restart: 'Restart Daemon',
     sessionStandby: 'Session & Standby', traffic: 'Session Traffic', standby: 'Standby Mode', standbyVal: 'Standard (Always-On)',
     moduleCfg: 'Module Behavior', autoStart: 'Auto-Start on Boot', netMode: 'Networking Mode', kernelTun: 'Kernel TUN', folder: 'Taildrop Folder',
     envTitle: 'Environment Readiness', envSub: 'Expand low-level runtime checks for troubleshooting', envOk: '5/5 Ready',
     searchPeers: 'Search hostname, IP, or OS…', filters: ['All', 'Online', 'Exit', 'Subnets'],
-    receiveNow: 'Receive Waiting Files', pickSend: 'Pick Files to Send', receiveOpts: 'Receive Options', fgAuto: 'Auto-Receive in Foreground', recent: 'Recently Received',
+    receiveNow: 'Check Pending Files', pickSend: 'Send Files', receiveOpts: 'Receive Settings', fgAuto: 'Auto-Receive', fgAutoSub: 'Save incoming files on arrival (event-driven, no polling)', recent: 'Recently Received',
     gPersonal: 'Personalization', gTailscale: 'Tailscale', gService: 'Service & Diagnostics', gAbout: 'About',
     accounts: 'Accounts', subnets: 'Subnet Routes', netAccess: 'Network & Access', netcheck: 'Netcheck', logs: 'Logs', about: 'About TailDroid',
-    uiStyle: 'UI Style', navLayout: 'Navigation', floatingBar: 'Floating Bottom Bar', floatingSub: 'Turns off floating docks in both Miuix and Material 3',
+    uiStyle: 'UI Style', navLayout: 'Navigation', floatingBar: 'Floating Bottom Bar', floatingSub: 'Uses native HyperOS / Material 3 docked bar when turned off',
     appLang: 'App Language', langVal: 'English', colorMode: 'Color Mode', modes: ['System', 'Light', 'Dark', 'AMOLED'], accent: 'Accent Color'
   }
 };
@@ -575,63 +727,98 @@ function render() {
   const isSub = state.screen === 'runtime' || state.screen === 'appearance';
   const topbar = document.getElementById('topbar');
   topbar.innerHTML = isSub
-    ? `<button class="topbar-back" onclick="nav('${state.screen === 'runtime' ? 'overview' : 'settings'}')">←</button><div class="topbar-title sub">${t[state.screen]}</div>`
-    : `<div class="topbar-title">${t[state.screen]}</div><button class="topbar-action" title="${t.appearance}" onclick="nav('appearance')">◐</button>`;
+    ? `<button class="topbar-back" onclick="nav('${state.screen === 'runtime' ? 'overview' : 'settings'}')">${ic('back')}</button><div class="topbar-title sub">${t[state.screen]}</div>`
+    : `<div class="topbar-title">${t[state.screen]}</div><button class="topbar-action" title="${t.appearance}" onclick="nav('appearance')">${ic('theme')}</button>`;
 
   const content = document.getElementById('content');
   content.className = 'scroll-area' + (isSub || !state.floating ? ' docked' : '');
 
   if (state.screen === 'overview') {
+    const summaryBlock = state.mode === 'miuix'
+      ? `<div class="miuix-info-card">
+          <div class="miuix-info-row">
+            <span class="mi-ic">${ic('ip')}</span>
+            <div class="row-text"><div class="mi-k">${t.tsIp}</div><div class="mi-v mono">100.84.12.9 · fd7a:115c::4a2</div></div>
+            <span class="chev">${ic('copy')}</span>
+          </div>
+          <div class="miuix-info-row" onclick="nav('peers')">
+            <span class="mi-ic">${ic('peers')}</span>
+            <div class="row-text"><div class="mi-k">${t.onlinePeers}</div><div class="mi-v mono">${t.peersVal}</div></div>
+            <span class="chev">${ic('chevron')}</span>
+          </div>
+          <div class="miuix-info-row">
+            <span class="mi-ic">${ic('exit')}</span>
+            <div class="row-text"><div class="mi-k">${t.exitNode}</div><div class="mi-v">${t.exitNone}</div></div>
+            <span class="chev">${ic('chevron')}</span>
+          </div>
+        </div>`
+      : `<div class="group">
+          <div class="list-row">
+            <span class="row-ic">${ic('ip')}</span>
+            <div class="row-text"><div class="row-title">${t.tsIp}</div><div class="row-sub mono">100.84.12.9 · fd7a:115c::4a2</div></div>
+            <span class="chev">${ic('copy')}</span>
+          </div>
+          <div class="list-row" onclick="nav('peers')">
+            <span class="row-ic">${ic('peers', true)}</span>
+            <div class="row-text"><div class="row-title">${t.onlinePeers}</div><div class="row-sub mono">${t.peersVal}</div></div>
+            <span class="chev">${ic('chevron')}</span>
+          </div>
+          <div class="list-row">
+            <span class="row-ic">${ic('exit')}</span>
+            <div class="row-text"><div class="row-title">${t.exitNode}</div><div class="row-sub">${t.exitNone}</div></div>
+            <span class="chev">${ic('chevron')}</span>
+          </div>
+        </div>`;
+
     content.innerHTML = `
-      <div class="hero-card">
-        <div class="row-between">
-          <span class="pill pos"><span class="dot"></span>${t.direct}</span>
-          <span class="pill info" style="cursor:pointer" onclick="nav('peers')">${t.peersOnline}</span>
+      <div class="status-card">
+        <div class="status-head">
+          <div class="status-icon-wrap">${ic('check', true, 'ic-lg')}</div>
+          <div class="row-text">
+            <div class="row-between">
+              <div class="status-title">${t.connected}</div>
+              <span class="pill pos"><span class="dot"></span>${t.direct}</span>
+            </div>
+            <div class="status-sub">pixel-9-pro · tailnet.ts.net</div>
+          </div>
         </div>
-        <div>
-          <div class="hero-title">${t.connected}</div>
-          <div class="hero-sub">tailnet.ts.net · pixel-9-pro</div>
-        </div>
-        <div class="ip-row">
-          <span class="ip-chip">100.84.12.9 ⧉</span>
-          <span class="ip-chip">fd7a:115c::4a2 ⧉</span>
-        </div>
-        <button class="cta-btn">⏻ ${t.disconnect}</button>
+        <button class="cta-btn">${ic('power')}${t.disconnect}</button>
       </div>
-      <div class="section-label">${t.routingAndService}</div>
+      ${summaryBlock}
+      <div class="section-label">${t.networkAndService}</div>
       <div class="group">
         <div class="list-row">
-          <div class="icon-badge">◎</div>
-          <div class="row-text"><div class="row-title">${t.exitNode}</div><div class="row-sub">${t.exitNone}</div></div>
-          <span class="chev">›</span>
-        </div>
-        <div class="list-row">
-          <div class="icon-badge">⚡</div>
+          <span class="row-ic">${ic('bolt')}</span>
           <div class="row-text"><div class="row-title">${t.netPath}</div><div class="row-sub mono">${t.netPathVal}</div></div>
-          <span class="chev">›</span>
+          <span class="chev">${ic('chevron')}</span>
         </div>
         <div class="list-row" onclick="nav('runtime')">
-          <div class="icon-badge">⚙</div>
+          <span class="row-ic">${ic('daemon')}</span>
           <div class="row-text"><div class="row-title">${t.daemonRow}</div><div class="row-sub mono">${t.daemonVal}</div></div>
-          <span class="chev">›</span>
+          <span class="chev">${ic('chevron')}</span>
         </div>
       </div>`;
   } else if (state.screen === 'runtime') {
     content.innerHTML = `
-      <div class="hero-card">
-        <div class="row-between"><span class="pill pos"><span class="dot"></span>${t.daemonCard}</span><span class="mono row-val">v1.104.7</span></div>
-        <div class="row-sub mono">${t.pid}</div>
-        <button class="cta-btn tonal">↻ ${t.restart}</button>
+      <div class="status-card">
+        <div class="status-head">
+          <div class="status-icon-wrap">${ic('daemon')}</div>
+          <div class="row-text">
+            <div class="row-between"><div class="status-title" style="font-size:19px">${t.daemonCard}</div><span class="mono row-val">v1.104.7</span></div>
+            <div class="status-sub">${t.pid}</div>
+          </div>
+        </div>
+        <button class="cta-btn tonal">${ic('refresh')}${t.restart}</button>
       </div>
       <div class="section-label">${t.sessionStandby}</div>
       <div class="group">
         <div class="list-row">
-          <div class="icon-badge">⇅</div>
+          <span class="row-ic">${ic('traffic')}</span>
           <div class="row-text"><div class="row-title">${t.traffic}</div></div>
           <span class="row-val mono">↓ 412 MB · ↑ 96 MB</span>
         </div>
         <div class="list-row">
-          <div class="icon-badge">☾</div>
+          <span class="row-ic">${ic('standby')}</span>
           <div class="row-text"><div class="row-title">${t.standby}</div></div>
           <span class="pill neu">${t.standbyVal}</span>
         </div>
@@ -639,8 +826,8 @@ function render() {
       <div class="section-label">${t.moduleCfg}</div>
       <div class="group">
         <div class="list-row"><div class="row-text"><div class="row-title">${t.autoStart}</div></div><div class="switch on"></div></div>
-        <div class="list-row"><div class="row-text"><div class="row-title">${t.netMode}</div></div><span class="row-val">${t.kernelTun}</span><span class="chev">›</span></div>
-        <div class="list-row"><div class="row-text"><div class="row-title">${t.folder}</div><div class="row-sub mono">/sdcard/Download/Taildrop</div></div><span class="chev">›</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.netMode}</div></div><span class="row-val">${t.kernelTun}</span><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><div class="row-text"><div class="row-title">${t.folder}</div><div class="row-sub mono">/sdcard/Download/Taildrop</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
       <div class="section-label">${t.envTitle}</div>
       <div class="group">
@@ -654,63 +841,61 @@ function render() {
       </div>`;
   } else if (state.screen === 'peers') {
     content.innerHTML = `
-      <div class="search-box">⌕ ${t.searchPeers}</div>
+      <div class="search-box">${ic('search')}<span>${t.searchPeers}</span></div>
       <div class="filter-strip">
         ${t.filters.map((f,i)=>`<button class="filter-btn ${state.filter===i?'active':''}" onclick="state.filter=${i};render()">${f}</button>`).join('')}
       </div>
       <div class="group">
         ${[
-          ['macbook-pro', '100.84.12.2 · macOS', 'Direct', 'pos', true, '💻'],
-          ['home-nas', '100.84.12.5 · Exit · Subnet', 'Direct', 'pos', true, '▤'],
-          ['tokyo-vps', '100.84.12.14 · Exit', 'DERP', 'info', true, '☁'],
-          ['ipad-air', '100.84.12.21 · iPadOS', 'Offline', 'neu', false, '▯']
-        ].map(([name, sub, badge, cls, on, ic]) => `
+          ['macbook-pro', '100.84.12.2 · macOS', 'Direct', 'pos', true, 'laptop'],
+          ['home-nas', '100.84.12.5 · Exit · Subnet', 'Direct', 'pos', true, 'server'],
+          ['tokyo-vps', '100.84.12.14 · Exit', 'DERP', 'info', true, 'server'],
+          ['ipad-air', '100.84.12.21 · iPadOS', 'Offline', 'neu', false, 'phone']
+        ].map(([name, sub, badge, cls, on, icon]) => `
           <div class="list-row">
-            <div class="peer-avatar"><div class="icon-badge">${ic}</div><span class="online-dot ${on?'':'off'}"></span></div>
+            <div class="peer-avatar">${ic(icon)}<span class="online-dot ${on?'':'off'}"></span></div>
             <div class="row-text"><div class="row-title">${name}</div><div class="row-sub mono">${sub}</div></div>
-            <span class="pill ${cls}">${badge}</span><span class="chev">›</span>
+            <span class="pill ${cls}">${badge}</span><span class="chev">${ic('chevron')}</span>
           </div>`).join('')}
       </div>`;
   } else if (state.screen === 'taildrop') {
     content.innerHTML = `
-      <div class="hero-card">
-        <div class="cta-row">
-          <button class="cta-btn">↓ ${t.receiveNow}</button>
-        </div>
-        <button class="cta-btn tonal">↑ ${t.pickSend}</button>
+      <div class="miuix-info-card" style="background:var(--card);border-radius:var(--hero-radius);gap:10px">
+        <button class="cta-btn">${ic('up')}${t.pickSend}</button>
+        <button class="cta-btn tonal">${ic('down')}${t.receiveNow}</button>
       </div>
       <div class="section-label">${t.receiveOpts}</div>
       <div class="group">
-        <div class="list-row"><div class="icon-badge">▤</div><div class="row-text"><div class="row-title">${t.folder}</div><div class="row-sub mono">/sdcard/Download/Taildrop</div></div><span class="chev">›</span></div>
-        <div class="list-row"><div class="icon-badge">↻</div><div class="row-text"><div class="row-title">${t.fgAuto}</div></div><div class="switch"></div></div>
+        <div class="list-row"><span class="row-ic">${ic('refresh')}</span><div class="row-text"><div class="row-title">${t.fgAuto}</div><div class="row-sub">${t.fgAutoSub}</div></div><div class="switch on"></div></div>
+        <div class="list-row"><span class="row-ic">${ic('folder')}</span><div class="row-text"><div class="row-title">${t.folder}</div><div class="row-sub mono">/sdcard/Download/Taildrop</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
       <div class="section-label">${t.recent}</div>
       <div class="group">
-        <div class="list-row"><div class="icon-badge">📄</div><div class="row-text"><div class="row-title">wireguard-notes.pdf</div><div class="row-sub mono">2.4 MB · 14:20</div></div><span class="chev">›</span></div>
-        <div class="list-row"><div class="icon-badge">🖼</div><div class="row-text"><div class="row-title">router-topology.png</div><div class="row-sub mono">840 KB · Yesterday</div></div><span class="chev">›</span></div>
+        <div class="list-row"><span class="row-ic">${ic('file')}</span><div class="row-text"><div class="row-title">wireguard-notes.pdf</div><div class="row-sub mono">2.4 MB · 14:20</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><span class="row-ic">${ic('file')}</span><div class="row-text"><div class="row-title">router-topology.png</div><div class="row-sub mono">840 KB · Yesterday</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>`;
   } else if (state.screen === 'settings') {
     content.innerHTML = `
       <div class="section-label">${t.gPersonal}</div>
       <div class="group">
-        <div class="list-row" onclick="nav('appearance')"><div class="icon-badge">◐</div><div class="row-text"><div class="row-title">${t.appearance}</div><div class="row-sub">${state.mode==='miuix'?'Miuix':'Material 3'} · ${t.langVal}</div></div><span class="chev">›</span></div>
+        <div class="list-row" onclick="nav('appearance')"><span class="row-ic">${ic('theme')}</span><div class="row-text"><div class="row-title">${t.appearance}</div><div class="row-sub">${state.mode==='miuix'?'Miuix':'Material 3'} · ${t.langVal}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
       <div class="section-label">${t.gTailscale}</div>
       <div class="group">
-        <div class="list-row"><div class="icon-badge">◉</div><div class="row-text"><div class="row-title">${t.accounts}</div></div><span class="chev">›</span></div>
-        <div class="list-row"><div class="icon-badge">◎</div><div class="row-text"><div class="row-title">${t.exitNode}</div><div class="row-sub">${t.exitNone}</div></div><span class="chev">›</span></div>
-        <div class="list-row"><div class="icon-badge">⇄</div><div class="row-text"><div class="row-title">${t.subnets}</div></div><span class="chev">›</span></div>
-        <div class="list-row"><div class="icon-badge">⛨</div><div class="row-text"><div class="row-title">${t.netAccess}</div></div><span class="chev">›</span></div>
+        <div class="list-row"><span class="row-ic">${ic('account')}</span><div class="row-text"><div class="row-title">${t.accounts}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><span class="row-ic">${ic('exit')}</span><div class="row-text"><div class="row-title">${t.exitNode}</div><div class="row-sub">${t.exitNone}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><span class="row-ic">${ic('route')}</span><div class="row-text"><div class="row-title">${t.subnets}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><span class="row-ic">${ic('shield')}</span><div class="row-text"><div class="row-title">${t.netAccess}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
       <div class="section-label">${t.gService}</div>
       <div class="group">
-        <div class="list-row" onclick="nav('runtime')"><div class="icon-badge">⚙</div><div class="row-text"><div class="row-title">${t.daemonRow}</div><div class="row-sub mono">${t.daemonVal}</div></div><span class="chev">›</span></div>
-        <div class="list-row"><div class="icon-badge">⚡</div><div class="row-text"><div class="row-title">${t.netcheck}</div></div><span class="chev">›</span></div>
-        <div class="list-row"><div class="icon-badge">≡</div><div class="row-text"><div class="row-title">${t.logs}</div></div><span class="chev">›</span></div>
+        <div class="list-row" onclick="nav('runtime')"><span class="row-ic">${ic('daemon')}</span><div class="row-text"><div class="row-title">${t.daemonRow}</div><div class="row-sub mono">${t.daemonVal}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><span class="row-ic">${ic('bolt')}</span><div class="row-text"><div class="row-title">${t.netcheck}</div></div><span class="chev">${ic('chevron')}</span></div>
+        <div class="list-row"><span class="row-ic">${ic('logs')}</span><div class="row-text"><div class="row-title">${t.logs}</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>
       <div class="section-label">${t.gAbout}</div>
       <div class="group">
-        <div class="list-row"><div class="icon-badge">i</div><div class="row-text"><div class="row-title">${t.about}</div><div class="row-sub mono">v0.1.0</div></div><span class="chev">›</span></div>
+        <div class="list-row"><span class="row-ic">${ic('info')}</span><div class="row-text"><div class="row-title">${t.about}</div><div class="row-sub mono">v0.1.0</div></div><span class="chev">${ic('chevron')}</span></div>
       </div>`;
   } else if (state.screen === 'appearance') {
     const swatches = ['conic-gradient(#3b5bdb,#10b981,#f59e0b,#ec4899,#3b5bdb)', '#3b5bdb', '#007d68', '#0284c7', '#8d4386', '#b45116'];
@@ -718,11 +903,11 @@ function render() {
       <div class="section-label">${t.uiStyle}</div>
       <div class="style-grid">
         <div class="style-card ${state.mode==='miuix'?'active':''}" onclick="setCtl('mode','miuix')">
-          <div class="mini-wire"><div class="mini-bar"></div><div class="mini-lines"><span></span><span style="width:70%"></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
+          <div class="mini-wire"><div class="mini-bar"></div><div class="mini-rows"><span></span><span></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
           <div class="row-between"><span class="row-title">Miuix</span><span>${state.mode==='miuix'?'✓':''}</span></div>
         </div>
         <div class="style-card ${state.mode==='material'?'active':''}" onclick="setCtl('mode','material')">
-          <div class="mini-wire"><div class="mini-bar" style="border-radius:12px"></div><div class="mini-lines"><span></span><span style="width:76%"></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
+          <div class="mini-wire"><div class="mini-bar" style="border-radius:12px"></div><div class="mini-rows"><span style="border-radius:7px 7px 2px 2px"></span><span style="border-radius:2px 2px 7px 7px"></span></div><div class="mini-dock ${state.floating?'':'docked'}"></div></div>
           <div class="row-between"><span class="row-title">Material 3</span><span>${state.mode==='material'?'✓':''}</span></div>
         </div>
       </div>
@@ -733,9 +918,9 @@ function render() {
           <div class="switch ${state.floating?'on':''}"></div>
         </div>
         <div class="list-row" onclick="setCtl('lang', state.lang==='zh'?'en':'zh')">
-          <div class="icon-badge">文</div>
+          <span class="row-ic">${ic('lang')}</span>
           <div class="row-text"><div class="row-title">${t.appLang}</div><div class="row-sub">${t.langVal}</div></div>
-          <span class="chev">›</span>
+          <span class="chev">${ic('chevron')}</span>
         </div>
       </div>
       <div class="section-label">${t.colorMode}</div>
@@ -753,18 +938,33 @@ function render() {
     navHost.innerHTML = '';
   } else {
     const tabs = [
-      ['overview', '⌂', t.overview],
-      ['peers', '❖', t.peers],
-      ['taildrop', '⇅', t.taildrop],
-      ['settings', '⚙', t.settings]
+      ['overview', 'home', t.overview],
+      ['peers', 'peers', t.peers],
+      ['taildrop', 'taildrop', t.taildrop],
+      ['settings', 'settings', t.settings]
     ];
     if (state.floating) {
       navHost.innerHTML = `<div class="nav-floating-wrap"><div class="nav-floating">${
-        tabs.map(([id, ic, lbl]) => `<button class="nav-item ${state.screen===id?'active':''}" onclick="nav('${id}')"><span>${ic}</span><span class="nav-lbl">${lbl}</span></button>`).join('')
+        tabs.map(([id, icon, lbl]) => {
+          const active = state.screen === id;
+          return `<button class="nav-item ${active?'active':''}" onclick="nav('${id}')">${ic(icon, active)}<span class="nav-lbl">${lbl}</span></button>`;
+        }).join('')
       }</div></div>`;
+    } else if (state.mode === 'miuix') {
+      // Pure HyperOS Miuix NavigationBar: surface bg, 1px top hairline divider, NO pill indicator, 1.0 vs 0.4 alpha
+      navHost.innerHTML = `<div class="nav-docked-miuix">${
+        tabs.map(([id, icon, lbl]) => {
+          const active = state.screen === id;
+          return `<button class="nav-item ${active?'active':''}" onclick="nav('${id}')">${ic(icon, false)}<span class="nav-lbl">${lbl}</span></button>`;
+        }).join('')
+      }</div>`;
     } else {
-      navHost.innerHTML = `<div class="nav-docked">${
-        tabs.map(([id, ic, lbl]) => `<button class="nav-item ${state.screen===id?'active':''}" onclick="nav('${id}')"><span class="nav-pill-ind">${ic}</span><span class="nav-lbl">${lbl}</span></button>`).join('')
+      // Pure Material 3 Expressive ShortNavigationBar: surfaceContainer, active pill indicator, Filled vs Outlined icons
+      navHost.innerHTML = `<div class="nav-docked-m3">${
+        tabs.map(([id, icon, lbl]) => {
+          const active = state.screen === id;
+          return `<button class="nav-item ${active?'active':''}" onclick="nav('${id}')"><span class="nav-pill-ind">${ic(icon, active)}</span><span class="nav-lbl">${lbl}</span></button>`;
+        }).join('')
       }</div>`;
     }
   }

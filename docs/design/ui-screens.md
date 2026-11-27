@@ -34,19 +34,24 @@ Top-Level Tabs (HorizontalPager)
 
 ### 2.1 Overview (`ui/screen/overview/`)
 
-Designed for **calm, at-a-glance status** with generous vertical rhythm — no multi-card Bento grid and no low-level daemon diagnostics dumped onto the home screen:
+Designed with **pure vertical native card rhythm (zero Bento grids)** — keeping high-signal Tailnet status inside each design system's standard card and list patterns while delegating heavy daemon controls and troubleshooting to secondary screens:
 
-1. **Top Bar:** Collapsing title (`TailDroid` or `Overview`) with a single quick-action icon button to open `AppearanceScreen`.
+1. **Top Bar:** Collapsing title (`Overview`) with a single quick-action icon button to open `AppearanceScreen` (`MiuixIcons.Theme` in Miuix / `Icons.Outlined.Palette` in Material 3).
 2. **Conditional Health Alert (hidden when healthy):** Shown *only* when root access is denied, the Root module is missing, or `moduleVersionCode != BuildConfig.VERSION_CODE`. Offers one-tap module install/update (when `ALLOW_SELF_MODULE_INSTALL` is enabled and confirmed via dialog) and a secondary link to `RuntimeScreen`.
-3. **Primary Connection Card:**
-   - Top row: semantic `StatusTag` (`Connected · Direct` / `Connected · DERP` / `Needs Login` / `Stopped` / `Daemon Down`) and compact online-peer count chip (taps to `Peers` tab).
-   - Headline: bold state title + tailnet name & MagicDNS hostname (omitted cleanly when empty).
-   - Identity row: one-tap copy chips for Tailscale IPv4 (`100.x.y.z`) and IPv6 (`fd7a:...`) in tabular monospace with copy feedback.
-   - Primary CTA: pill-shaped `Connect` / `Disconnect` / `Start Daemon` button (`>= 48.dp` height). When `BackendState == NeedsLogin`, also surfaces `Sign In` (opens auth URL) and `Copy URL`.
-4. **Quick Status & Routing Group (3 clean navigable rows):**
-   - **Exit Node:** Shows `None` or active node hostname; navigates to `ExitNodeScreen`.
-   - **Network Path:** Shows `Direct` or home DERP region + latency (`Tokyo · 28 ms`); navigates to `NetcheckScreen`.
-   - **Daemon & Runtime:** Shows `Running · v1.104.7` (or stopped/error state) with status dot; navigates to `RuntimeScreen`.
+3. **Card 1 — Primary Connection Status Card:**
+   - **Miuix:** Soft semantic-tinted Miuix `Card(insideMargin = PaddingValues(18.dp))` (soft green tint `#DFFAE4` light / `#1A3825` dark when connected, or clean neutral `surfaceContainer` when stopped) with crisp `22sp` SemiBold state headline, MagicDNS/tailnet subtitle, inline status pill (`Direct` / `DERP` / `Needs Login` / `Stopped`), and tactile Miuix pill power button (`Disconnect` / `Connect` / `Start Daemon`). Inline `Sign In` + `Copy URL` appear only in `NeedsLogin`.
+   - **Material 3 Expressive:** Native `Surface` / tonal `Card` (`28.dp` radius, `primaryContainer` when connected / `surfaceContainerHigh` when stopped) with leading Material Filled status icon (`Icons.Rounded.CheckCircle` / `CloudOff` / `VpnKey`), bold expressive headline + MagicDNS subtitle, semantic `StatusTag`, and `50.dp` expressive pill `Button`.
+4. **Card 2 — Tailnet Summary Card (vertical stacked info — NO Bento grid):**
+   - **Miuix:** Clean Miuix `Card(insideMargin = PaddingValues(16.dp))` with HyperOS-idiomatic icon + label/value stacked rows (24dp `MiuixIcons` tint, `12dp` icon spacing):
+     - **Tailscale IP:** `100.84.12.9` + `fd7a:115c::4a2` (`tnum` monospace, tap to copy)
+     - **Online Peers:** `6 / 9 Online` (taps to `Peers` tab)
+     - **Exit Node:** `None` or active node name (taps to `ExitNodeScreen`)
+   - **Material 3 Expressive:** Official segmented `ListItem` group (`ListItemDefaults.segmentedShapes(index, 3)`, `surfaceContainer`, `20.dp` outer / `4.dp` inner / `2.dp` gap, zero hairlines) with leading Material Rounded icons (`Dns`, `Hub`, `Public`) and trailing copy action / chevrons.
+5. **Card 3 — Service & Network Card (2 concise drill-down rows):**
+   - **Network Path:** Shows `Direct · Tokyo DERP (28 ms)` (or current relay state); navigates to `NetcheckScreen`.
+   - **Daemon & Runtime:** Shows `tailscaled v1.104.7 · Running` (or stopped/error state); navigates to `RuntimeScreen` (keeping PID, restart button, session traffic, Standby seam, and Environment Readiness off the home screen).
+   - **Miuix:** `SmallTitle` outside a Miuix `Card` containing two native `ArrowPreference` rows with `MiuixIcons`.
+   - **Material 3 Expressive:** Section label + 2-row segmented `ListItem` group (`ListItemDefaults.segmentedShapes(index, 2)`) with leading Material Rounded icons (`Bolt`, `Memory`) and trailing chevrons.
 
 ### 2.2 Peers (`ui/screen/peers/`)
 
@@ -59,10 +64,10 @@ Designed for **calm, at-a-glance status** with generous vertical rhythm — no m
 
 ### 2.3 Taildrop (`ui/screen/taildrop/` + `ShareToTaildropActivity`)
 
-- **Transfer Card:** Concise two-action card with primary `Receive Waiting Files` button (invokes `taildroid-ctl taildrop receive --once` and scans received files into MediaStore) and secondary tonal `Pick Files to Send` button (SAF `OpenMultipleDocuments` → online peer picker → foreground `TaildropTransferService`).
+- **Transfer Card:** Concise two-action card with primary `Send Files` button (SAF `OpenMultipleDocuments` → online peer picker → foreground `TaildropTransferService`) and secondary tonal `Receive Waiting Files` button (manual fallback invoking `taildroid-ctl taildrop receive --once` and scanning received files into MediaStore).
 - **Receive Settings Group:**
+  - `Auto-Receive` toggle (**default ON**) — event-driven automatic saving on arrival (zero polling via `tailscaled` `AwaitWaitingFiles` / `tailscale file get --loop`, compatible with future Wake Enhancer wake-on-packet)
   - `Save Folder` (displays `/sdcard/Download/Taildrop`, opens edit dialog)
-  - `Auto-Receive in Foreground` toggle (explicit foreground receive only; zero permanent background polling)
 - **Recently Received Group:** File-icon-badged rows showing filename, size/timestamp, and explicit `Open` / `Share` actions.
 - **Share Sheet (`ShareToTaildropActivity`):** Handles `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with an idiomatic peer-picker sheet matching the active `UiMode`.
 
