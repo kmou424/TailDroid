@@ -1,10 +1,12 @@
 package moe.kmou424.taildroid.ui.screen.netcheck
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingsGroup
@@ -32,7 +34,7 @@ fun NetcheckMiuix(
         }
         if (state.regions.isNotEmpty()) item { SmallTitle(stringResource(R.string.derp_latencies)) }
         items(state.regions) { (region, duration) ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
                 Text(stringResource(R.string.region, region))
                 Text(stringResource(R.string.latency_ms, duration / 1e6), style = TaildroidDesignTokens.Numerals)
                 LinearProgressIndicator(progress = { duration.toFloat() / state.maxLatency })

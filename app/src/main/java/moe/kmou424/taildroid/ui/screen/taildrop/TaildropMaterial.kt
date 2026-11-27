@@ -1,15 +1,23 @@
 package moe.kmou424.taildroid.ui.screen.taildrop
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -19,9 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.material.ExpressiveLink
+import moe.kmou424.taildroid.ui.component.material.ExpressiveEditDialog
+import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSwitch
+import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.material.TonalCard
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -34,6 +44,7 @@ fun TaildropMaterial(
         stringResource(R.string.taildrop),
         back = actions.dismiss.takeIf { state.shareOnly },
         overlay = {
+            if (state.editingFolder) ExpressiveEditDialog(state.folderRequest(actions), actions.dismissFolder)
             if (state.choosing) {
                 ModalBottomSheet(onDismissRequest = actions.dismiss) {
                     Text(
@@ -42,8 +53,20 @@ fun TaildropMaterial(
                         style = MaterialTheme.typography.titleLarge,
                     )
                     if (state.targets.isEmpty()) Text(stringResource(R.string.no_online_peers), Modifier.padding(20.dp))
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
-                        items(state.targets) { peer -> ExpressiveLink(peer.name, peer.target) { actions.select(peer) } }
+                    LazyColumn(
+                        Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        itemsIndexed(state.targets, key = { _, peer -> peer.id }) { index, peer ->
+                            ExpressiveRow(
+                                index,
+                                state.targets.size,
+                                onClick = { actions.select(peer) },
+                                supporting = peer.target?.let { { Text(it) } },
+                                trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                            ) { Text(peer.name) }
+                        }
                     }
                 }
             }
@@ -56,32 +79,62 @@ fun TaildropMaterial(
         }
         item {
             TonalCard {
-                Text(stringResource(R.string.receive), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.receive_folder), style = MaterialTheme.typography.labelLarge)
-                Text(state.folder)
-                ExpressiveSwitch(
-                    stringResource(R.string.receive_foreground),
-                    state.foreground,
-                    actions.foreground,
-                    enabled = state.receiveEnabled,
-                )
-                Button(actions.receive, enabled = state.receiveEnabled && !state.busy) { Text(stringResource(R.string.receive_waiting)) }
+                Button(actions.pick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = state.receiveEnabled, shape = CircleShape) {
+                    Text(stringResource(R.string.pick_files))
+                }
+                FilledTonalButton(
+                    actions.receive,
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    enabled = state.receiveEnabled && !state.busy,
+                    shape = CircleShape,
+                ) { Text(stringResource(R.string.receive_waiting)) }
             }
         }
         item {
-            TonalCard {
-                Text(stringResource(R.string.send), style = MaterialTheme.typography.titleLarge)
-                FilledTonalButton(actions.pick, enabled = state.receiveEnabled) { Text(stringResource(R.string.pick_files)) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.receive_settings), style = MaterialTheme.typography.labelLarge)
+                SegmentedList(2) { index ->
+                    if (index == 0) {
+                        ExpressiveRow(
+                            0,
+                            2,
+                            supporting = { Text(stringResource(R.string.auto_receive_hint)) },
+                            trailing = {
+                                ExpressiveSwitch(
+                                    state.autoReceive,
+                                    actions.setAutoReceive,
+                                    state.autoReceiveSupported && !state.busy,
+                                )
+                            },
+                        ) { Text(stringResource(R.string.auto_receive)) }
+                    } else {
+                        ExpressiveRow(
+                            1,
+                            2,
+                            onClick = actions.editFolder.takeIf { state.settingsEnabled && !state.busy },
+                            leading = { Icon(Icons.Rounded.Folder, null) },
+                            supporting = { Text(state.folder) },
+                            trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                        ) { Text(stringResource(R.string.receive_folder)) }
+                    }
+                }
             }
         }
         item { Text(stringResource(R.string.received_files), style = MaterialTheme.typography.titleLarge) }
         if (state.files.isEmpty()) item { Text(stringResource(R.string.no_received_files)) }
-        items(state.files, key = { it.path }) { file ->
-            TonalCard {
-                Text(file.name, style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton({ actions.open(file, false) }) { Text(stringResource(R.string.open)) }
-                    TextButton({ actions.open(file, true) }) { Text(stringResource(R.string.share)) }
+        if (state.files.isNotEmpty()) {
+            item {
+                SegmentedList(state.files.size) { index ->
+                    val file = state.files[index]
+                    ExpressiveRow(index, state.files.size, leading = { Icon(Icons.Rounded.Description, null) }, supporting = {
+                        Column {
+                            Text(file.displayMetadata())
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton({ actions.open(file, false) }) { Text(stringResource(R.string.open)) }
+                                TextButton({ actions.open(file, true) }) { Text(stringResource(R.string.share)) }
+                            }
+                        }
+                    }) { Text(file.name) }
                 }
             }
         }

@@ -2,12 +2,12 @@ package moe.kmou424.taildroid
 
 import android.app.Application
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import moe.kmou424.taildroid.core.Account
 import moe.kmou424.taildroid.core.CommandFailure
 import moe.kmou424.taildroid.core.ConfigKey
+import moe.kmou424.taildroid.core.ConfigSwitch
 import moe.kmou424.taildroid.core.DEFAULT_TAILDROP_DIR
 import moe.kmou424.taildroid.core.DoctorReport
 import moe.kmou424.taildroid.core.LibsuRunner
@@ -38,6 +39,7 @@ import moe.kmou424.taildroid.core.TailscaleStatus
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.transfer.ReceivedFiles
 import moe.kmou424.taildroid.transfer.TaildropTransferService
+import moe.kmou424.taildroid.ui.theme.AppLanguage
 import moe.kmou424.taildroid.ui.theme.ColorMode
 import moe.kmou424.taildroid.ui.theme.ThemeSettingsStore
 import moe.kmou424.taildroid.ui.theme.UiMode
@@ -57,7 +59,6 @@ data class RuntimeState(
     val logs: Map<LogSource, String> = emptyMap(),
     val doctor: DoctorReport? = null,
     val ping: Map<String, String> = emptyMap(),
-    val foregroundReceive: Boolean = false,
     val received: List<ReceivedFile> = emptyList(),
 ) {
     val peers: List<Peer>
@@ -66,6 +67,8 @@ data class RuntimeState(
                 compareByDescending<Peer> { it.online }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
             )
     val taildropDir: String get() = module?.config?.taildropDir ?: DEFAULT_TAILDROP_DIR
+    val autoReceiveSupported: Boolean get() = module?.config?.taildropAutoReceive != null
+    val taildropAutoReceive: Boolean get() = module?.config?.taildropAutoReceive == ConfigSwitch.On
 }
 
 class TaildroidViewModel(
@@ -90,26 +93,16 @@ class TaildroidViewModel(
 
     fun setKeyColor(seed: Int) = action { store.setKeyColor(seed) }
 
-    suspend fun poll() {
-        while (true) {
-            if (!updates.value.busy) {
-                mutex.withLock {
-                    refreshSnapshot()
-                    val state = updates.value
-                    if (state.foregroundReceive && state.module?.socketReady == true) {
-                        recover { receiveFiles() }
-                    }
-                }
-            }
-            delay(5_000)
-        }
-    }
+    fun setFloatingBottomBar(floating: Boolean) = action { store.setFloatingBottomBar(floating) }
 
     fun refresh() {
         viewModelScope.launch {
             updates.update { it.copy(refreshing = true) }
             try {
-                mutex.withLock { refreshSnapshot() }
+                mutex.withLock {
+                    refreshSnapshot()
+                    if (updates.value.module != null) recover { loadReceivedFiles() }
+                }
             } finally {
                 updates.update { it.copy(refreshing = false) }
             }
@@ -165,7 +158,7 @@ class TaildroidViewModel(
         action(refresh = true) {
             check(updates.value.health in setOf(ModuleHealth.Mismatch, ModuleHealth.Missing))
             installer.install(updates.value.module)
-            messages.trySend(app.getString(R.string.install_queued))
+            messages.trySend(localString(R.string.install_queued))
         }
 
     fun setConfig(
@@ -248,28 +241,26 @@ class TaildroidViewModel(
 
     fun receiveOnce() = action { receiveFiles() }
 
-    fun setForegroundReceive(enabled: Boolean) {
-        updates.update { it.copy(foregroundReceive = enabled) }
-    }
+    fun setTaildropAutoReceive(enabled: Boolean) = setConfig(ConfigKey.TAILDROP_AUTO_RECEIVE, enabled.toString())
 
     fun recentFiles() =
         action {
             if (updates.value.module != null) {
-                val files = receivedFiles.list(updates.value.taildropDir)
-                updates.update { it.copy(received = files) }
+                loadReceivedFiles()
             }
         }
 
     private suspend fun receiveFiles() {
-        val folder = updates.value.taildropDir
         try {
             ctl.receiveTaildropOnce()
         } finally {
-            val files = receivedFiles.list(folder)
-            val previous = updates.value.received
-            receivedFiles.scan(files.filterNot { file -> previous.any { it.path == file.path && it.modified == file.modified } })
-            updates.update { it.copy(received = files) }
+            loadReceivedFiles()
         }
+    }
+
+    private suspend fun loadReceivedFiles() {
+        val files = receivedFiles.list(updates.value.taildropDir)
+        updates.update { it.copy(received = files) }
     }
 
     fun send(
@@ -277,7 +268,7 @@ class TaildroidViewModel(
         target: String,
     ) {
         runCatching { TaildropTransferService.enqueue(app, files, target) }
-            .onFailure { messages.trySend(app.getString(R.string.transfer_failed)) }
+            .onFailure { messages.trySend(localString(R.string.transfer_failed)) }
     }
 
     fun open(
@@ -306,17 +297,17 @@ class TaildroidViewModel(
                 try {
                     block()
                 } catch (_: TimeoutCancellationException) {
-                    messages.trySend(app.getString(R.string.command_failed))
+                    messages.trySend(localString(R.string.command_failed))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
                     val text =
                         when (failure) {
-                            is RootUnavailable -> app.getString(R.string.root_denied)
-                            is ManagerUnavailable -> app.getString(R.string.manager_unavailable)
-                            is IllegalArgumentException -> app.getString(R.string.invalid_value)
-                            is CommandFailure -> failure.result.error.ifBlank { app.getString(R.string.command_failed) }
-                            else -> app.getString(R.string.command_failed)
+                            is RootUnavailable -> localString(R.string.root_denied)
+                            is ManagerUnavailable -> localString(R.string.manager_unavailable)
+                            is IllegalArgumentException -> localString(R.string.invalid_value)
+                            is CommandFailure -> failure.result.error.ifBlank { localString(R.string.command_failed) }
+                            else -> localString(R.string.command_failed)
                         }
                     messages.trySend(text)
                 } finally {
@@ -326,6 +317,10 @@ class TaildroidViewModel(
             }
         }
     }
+
+    private fun localString(
+        @StringRes id: Int,
+    ) = AppLanguage.wrap(app).getString(id)
 
     private suspend fun <T> recover(block: suspend () -> T): T? =
         try {

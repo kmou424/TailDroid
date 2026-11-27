@@ -5,6 +5,7 @@
   "daemonPid": null,
   "daemonWanted": "stopped",
   "socketReady": false,
+  "taildropAutoReceiveRunning": false,
   "tailscaleVersion": "",
   "wakeMode": "off",
   "config": {
@@ -13,6 +14,7 @@
     "TUN_NAME": "tailscale0",
     "PORT": "41641",
     "TAILDROP_DIR": "/sdcard/Download/Taildrop",
+    "TAILDROP_AUTO_RECEIVE": "true",
     "VERBOSE": "0",
     "EXTRA_DAEMON_FLAGS": "",
     "WAKE_MODE": "off"

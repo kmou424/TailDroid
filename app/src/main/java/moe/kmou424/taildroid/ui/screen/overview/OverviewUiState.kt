@@ -61,9 +61,9 @@ data class OverviewUiState(
 data class OverviewActions(
     val refresh: () -> Unit,
     val power: () -> Unit,
-    val restart: () -> Unit,
     val install: () -> Unit,
-    val doctor: () -> Unit,
+    val runtime: () -> Unit,
+    val appearance: () -> Unit,
     val peers: () -> Unit,
     val exitNode: () -> Unit,
     val netcheck: () -> Unit,

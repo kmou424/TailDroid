@@ -70,11 +70,17 @@ class ModuleSelfInstaller(
 
     suspend fun available(): Boolean =
         withContext(Dispatchers.IO) {
-            BuildConfig.ALLOW_SELF_MODULE_INSTALL &&
-                ZipFile(source).use {
-                    it.getEntry("module.prop") != null &&
-                        it.getEntry("META-INF/com/google/android/update-binary") != null
+            synchronized(availability) {
+                availability.getOrPut(source) {
+                    BuildConfig.ALLOW_SELF_MODULE_INSTALL &&
+                        runCatching {
+                            ZipFile(source).use {
+                                it.getEntry("module.prop") != null &&
+                                    it.getEntry("META-INF/com/google/android/update-binary") != null
+                            }
+                        }.getOrDefault(false)
                 }
+            }
         }
 
     suspend fun install(installed: ModuleStatus?): String {
@@ -97,6 +103,10 @@ class ModuleSelfInstaller(
             "/sbin/magisk" to listOf("--install-module"),
             "/debug_ramdisk/magisk" to listOf("--install-module"),
         )
+
+    private companion object {
+        val availability = mutableMapOf<String, Boolean>()
+    }
 }
 
 class ManagerUnavailable : Exception()

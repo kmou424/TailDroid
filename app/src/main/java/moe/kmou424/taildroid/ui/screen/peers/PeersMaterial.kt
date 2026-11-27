@@ -1,43 +1,63 @@
 package moe.kmou424.taildroid.ui.screen.peers
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Laptop
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
-import moe.kmou424.taildroid.ui.component.statustag.StatusTag
+import moe.kmou424.taildroid.ui.component.material.ExpressiveSegments
+import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PeersMaterial(
     state: PeersUiState,
     actions: PeersActions,
 ) {
     val shown = state.shown
-    ExpressiveScaffold(stringResource(R.string.peers), refreshing = state.refreshing, refresh = actions.refresh) {
+    val sectionPadding = TaildroidDesignTokens.MaterialSectionGap - ListItemDefaults.SegmentedGap
+    ExpressiveScaffold(
+        stringResource(R.string.peers),
+        refreshing = state.refreshing,
+        refresh = actions.refresh,
+        itemSpacing = ListItemDefaults.SegmentedGap,
+    ) {
         item {
             val focus = LocalFocusManager.current
             SearchBar(
@@ -55,36 +75,34 @@ fun PeersMaterial(
                 },
                 expanded = false,
                 onExpandedChange = {},
+                modifier = Modifier.padding(bottom = sectionPadding),
             ) {}
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PeerFilter.entries.forEach { filter ->
-                    FilterChip(
-                        selected = state.filter == filter,
-                        onClick = { actions.filter(filter) },
-                        label = { Text(stringResource(filter.label)) },
-                    )
+            Box(Modifier.padding(bottom = sectionPadding)) {
+                ExpressiveSegments(PeerFilter.entries.map { stringResource(it.label) }, state.filter.ordinal) {
+                    actions.filter(PeerFilter.entries[it])
                 }
             }
         }
         if (shown.isEmpty()) item { Text(stringResource(R.string.empty)) }
-        itemsIndexed(shown) { index, peer ->
+        itemsIndexed(shown, key = { _, peer -> peer.id }) { index, peer ->
             val path = peer.pathStatus()
-            val top = if (index == 0) 20.dp else 4.dp
-            val bottom = if (index == shown.lastIndex) 20.dp else 4.dp
-            Surface(
+            ExpressiveRow(
+                index,
+                shown.size,
                 onClick = { actions.open(peer) },
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(top, top, bottom, bottom),
-            ) {
-                ListItem(
-                    headlineContent = { Text(peer.name) },
-                    overlineContent = { Text(peer.os) },
-                    supportingContent = {
+                leading = { PeerIconMaterial(peer) },
+                supporting = {
+                    Column {
                         peer.target?.let { Text(it, style = TaildroidDesignTokens.Numerals) }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (peer.exitNodeOption) Text(stringResource(R.string.exit_node), style = MaterialTheme.typography.labelSmall)
+                            if (peer.exitNodeOption) {
+                                Text(
+                                    stringResource(R.string.exit_node),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                             if (!peer.primaryRoutes.isNullOrEmpty()) {
                                 Text(
                                     stringResource(R.string.subnets),
@@ -92,11 +110,36 @@ fun PeersMaterial(
                                 )
                             }
                         }
-                    },
-                    trailingContent = { StatusTag(path.label.resolve(), path.tone) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-            }
+                    }
+                },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusTagMaterial(path.label.resolve(), path.tone)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                    }
+                },
+            ) { Text(peer.name, style = MaterialTheme.typography.titleSmall) }
         }
+    }
+}
+
+@Composable
+private fun PeerIconMaterial(peer: Peer) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(40.dp).background(colors.primaryContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        val icon =
+            when (peer.device) {
+                PeerDevice.Mobile -> Icons.Rounded.Smartphone
+                PeerDevice.Desktop -> Icons.Rounded.Laptop
+                PeerDevice.Server -> Icons.Rounded.Dns
+            }
+        Icon(icon, peer.os.takeIf(String::isNotBlank), Modifier.size(22.dp), tint = colors.onPrimaryContainer)
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .size(10.dp)
+                .background(if (peer.online) Color(0xFF22A45D) else colors.outline, CircleShape)
+                .border(2.dp, colors.surfaceContainer, CircleShape),
+        )
     }
 }

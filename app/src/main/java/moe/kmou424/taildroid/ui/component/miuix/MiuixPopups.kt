@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.ui.component.miuix
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import top.yukonga.miuix.kmp.basic.Text
@@ -48,7 +49,7 @@ fun MiuixDialogAction(
 fun MiuixSheet(
     title: String,
     dismiss: () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (PaddingValues) -> Unit,
 ) {
     if (supportsMiuixGlass()) {
         GlassBottomSheet(
@@ -56,9 +57,10 @@ fun MiuixSheet(
             show = true,
             backdrop = LocalPageBackdrop.current,
             title = title,
+            progressiveBlur = true,
             content = content,
         )
     } else {
-        OverlayBottomSheet(show = true, title = title, onDismissRequest = dismiss, content = content)
+        OverlayBottomSheet(show = true, title = title, onDismissRequest = dismiss) { content(PaddingValues()) }
     }
 }

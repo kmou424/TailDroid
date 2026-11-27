@@ -1,31 +1,49 @@
 package moe.kmou424.taildroid.ui.component.bottombar
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationItemIconPosition
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 
 private fun Tab.icon(selected: Boolean) =
     when (this) {
-        Tab.Overview -> if (selected) Icons.Filled.Dashboard else Icons.Outlined.Dashboard
-        Tab.Peers -> if (selected) Icons.Filled.People else Icons.Outlined.People
-        Tab.Taildrop -> if (selected) Icons.Filled.Folder else Icons.Outlined.Folder
+        Tab.Overview -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+        Tab.Peers -> if (selected) Icons.Filled.Hub else Icons.Outlined.Hub
+        Tab.Taildrop -> if (selected) Icons.Filled.SwapVert else Icons.Outlined.SwapVert
         Tab.Settings -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
     }
 
@@ -34,9 +52,49 @@ private fun Tab.icon(selected: Boolean) =
 fun BottomBarMaterial(
     selected: Int,
     select: (Int) -> Unit,
-    modifier: Modifier,
+    floating: Boolean,
+    modifier: Modifier = Modifier,
+    horizontal: Boolean = false,
 ) {
-    ShortNavigationBar(modifier = modifier, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    val colors = MaterialTheme.colorScheme
+    if (floating) {
+        HorizontalFloatingToolbar(
+            expanded = true,
+            modifier = modifier,
+            shape = CircleShape,
+            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
+        ) {
+            for (tab in Tab.entries) {
+                val active = selected == tab.ordinal
+                val label = stringResource(tab.title)
+                val foreground = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant
+                Row(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .sizeIn(minWidth = 48.dp)
+                        .clip(CircleShape)
+                        .background(if (active) colors.secondaryContainer else Color.Transparent)
+                        .selectable(active, role = Role.Tab, onClick = { select(tab.ordinal) })
+                        .padding(horizontal = if (active) 12.dp else 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(tab.icon(active), if (active) null else label, tint = foreground)
+                    if (active) {
+                        Text(
+                            label,
+                            color = foreground,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+    ShortNavigationBar(modifier = modifier, containerColor = colors.surfaceContainer) {
         for (tab in Tab.entries) {
             val active = selected == tab.ordinal
             ShortNavigationBarItem(
@@ -44,6 +102,8 @@ fun BottomBarMaterial(
                 onClick = { select(tab.ordinal) },
                 icon = { Icon(tab.icon(active), null) },
                 label = { Text(stringResource(tab.title)) },
+                iconPosition = if (horizontal) NavigationItemIconPosition.Start else NavigationItemIconPosition.Top,
+                colors = ShortNavigationBarItemDefaults.colors(selectedIndicatorColor = colors.secondaryContainer),
             )
         }
     }

@@ -28,6 +28,7 @@ import moe.kmou424.taildroid.MainActivity
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.CancellableRootRunner
 import moe.kmou424.taildroid.core.TailscaleClient
+import moe.kmou424.taildroid.ui.theme.AppLanguage
 import java.io.File
 import java.util.UUID
 
@@ -42,6 +43,8 @@ class TaildropTransferService : Service() {
     private var transfer: Job? = null
     private var latestStartId = 0
     private lateinit var notifications: NotificationManager
+
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
     override fun onCreate() {
         super.onCreate()
@@ -172,7 +175,7 @@ class TaildropTransferService : Service() {
         val builder =
             Notification
                 .Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_taildroid)
+                .setSmallIcon(R.drawable.ic_qs_taildroid)
                 .setContentTitle(getString(R.string.taildrop))
                 .setContentText(text)
                 .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))

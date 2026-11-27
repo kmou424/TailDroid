@@ -17,10 +17,11 @@ class TaildroidCtlParserTest {
         assertEquals("stopped", status.daemonWanted)
         assertFalse(status.daemonRunning)
         assertFalse(status.socketReady)
+        assertFalse(status.taildropAutoReceiveRunning)
         assertNull(status.daemonPid)
         assertEquals("", status.tailscaleVersion)
         assertEquals("off", status.wakeMode)
-        assertEquals(ModuleConfig(), status.config)
+        assertEquals(ModuleConfig(taildropAutoReceive = ConfigSwitch.On), status.config)
     }
 
     @Test
@@ -29,20 +30,43 @@ class TaildroidCtlParserTest {
             TaildroidCtlParser.status(
                 """
                 {"moduleVersion":"1.2.3","moduleVersionCode":45,"daemonRunning":true,"daemonPid":12345,
-                 "daemonWanted":"running","socketReady":true,"tailscaleVersion":"1.104.7","wakeMode":"off",
+                 "daemonWanted":"running","socketReady":true,"taildropAutoReceiveRunning":true,"tailscaleVersion":"1.104.7","wakeMode":"off",
                  "config":{"AUTO_START":"false","TUN_MODE":"userspace","TUN_NAME":"tail0","PORT":"0",
-                 "TAILDROP_DIR":"/sdcard/My \"Files\"","VERBOSE":"2","EXTRA_DAEMON_FLAGS":"--no-logs-no-support","WAKE_MODE":"off"},
+                 "TAILDROP_DIR":"/sdcard/My \"Files\"","TAILDROP_AUTO_RECEIVE":"false","VERBOSE":"2",
+                 "EXTRA_DAEMON_FLAGS":"--no-logs-no-support","WAKE_MODE":"off"},
                  "unknownFutureField":true}
                 """.trimIndent(),
             )
         assertTrue(status.daemonRunning)
         assertTrue(status.socketReady)
+        assertTrue(status.taildropAutoReceiveRunning)
         assertEquals(12345, status.daemonPid)
         assertEquals("1.104.7", status.tailscaleVersion)
         assertEquals(
-            ModuleConfig(ConfigSwitch.Off, "userspace", "tail0", "0", "/sdcard/My \"Files\"", "2", "--no-logs-no-support", "off"),
+            ModuleConfig(
+                ConfigSwitch.Off,
+                "userspace",
+                "tail0",
+                "0",
+                "/sdcard/My \"Files\"",
+                ConfigSwitch.Off,
+                "2",
+                "--no-logs-no-support",
+            ),
             status.config,
         )
+    }
+
+    @Test
+    fun legacyModuleStatusReportsAutoReceiveAsUnsupported() {
+        val legacy =
+            wireFixture("module-stopped")
+                .lineSequence()
+                .filterNot { "taildropAutoReceiveRunning" in it || "TAILDROP_AUTO_RECEIVE" in it }
+                .joinToString("\n")
+        val parsed = TaildroidCtlParser.status(legacy)
+        assertFalse(parsed.taildropAutoReceiveRunning)
+        assertNull(parsed.config.taildropAutoReceive)
     }
 
     @Test

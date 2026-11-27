@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -17,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.LogSource
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
+import moe.kmou424.taildroid.ui.component.material.ExpressiveSegments
 import moe.kmou424.taildroid.ui.component.material.TonalCard
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 
@@ -29,14 +27,11 @@ fun LogsMaterial(
         if (state.available) actions.load(state.source)
     }, refreshing = state.busy) {
         item {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                LogSource.entries.forEachIndexed { index, source ->
-                    SegmentedButton(
-                        selected = source == state.source,
-                        onClick = { actions.select(source) },
-                        shape = SegmentedButtonDefaults.itemShape(index, LogSource.entries.size),
-                    ) { Text(stringResource(if (source == LogSource.Daemon) R.string.daemon else R.string.service)) }
-                }
+            ExpressiveSegments(
+                LogSource.entries.map { stringResource(if (it == LogSource.Daemon) R.string.daemon else R.string.service) },
+                state.source.ordinal,
+            ) {
+                actions.select(LogSource.entries[it])
             }
         }
         item {

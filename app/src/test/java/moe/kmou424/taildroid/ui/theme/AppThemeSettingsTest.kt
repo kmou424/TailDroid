@@ -51,4 +51,16 @@ class AppThemeSettingsTest {
         val invalid = preferencesOf(ThemePreferences.ui to "future", ThemePreferences.color to "later", ThemePreferences.seed to 123)
         assertEquals(AppThemeSettings(UiMode.Miuix), ThemePreferences.decode(invalid, "V14"))
     }
+
+    @Test
+    fun floatingBottomBarDefaultsOnAndPersistsBothValuesInEitherMode() {
+        for (mode in UiMode.entries) {
+            val ui = ThemePreferences.ui to mode.stored
+            assertEquals(true, ThemePreferences.decode(preferencesOf(ui), "").floatingBottomBar)
+            for (floating in listOf(true, false)) {
+                val stored = preferencesOf(ui, ThemePreferences.floatingBottomBar to floating)
+                assertEquals(floating, ThemePreferences.decode(stored, "").floatingBottomBar)
+            }
+        }
+    }
 }

@@ -15,20 +15,13 @@ This document is the authoritative project-level UI/UX design system for the `Ta
 
 ## 2. Dependency Alignment & Runtime Safety Contract
 
-Pin compatible Compose, Material 3 Expressive, MaterialKolor, and Miuix releases in `gradle/libs.versions.toml` to prevent binary or runtime mismatches when switching `UiMode`:
-
-- `compose-bom`: `2026.09.00` (or newer aligned release matching `miuix` transitive Compose artifacts)
-- `androidx.compose.material3:material3`: `1.5.0-alpha28` (aligned with `compose-bom` `2026.09.00` and `KernelSU`'s verified dual-theme baseline)
-- `com.materialkolor:material-kolor`: `5.0.1`
-- `top.yukonga.miuix.kmp:*`: `0.9.5-beta03`
-- `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` in `AndroidManifest.xml`, gated at runtime by `supportsMiuixGlass()` (`Build.VERSION.SDK_INT >= 33`) with native non-blur Miuix components (`TopAppBar`, `FloatingNavigationBar`, `NavigationBar`) on API 31–32.
+The [version catalog](../../gradle/libs.versions.toml) pins the compatible Compose, stable Material 3 Expressive, MaterialKolor, and HyperOS 4 Miuix releases. The [Android manifest](../../app/src/main/AndroidManifest.xml) overrides the Miuix blur library's minimum API; `supportsMiuixGlass()` gates glass components at API 33, with native non-glass Miuix components on API 31–32.
 
 ### Zero Cross-Toolkit Contamination (`ToolkitIsolationTest`)
 
 A JVM unit test (`ToolkitIsolationTest`) enforces source-level toolkit boundaries on every test run:
 
-- `ui/shell/MaterialShell.kt`, `ui/component/material/**`, `ui/component/**/*Material.kt`, and `ui/screen/**/*Material.kt` MUST contain **zero** `top.yukonga.miuix.*` imports.
-- `ui/shell/MiuixShell.kt`, `ui/component/miuix/**`, `ui/component/**/*Miuix.kt`, and `ui/screen/**/*Miuix.kt` MUST contain **zero** `androidx.compose.material3.*` imports.
+- Files named for one toolkit and files in its component directory may reference only that toolkit. Shared files across the Companion app may reference neither toolkit directly. The test checks imports and fully qualified references.
 - `TaildroidApp.kt` keys root shell composition on `appearance.uiMode` and dispatches to `MiuixShell` or `MaterialShell`. Never wrap `UiMode` switches in `movableContentOf`; ViewModel `StateFlow` preserves runtime state cleanly across switches without carrying stale toolkit nodes or `CompositionLocal` state.
 - `MiuixShell` owns `miuix-nav` (`NavDisplay` with `NavTransitions.MiuixDefault`). `MaterialShell` owns a pure-Compose back-stack (`rememberSaveable` / snapshot state list + `BackHandler` + `AnimatedContent` driven by `MaterialTheme.motionScheme`), with zero `miuix-nav` dependency and zero reflection-dependent serialization.
 
@@ -78,7 +71,8 @@ Persisted in Jetpack DataStore (`appearance`):
 - `floatingBottomBar`: `Boolean` (default **`true`**) — controls floating vs docked bottom navigation across **both** themes
 - `colorMode`: `System` | `Light` | `Dark` | `Amoled`
 - `keyColor`: `0` (Dynamic Wallpaper / Monet) or curated seed palette (`#3B5BDB` Indigo default, `#007D68` Teal, `#0284C7` Ocean, `#8D4386` Orchid, `#B45116` Terracotta)
-- `language`: `AppLanguage.System` | `AppLanguage.Chinese` (`"zh"`) | `AppLanguage.English` (`"en"`)
+
+The language selection uses Android's locale storage described below.
 
 ## 5. Dual-Theme Component Contract
 
@@ -93,8 +87,8 @@ Persisted in Jetpack DataStore (`appearance`):
 | **Primary Buttons & Switches** | Miuix `Button` (`ButtonDefaults.CornerRadius = 16.dp` rounded rectangle) + native Miuix `Switch` (flat HyperOS track, no outline border or thumb checkmark) | M3 Expressive full-pill `Button` (`CircleShape`) + native M3 `Switch` (outlined track when off, expanded thumb with checkmark when on) |
 | **Content Cards** | Miuix `Card(insideMargin = PaddingValues(16.dp))` | M3 tonal `Card` (`primaryContainer` for active hero, `surfaceContainerLow` for standard cards, `28.dp` hero / `20.dp` standard radius) |
 | **Grouped Lists & Settings** | `SmallTitle` outside `Card` wrapping `ArrowPreference` / `SwitchPreference` / `BasicComponent` / `GlassDropdownPreference` (default `0.dp` card `insideMargin` per official Miuix example) | M3 Expressive segmented `ListItem` groups using `ListItemDefaults.segmentedShapes(index, count)` + `ListItemDefaults.segmentedColors()` + `ListItemDefaults.SegmentedGap` (`2.dp`), with leading Material Rounded icons and trailing chevrons |
-| **Inline Filter / Mode Selectors** | Official Miuix `TabRow` / `TabRowWithContour` (HyperOS rounded segmented track with elevated active tab card) | Official M3 Expressive **Connected Button Group** (`ButtonGroupDefaults.connectedLeading/Middle/TrailingButtonShapes` + `ToggleButton`) |
-| **Dialogs & Sheets** | `OverlayDialog` / `OverlayBottomSheet` mounted outside `layerBackdrop` | `AlertDialog` / `ModalBottomSheet` |
+| **Inline Filter / Mode Selectors** | Native `TabRowWithContour`; inline controls are drawn inside the page backdrop source | Official M3 Expressive **Connected Button Group** (`ButtonGroupDefaults.connectedLeading/Middle/TrailingButtonShapes` + `ToggleButton`) |
+| **Dialogs & Sheets** | `GlassDialog` / `GlassBottomSheet` on API 33+, with a progressive blur sheet header where content scrolls; `OverlayDialog` / `OverlayBottomSheet` on API 31–32. Popups mount outside `layerBackdrop`. | `AlertDialog` / `ModalBottomSheet` |
 
 ## 6. Verified Icon Mapping
 
@@ -122,5 +116,5 @@ Persisted in Jetpack DataStore (`appearance`):
 - **Per-App Language Config:** `app/src/main/res/xml/locales_config.xml` declares `en` and `zh` and is registered via `android:localeConfig="@xml/locales_config"` in `AndroidManifest.xml`.
 - **In-App Language Switcher:** Settings → Appearance provides `Follow System` / `简体中文` / `English`:
   - API 33+: delegates to `LocaleManager.setApplicationLocales(LocaleList.forLanguageTags(...))`.
-  - API 31–32: persists language tag in DataStore / SharedPreferences and applies it in `ComponentActivity.attachBaseContext` with activity recreation.
+  - API 31–32: persists the language tag in `taildroid_locale` SharedPreferences and applies it in `ComponentActivity.attachBaseContext` with activity recreation.
 - **Release Gate:** `scripts/verify_release.py` inspects the final `TailDroid-*.apk` via `aapt2 dump resources` and fails the build if either default (`en`) or `zh` string configurations are missing.

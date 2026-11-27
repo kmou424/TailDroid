@@ -10,6 +10,7 @@ data class ModuleConfig(
     @SerialName("TUN_NAME") val tunName: String = "tailscale0",
     @SerialName("PORT") val port: String = "41641",
     @SerialName("TAILDROP_DIR") val taildropDir: String = DEFAULT_TAILDROP_DIR,
+    @SerialName("TAILDROP_AUTO_RECEIVE") val taildropAutoReceive: ConfigSwitch? = null,
     @SerialName("VERBOSE") val verbose: String = "0",
     @SerialName("EXTRA_DAEMON_FLAGS") val extraDaemonFlags: String = "",
     @SerialName("WAKE_MODE") val wakeMode: String = "off",
@@ -35,6 +36,7 @@ data class ModuleStatus(
     val tailscaleVersion: String?,
     val wakeMode: String,
     val config: ModuleConfig,
+    val taildropAutoReceiveRunning: Boolean = false,
 )
 
 @Serializable
@@ -57,7 +59,7 @@ enum class LogSource(
     Service("service"),
 }
 
-enum class ConfigKey { AUTO_START, TUN_MODE, TUN_NAME, PORT, TAILDROP_DIR, VERBOSE, EXTRA_DAEMON_FLAGS, WAKE_MODE }
+enum class ConfigKey { AUTO_START, TUN_MODE, TUN_NAME, PORT, TAILDROP_DIR, TAILDROP_AUTO_RECEIVE, VERBOSE, EXTRA_DAEMON_FLAGS, WAKE_MODE }
 
 object TaildroidCtlParser {
     fun status(payload: String): ModuleStatus = WireJson.decodeFromString(payload)

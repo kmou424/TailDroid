@@ -2,6 +2,7 @@ package moe.kmou424.taildroid.ui.screen.peerdetail
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -41,7 +42,7 @@ fun PeerDetailMiuix(
         item {
             val path = peer.pathStatus()
             SmallTitle(stringResource(R.string.reachability))
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
                 StatusTag(path.label.resolve(), path.tone)
                 listOf(peer.endpoint, peer.relay, peer.trafficSummary()).filter(String::isNotBlank).forEach {
                     Text(it, style = TaildroidDesignTokens.Numerals)

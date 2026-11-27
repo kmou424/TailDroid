@@ -17,6 +17,7 @@ import java.util.UUID
 data class ReceivedFile(
     val path: String,
     val modified: Long,
+    val sizeBytes: Long,
 ) {
     val name: String get() = path.substringAfterLast('/')
 }
@@ -25,6 +26,8 @@ class ReceivedFiles(
     private val context: Context,
     private val runner: CommandRunner,
 ) {
+    private var seen = emptySet<ReceivedFile>()
+
     suspend fun list(folder: String): List<ReceivedFile> {
         val shared = sharedDirectory(folder) ?: return emptyList()
         val find =
@@ -44,24 +47,26 @@ class ReceivedFiles(
                 "+",
             )
         val output = runner.execute("$find | /system/bin/base64 -w 0")
-        if (output.code != 0 || output.output.isBlank()) return emptyList()
-        return Base64
-            .getMimeDecoder()
-            .decode(output.output)
-            .decodeToString()
-            .split('\u0000')
-            .dropLast(1)
-            .chunked(2)
-            .mapNotNull { fields ->
-                val timestamp = fields.firstOrNull()?.toLongOrNull() ?: return@mapNotNull null
-                val path = fields.getOrNull(1)?.takeIf { it.startsWith("$shared/") } ?: return@mapNotNull null
-                ReceivedFile(path, timestamp)
-            }.sortedWith(compareByDescending<ReceivedFile> { it.modified }.thenBy { it.name })
-            .take(50)
-    }
-
-    fun scan(files: List<ReceivedFile>) {
-        if (files.isNotEmpty()) MediaScannerConnection.scanFile(context, files.map { it.path }.toTypedArray(), null, null)
+        if (output.code != 0) return emptyList()
+        val files =
+            Base64
+                .getMimeDecoder()
+                .decode(output.output)
+                .decodeToString()
+                .split('\u0000')
+                .dropLast(1)
+                .chunked(2)
+                .mapNotNull { fields ->
+                    val stats = fields[0].split(' ', limit = 2)
+                    val timestamp = stats[0].toLongOrNull() ?: return@mapNotNull null
+                    val size = stats.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+                    val path = fields.getOrNull(1)?.takeIf { it.startsWith("$shared/") } ?: return@mapNotNull null
+                    ReceivedFile(path, timestamp, size)
+                }
+        val added = files.filterNot(seen::contains)
+        if (added.isNotEmpty()) MediaScannerConnection.scanFile(context, added.map { it.path }.toTypedArray(), null, null)
+        seen = files.toSet()
+        return files.sortedWith(compareByDescending<ReceivedFile> { it.modified }.thenBy { it.name }).take(50)
     }
 
     suspend fun intent(
@@ -130,8 +135,8 @@ class ReceivedFiles(
     private companion object {
         const val EXPORT_TTL = 24 * 60 * 60 * 1000L
         const val FILE_TIMES = """for file do
-            modified=${'$'}(/system/bin/stat -c %Y "${'$'}file") || continue
-            printf '%s\0%s\0' "${'$'}modified" "${'$'}file"
+            stats=${'$'}(/system/bin/stat -c '%Y %s' "${'$'}file") || continue
+            printf '%s\0%s\0' "${'$'}stats" "${'$'}file"
         done"""
 
         // Shared storage may outlive the index; recheck the canonical file before exporting it.

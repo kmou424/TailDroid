@@ -16,8 +16,9 @@ object TaildroidDesignTokens {
     val Gap = 8.dp
     val MiuixGutter = 12.dp
     val MaterialGutter = 16.dp
+    val MaterialSectionGap = 16.dp
     val OuterRadius = 20.dp
-    val HeroRadius = 24.dp
+    val HeroRadius = 28.dp
     val IconSize = 24.dp
     val TouchTarget = 48.dp
     val Numerals = TextStyle(fontFeatureSettings = "tnum", fontFamily = FontFamily.Monospace)

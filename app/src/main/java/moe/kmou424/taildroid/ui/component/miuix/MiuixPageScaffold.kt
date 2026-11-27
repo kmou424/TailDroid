@@ -3,6 +3,7 @@ package moe.kmou424.taildroid.ui.component.miuix
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -55,6 +56,7 @@ fun MiuixPageScaffold(
     back: (() -> Unit)? = null,
     refreshing: Boolean = false,
     refresh: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
     overlay: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
@@ -71,7 +73,7 @@ fun MiuixPageScaffold(
                 if (supportsMiuixGlass()) {
                     GlassTopAppBar(
                         title = title,
-                        expandable = true,
+                        expandable = back == null,
                         progressiveBlur = true,
                         isContentScrolled = list.canScrollBackward,
                         scrollBehavior = scroll,
@@ -84,10 +86,12 @@ fun MiuixPageScaffold(
                                 }
                             }
                         },
+                        actions = actions,
                     )
                 } else {
                     TopAppBar(
                         title = title,
+                        expandable = back == null,
                         scrollBehavior = scroll,
                         navigationIcon = {
                             if (back != null) {
@@ -96,6 +100,7 @@ fun MiuixPageScaffold(
                                 }
                             }
                         },
+                        actions = actions,
                     )
                 }
             },

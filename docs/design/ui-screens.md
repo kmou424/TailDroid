@@ -66,7 +66,7 @@ Designed with **pure vertical native card rhythm (zero Bento grids)** — keepin
 
 - **Transfer Card:** Concise two-action card with primary `Send Files` button (SAF `OpenMultipleDocuments` → online peer picker → foreground `TaildropTransferService`) and secondary tonal `Receive Waiting Files` button (manual fallback invoking `taildroid-ctl taildrop receive --once` and scanning received files into MediaStore).
 - **Receive Settings Group:**
-  - `Auto-Receive` toggle (**default ON**) — event-driven automatic saving on arrival (zero polling via `tailscaled` `AwaitWaitingFiles` / `tailscale file get --loop`, compatible with future Wake Enhancer wake-on-packet)
+  - `Auto-Receive` toggle (**default ON** on supporting Root modules) — event-driven automatic saving on arrival via `tailscale file get --loop`. The toggle is off and disabled if the Root module does not expose the setting. TailDroid adds no periodic receiver polling; the stock CLI renews its long LocalAPI wait and retries transient errors.
   - `Save Folder` (displays `/sdcard/Download/Taildrop`, opens edit dialog)
 - **Recently Received Group:** File-icon-badged rows showing filename, size/timestamp, and explicit `Open` / `Share` actions.
 - **Share Sheet (`ShareToTaildropActivity`):** Handles `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with an idiomatic peer-picker sheet matching the active `UiMode`.
@@ -139,9 +139,9 @@ Focused Tailscale client flags and control-plane overrides:
 - **Exit Node (`ui/screen/exitnode/`):** `None`, `Suggested`, eligible exit-node peers, and `Allow LAN Access` toggle.
 - **Subnet Routes (`ui/screen/subnets/`):** `Accept Routes` toggle + editable advertised CIDR list.
 - **Netcheck (`ui/screen/netcheck/`):** Refresh action, UDP/IPv4/IPv6/Mapping-Varies/Hairpinning summary badges, and sorted DERP region latency bars in `tnum`.
-- **Logs (`ui/screen/logs/`):** Source switcher (`Daemon` / `Service` — Connected Button Group in Material 3, segmented selector in Miuix), search filter, monospace log viewer, and `Copy` / `Share` actions.
+- **Logs (`ui/screen/logs/`):** Native segmented source switcher (`Daemon` / `Service`), search filter, monospace log viewer, and `Copy` / `Share` actions.
 - **About (`ui/screen/about/`):** Adaptive Icon preview badge, `TailDroid` version, installed module version, `tailscaled` version, project license (`PolyForm-Noncommercial-1.0.0`), `NOTICE`, `THIRD_PARTY_NOTICES.md`, and generated dependency license catalog (`LicenseDetailScreen`).
 
 ## 4. System Integration
 
-- **Quick Settings Tile (`TailscaleTileService`):** Uses `ic_qs_taildroid`, displays `Connected` / `Disconnected` / `Unavailable`, and toggles `tailscale up` / `tailscale down` via root shell without launching `MainActivity`.
+- **Quick Settings Tile (`TailscaleTileService`):** Uses `ic_qs_taildroid`, displays the current connection state, and toggles `tailscale up` / `tailscale down` via root shell without launching `MainActivity`. A tap while the daemon is stopped starts it before bringing Tailscale up.

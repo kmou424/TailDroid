@@ -12,6 +12,16 @@ enum class PeerFilter(
     Subnets(R.string.subnets),
 }
 
+enum class PeerDevice { Mobile, Desktop, Server }
+
+internal val Peer.device: PeerDevice
+    get() =
+        when (os.lowercase()) {
+            "android", "ios", "ipados" -> PeerDevice.Mobile
+            "macos", "darwin", "windows" -> PeerDevice.Desktop
+            else -> PeerDevice.Server
+        }
+
 data class PeersUiState(
     val peers: List<Peer>,
     val refreshing: Boolean,

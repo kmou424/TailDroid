@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -74,4 +75,14 @@ fun MiuixChoice(
     } else {
         WindowDropdownPreference(items = items, selectedIndex = selected, title = title, onSelectedIndexChange = change)
     }
+}
+
+@Composable
+fun MiuixSegments(
+    options: List<String>,
+    selected: Int,
+    select: (Int) -> Unit,
+) {
+    // These selectors are drawn inside the page backdrop source.
+    TabRowWithContour(options, selected, select)
 }

@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.transfer
 
+import android.content.Context
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.CancellationException
@@ -13,6 +14,7 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.LibsuRunner
 import moe.kmou424.taildroid.core.TaildroidCtlClient
 import moe.kmou424.taildroid.core.TailscaleClient
+import moe.kmou424.taildroid.ui.theme.AppLanguage
 
 class TailscaleTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -21,6 +23,8 @@ class TailscaleTileService : TileService() {
     private val tailscale = TailscaleClient(runner)
     private var update: Job? = null
     private var toggling = false
+
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
     override fun onStartListening() {
         if (toggling) return
@@ -37,7 +41,11 @@ class TailscaleTileService : TileService() {
             update =
                 scope.launch {
                     try {
-                        if (ctl.status().socketReady) {
+                        val status = ctl.status()
+                        if (!status.daemonRunning) {
+                            ctl.startDaemon()
+                            tailscale.up()
+                        } else if (status.socketReady) {
                             when (tailscale.status().backendState) {
                                 "Running", "Starting" -> tailscale.down()
                                 else -> tailscale.up()
@@ -58,7 +66,14 @@ class TailscaleTileService : TileService() {
     private suspend fun updateTile() {
         val state =
             try {
-                if (ctl.status().socketReady) tailscale.status().backendState else null
+                val status = ctl.status()
+                if (status.socketReady) {
+                    tailscale.status().backendState
+                } else if (status.daemonRunning) {
+                    null
+                } else {
+                    "Stopped"
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

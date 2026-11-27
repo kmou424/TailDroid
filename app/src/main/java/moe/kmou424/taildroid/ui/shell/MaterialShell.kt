@@ -1,0 +1,107 @@
+package moe.kmou424.taildroid.ui.shell
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import moe.kmou424.taildroid.ui.component.LocalBottomOverlay
+import moe.kmou424.taildroid.ui.component.LocalExternalBottomBar
+import moe.kmou424.taildroid.ui.component.bottombar.BottomBarMaterial
+import moe.kmou424.taildroid.ui.component.bottombar.NavigationRailMaterial
+import moe.kmou424.taildroid.ui.component.bottombar.Tab
+import moe.kmou424.taildroid.ui.theme.AppThemeSettings
+import moe.kmou424.taildroid.ui.theme.MaterialTaildroidTheme
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun MaterialShell(
+    appearance: AppThemeSettings,
+    navigation: ShellState,
+    tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit,
+    destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit,
+) {
+    MaterialTaildroidTheme(appearance) {
+        val route = navigation.stack.last()
+        val routeStates = rememberSaveableStateHolder()
+        BackHandler(enabled = navigation.stack.size > 1, onBack = navigation::pop)
+        val motion = MaterialTheme.motionScheme
+        val pager = rememberPagerState(initialPage = navigation.tab) { Tab.entries.size }
+        LaunchedEffect(pager, navigation) { snapshotFlow { pager.currentPage }.collect { navigation.tab = it } }
+        val scope = rememberCoroutineScope()
+        val select: (Int) -> Unit = { scope.launch { pager.animateScrollToPage(it) } }
+        AnimatedContent(
+            targetState = route,
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+            transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+            label = "Destination",
+        ) { current ->
+            val stateKey = "${current.kind.name}:${current.value}"
+            DisposableEffect(stateKey) {
+                onDispose { if (current !in navigation.stack) routeStates.removeState(stateKey) }
+            }
+            routeStates.SaveableStateProvider(stateKey) {
+                if (current == Route.Home) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val wide = maxWidth >= 600.dp
+                        val medium = maxWidth >= 480.dp
+                        val content: @Composable (Modifier) -> Unit = { modifier ->
+                            HorizontalPager(pager, modifier) { index ->
+                                tabs(Tab.entries[index], pager.settledPage == index && route == Route.Home, select, navigation::push)
+                            }
+                        }
+                        when {
+                            wide ->
+                                Row(Modifier.fillMaxSize()) {
+                                    NavigationRailMaterial(pager.currentPage, select)
+                                    content(Modifier.weight(1f))
+                                }
+                            appearance.floatingBottomBar -> {
+                                CompositionLocalProvider(LocalBottomOverlay provides 88.dp) { content(Modifier.fillMaxSize()) }
+                                BottomBarMaterial(
+                                    pager.currentPage,
+                                    select,
+                                    floating = true,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .navigationBarsPadding()
+                                            .padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
+                                )
+                            }
+                            else ->
+                                Column(Modifier.fillMaxSize()) {
+                                    CompositionLocalProvider(LocalExternalBottomBar provides true) { content(Modifier.weight(1f)) }
+                                    BottomBarMaterial(pager.currentPage, select, floating = false, horizontal = medium)
+                                }
+                        }
+                    }
+                } else {
+                    destination(current, navigation::pop, navigation::push)
+                }
+            }
+        }
+    }
+}

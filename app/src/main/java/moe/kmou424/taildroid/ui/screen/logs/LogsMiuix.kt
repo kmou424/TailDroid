@@ -2,6 +2,7 @@ package moe.kmou424.taildroid.ui.screen.logs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -17,8 +18,8 @@ import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.LogSource
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
+import moe.kmou424.taildroid.ui.component.miuix.MiuixSegments
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -38,21 +39,11 @@ fun LogsMiuix(
         if (state.available) actions.load(state.source)
     }, refreshing = state.busy) {
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LogSource.entries.forEach { source ->
-                    TextButton(
-                        stringResource(if (source == LogSource.Daemon) R.string.daemon else R.string.service),
-                        { actions.select(source) },
-                        colors =
-                            if (source ==
-                                state.source
-                            ) {
-                                ButtonDefaults.textButtonColorsPrimary()
-                            } else {
-                                ButtonDefaults.textButtonColors()
-                            },
-                    )
-                }
+            MiuixSegments(
+                LogSource.entries.map { stringResource(if (it == LogSource.Daemon) R.string.daemon else R.string.service) },
+                state.source.ordinal,
+            ) {
+                actions.select(LogSource.entries[it])
             }
         }
         item {
@@ -70,7 +61,7 @@ fun LogsMiuix(
             }
         }
         item {
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
                 SelectionContainer {
                     Text(
                         state.shown.ifBlank { stringResource(if (state.busy) R.string.loading else R.string.empty) },
