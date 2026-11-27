@@ -109,7 +109,7 @@ internal fun MaterialTaildroidTheme(
         } else {
             remember(settings.keyColor, dark, amoled) { materialSeedColorScheme(settings.keyColor, dark, amoled) }
         }
-    TaildroidThemeScope(UiMode.Material, dark) {
+    TaildroidThemeScope(UiMode.Material, dark, settings.colorMode) {
         MaterialExpressiveTheme(
             colorScheme = scheme,
             motionScheme = MotionScheme.expressive(),

@@ -185,7 +185,6 @@
     <string name="module_version">Root module version</string>
     <string name="tailscale_version">tailscaled version</string>
     <string name="author_section">Author</string>
-    <string name="author_role">Author &amp; Maintainer</string>
     <string name="version_runtime">Version &amp; Runtime</string>
     <string name="legal_licenses">Legal &amp; Licenses</string>
     <string name="third_party_notices">Third-party notices</string>

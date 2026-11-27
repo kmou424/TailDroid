@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,20 +69,21 @@ fun AboutMaterial(
                         radius = 20,
                         monogram = {
                             Text(
-                                "K",
+                                "椛",
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
                         },
-                        name = { Text("kmou424", style = MaterialTheme.typography.titleSmall) },
+                        name = { Text("椛", style = MaterialTheme.typography.titleSmall) },
                         role = {
                             Text(
-                                stringResource(R.string.author_role),
+                                "Github@kmou424",
                                 color = colors.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         },
+                        chevron = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant) },
                     )
                 }
             }

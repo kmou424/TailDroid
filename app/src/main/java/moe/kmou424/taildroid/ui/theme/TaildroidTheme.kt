@@ -40,6 +40,7 @@ internal fun ColorMode.isDark() =
 internal fun TaildroidThemeScope(
     mode: UiMode,
     dark: Boolean,
+    colorMode: ColorMode,
     content: @Composable () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -51,5 +52,10 @@ internal fun TaildroidThemeScope(
             }
         }
     }
-    CompositionLocalProvider(LocalUiMode provides mode, LocalTaildroidDarkTheme provides dark, content = content)
+    CompositionLocalProvider(
+        LocalUiMode provides mode,
+        LocalTaildroidDarkTheme provides dark,
+        LocalTaildroidColorMode provides colorMode,
+        content = content,
+    )
 }

@@ -185,7 +185,6 @@
     <string name="module_version">Root 模块版本</string>
     <string name="tailscale_version">tailscaled 版本</string>
     <string name="author_section">作者</string>
-    <string name="author_role">作者与维护者</string>
     <string name="version_runtime">版本信息</string>
     <string name="legal_licenses">许可与声明</string>
     <string name="third_party_notices">第三方声明</string>

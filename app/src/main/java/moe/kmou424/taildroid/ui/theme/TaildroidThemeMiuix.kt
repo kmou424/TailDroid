@@ -88,7 +88,7 @@ internal fun MiuixTaildroidTheme(
                 darkColors = miuixColorScheme(settings.colorMode, dark = true),
             )
         }
-    TaildroidThemeScope(UiMode.Miuix, dark) {
+    TaildroidThemeScope(UiMode.Miuix, dark, settings.colorMode) {
         if (supportsMiuixGlass()) {
             val glass = remember(dark) { GlassDefaults.style(dark) }
             CompositionLocalProvider(LocalTaildroidGlass provides glass) { MiuixTheme(controller, content = content) }
