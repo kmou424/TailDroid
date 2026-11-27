@@ -132,19 +132,31 @@ config_write() (
     config_print >"$tmp" && mv -f "$tmp" "$CONFIG"
 )
 
-lock_control() {
+with_control_lock() {
     mkdir -p "$RUN_DIR" || fail "Cannot create runtime directory"
+    flock_cmd=
+    flock_sub=
     for busybox in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do
         if [ -x "$busybox" ]; then
-            exec 9>>"$RUN_DIR/control.lock"
-            "$busybox" flock -x 9 || fail "Cannot lock runtime"
-            return
+            flock_cmd=$busybox
+            flock_sub=flock
+            break
         fi
     done
-    if command -v flock >/dev/null 2>&1; then
-        exec 9>>"$RUN_DIR/control.lock"
-        flock -x 9 || fail "Cannot lock runtime"
-        return
+    if [ -z "$flock_cmd" ] && command -v flock >/dev/null 2>&1; then
+        flock_cmd=flock
+    fi
+    if [ -n "$flock_cmd" ]; then
+        # Block redirection keeps FD 9 inheritable under Android mksh (exec N> sets FD_CLOEXEC).
+        {
+            if [ -n "$flock_sub" ]; then
+                "$flock_cmd" "$flock_sub" -x 9 || fail "Cannot lock runtime"
+            else
+                "$flock_cmd" -x 9 || fail "Cannot lock runtime"
+            fi
+            "$@"
+        } 9>>"$RUN_DIR/control.lock"
+        return $?
     fi
     # POSIX hosts without flock use a short-lived directory lock.
     lock_dir=$RUN_DIR/control.lock.d
@@ -156,6 +168,7 @@ lock_control() {
     done
     trap 'rmdir "$lock_dir"' EXIT
     trap 'exit 1' HUP INT TERM
+    "$@"
 }
 
 is_daemon() {
@@ -164,7 +177,7 @@ is_daemon() {
     IFS= read -r comm 2>/dev/null <"/proc/$1/comm" && [ "$comm" = tailscaled ] || return 1
     IFS= read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
     case "${stat#*) }" in Z\ *|X\ *) return 1 ;; esac
-    tr '\0' '\n' 2>/dev/null <"/proc/$1/cmdline" | grep -Fx -- "--socket=$SOCKET" >/dev/null 2>&1
+    cat "/proc/$1/cmdline" 2>/dev/null | tr '\0' '\n' | grep -Fx -- "--socket=$SOCKET" >/dev/null 2>&1
 }
 
 read_daemon_pid() {
@@ -176,7 +189,15 @@ is_receiver() {
     is_digits "$1" || return 1
     case "$1" in 0*) return 1 ;; esac
     [ -r "/proc/$1/cmdline" ] || return 1
-    tr '\0' '\n' 2>/dev/null <"/proc/$1/cmdline" |
+    if [ -r "/proc/$1/comm" ]; then
+        IFS= read -r comm 2>/dev/null <"/proc/$1/comm" || return 1
+        case "$comm" in tailscale|tailscaled) ;; *) return 1 ;; esac
+    fi
+    if [ -r "/proc/$1/stat" ]; then
+        IFS= read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
+        case "${stat#*) }" in Z\ *|X\ *) return 1 ;; esac
+    fi
+    cat "/proc/$1/cmdline" 2>/dev/null | tr '\0' '\n' |
         RECEIVER_BIN="$MODDIR/bin/tailscale" RECEIVER_SOCKET="--socket=$SOCKET" awk '
             NR == 1 { executable = ($0 == ENVIRON["RECEIVER_BIN"]) }
             NR == 2 { own_socket = ($0 == ENVIRON["RECEIVER_SOCKET"]) }
@@ -489,14 +510,45 @@ usage() {
     fail "Usage: taildroid-ctl {start|stop|restart|status --json|config get [KEY]|config set KEY VALUE|logs daemon|service [--lines N]|taildrop receive [--once]|doctor --json}"
 }
 
+restart_daemon() {
+    stop_daemon && start_daemon
+}
+
+config_set_locked() {
+    config_load
+    config_assign "$1" "$2" || fail "Unknown config key or invalid value: $1"
+    if [ "$1" = TAILDROP_DIR ]; then
+        mkdir -p "$TAILDROP_DIR" || fail "Cannot create Taildrop directory"
+    fi
+    config_write || fail "Cannot write runtime.conf"
+    case "$1" in
+        TAILDROP_AUTO_RECEIVE|TAILDROP_DIR)
+            if read_daemon_pid; then
+                stop_receiver
+                start_receiver
+            fi ;;
+    esac
+}
+
+taildrop_receive_locked() {
+    config_load
+    mkdir -p "$TAILDROP_DIR" || fail "Cannot create Taildrop directory"
+    stop_receiver
+    manual_status=0
+    "$MODDIR/bin/tailscale" --socket="$SOCKET" file get --conflict=rename "$TAILDROP_DIR" || manual_status=$?
+    if [ "$receiver_stopped" = true ] && read_daemon_pid; then
+        start_daemon_receiver
+    fi
+    return "$manual_status"
+}
+
 case "${1:-}" in
     start|stop|restart)
         [ "$#" -eq 1 ] || usage
-        lock_control
         case "$1" in
-            start) start_daemon ;;
-            stop) stop_daemon ;;
-            restart) stop_daemon && start_daemon ;;
+            start) with_control_lock start_daemon ;;
+            stop) with_control_lock stop_daemon ;;
+            restart) with_control_lock restart_daemon ;;
         esac ;;
     status)
         [ "$#" -eq 2 ] && [ "$2" = --json ] || usage
@@ -514,20 +566,7 @@ case "${1:-}" in
                 fi ;;
             set)
                 [ "$#" -eq 4 ] || usage
-                lock_control
-                config_load
-                config_assign "$3" "$4" || fail "Unknown config key or invalid value: $3"
-                if [ "$3" = TAILDROP_DIR ]; then
-                    mkdir -p "$TAILDROP_DIR" || fail "Cannot create Taildrop directory"
-                fi
-                config_write || fail "Cannot write runtime.conf"
-                case "$3" in
-                    TAILDROP_AUTO_RECEIVE|TAILDROP_DIR)
-                        if read_daemon_pid; then
-                            stop_receiver
-                            start_receiver
-                        fi ;;
-                esac ;;
+                with_control_lock config_set_locked "$3" "$4" ;;
             *) usage ;;
         esac ;;
     logs)
@@ -547,16 +586,7 @@ case "${1:-}" in
     taildrop)
         [ "${2:-}" = receive ] || usage
         { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --once ]; }; } || usage
-        lock_control
-        config_load
-        mkdir -p "$TAILDROP_DIR" || fail "Cannot create Taildrop directory"
-        stop_receiver
-        manual_status=0
-        "$MODDIR/bin/tailscale" --socket="$SOCKET" file get --conflict=rename "$TAILDROP_DIR" || manual_status=$?
-        if [ "$receiver_stopped" = true ] && read_daemon_pid; then
-            start_daemon_receiver
-        fi
-        exit "$manual_status" ;;
+        with_control_lock taildrop_receive_locked ;;
     doctor)
         [ "$#" -eq 2 ] && [ "$2" = --json ] || usage
         doctor_json ;;

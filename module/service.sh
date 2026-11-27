@@ -49,20 +49,22 @@ lock_watcher() {
   return 1
 }
 
+# Block redirection keeps FD 9 inheritable under Android mksh (exec N> sets FD_CLOEXEC).
 # The watcher holds the lock for its lifetime; each handler closes its inherited copy.
-exec 9>>"$RUN_DIR/watcher.lock"
-lock_watcher || exit 1
-if ! wait_for_boot; then
-  printf '%s\n' "Boot completion was not observed; skipping automatic start"
-  boot_ready=false
-else
-  boot_ready=true
-fi
+{
+  lock_watcher || exit 1
+  if ! wait_for_boot; then
+    printf '%s\n' "Boot completion was not observed; skipping automatic start"
+    boot_ready=false
+  else
+    boot_ready=true
+  fi
 
-inotifyd "$TAILDROID_MODDIR/scripts/inotify-handler.sh" "$TAILDROID_MODDIR:dn" &
-watcher=$!
-if [ "$boot_ready" = true ] && [ ! -e disable ] && [ ! -e remove ] &&
-  [ "$(bin/taildroid-ctl config get AUTO_START)" = true ]; then
-  bin/taildroid-ctl start 9>&-
-fi
-wait "$watcher"
+  inotifyd "$TAILDROID_MODDIR/scripts/inotify-handler.sh" "$TAILDROID_MODDIR:dn" &
+  watcher=$!
+  if [ "$boot_ready" = true ] && [ ! -e disable ] && [ ! -e remove ] &&
+    [ "$(bin/taildroid-ctl config get AUTO_START)" = true ]; then
+    bin/taildroid-ctl start 9>&-
+  fi
+  wait "$watcher"
+} 9>>"$RUN_DIR/watcher.lock"
