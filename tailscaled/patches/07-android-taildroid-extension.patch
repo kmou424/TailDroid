@@ -17,7 +17,7 @@ diff --git a/feature/taildroid/dns_proxy.go b/feature/taildroid/dns_proxy.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/dns_proxy.go
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,187 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -26,6 +26,7 @@ new file mode 100644
 +	"bytes"
 +	"context"
 +	"encoding/binary"
++	"errors"
 +	"fmt"
 +	"io"
 +	"net"
@@ -86,7 +87,10 @@ new file mode 100644
 +		for ctx.Err() == nil {
 +			n, from, err := udp.ReadFrom(buf[:])
 +			if err != nil {
-+				return
++				if !retryDNSListener(ctx, err) {
++					return
++				}
++				continue
 +			}
 +			if n > dnsProxyMaxUDPSize {
 +				continue
@@ -111,7 +115,10 @@ new file mode 100644
 +		for ctx.Err() == nil {
 +			conn, err := tcp.Accept()
 +			if err != nil {
-+				return
++				if !retryDNSListener(ctx, err) {
++					return
++				}
++				continue
 +			}
 +			select {
 +			case slots <- struct{}{}:
@@ -145,6 +152,20 @@ new file mode 100644
 +	})}, nil
 +}
 +
++func retryDNSListener(ctx context.Context, err error) bool {
++	if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
++		return false
++	}
++	timer := time.NewTimer(50 * time.Millisecond)
++	defer timer.Stop()
++	select {
++	case <-ctx.Done():
++		return false
++	case <-timer.C:
++		return ctx.Err() == nil
++	}
++}
++
 +func serveDNSProxyTCP(conn net.Conn, query func([]byte, string, netip.AddrPort) ([]byte, error)) {
 +	from := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
 +	var prefix [2]byte
@@ -165,7 +186,14 @@ new file mode 100644
 +		}
 +		reply, err := query(bs, "tcp", from)
 +		if err != nil || len(reply) == 0 || len(reply) > dnsProxyMaxTCPSize {
-+			return
++			const dnsHeaderSize = 12
++			if len(bs) < dnsHeaderSize {
++				continue
++			}
++			reply = make([]byte, dnsHeaderSize)
++			copy(reply[:2], bs[:2])      // Transaction ID.
++			reply[2] = 0x80 | bs[2]&0x01 // QR and the query's RD bit.
++			reply[3] = 0x02              // SERVFAIL.
 +		}
 +		binary.BigEndian.PutUint16(prefix[:], uint16(len(reply)))
 +		if err := conn.SetWriteDeadline(time.Now().Add(dnsProxyTimeout)); err != nil {
@@ -349,7 +377,7 @@ diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/ext_test.go
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,598 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -491,6 +519,40 @@ new file mode 100644
 +		exchange(1, 2) // Pipeline two requests before reading any replies.
 +		exchange(3)    // Reuse the connection for another request.
 +	})
++}
++
++func TestDNSProxyTCPPipelineQueryFailure(t *testing.T) {
++	const failedQuery = "\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + testDNSQuestion
++	const servfail = "\x12\x34\x81\x02\x00\x00\x00\x00\x00\x00\x00\x00"
++	p, err := startDNSProxy(netip.MustParseAddrPort("127.0.0.1:0"),
++		func(_ context.Context, bs []byte, _ string, _ netip.AddrPort) ([]byte, error) {
++			switch string(bs) {
++			case failedQuery:
++				return nil, errors.New("query failed")
++			case testDNSQuery:
++				return []byte(testDNSReply), nil
++			default:
++				return nil, errors.New("unexpected query")
++			}
++		})
++	require.NoError(t, err)
++	t.Cleanup(p.close)
++
++	conn, err := net.DialTimeout("tcp", p.addr.String(), 5*time.Second)
++	require.NoError(t, err)
++	defer conn.Close()
++	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
++
++	queries := append(testDNSFrame([]byte(failedQuery)), testDNSFrame([]byte(testDNSQuery))...)
++	_, err = conn.Write(queries)
++	require.NoError(t, err)
++	for _, want := range []string{servfail, testDNSReply} {
++		frame := testDNSFrame([]byte(want))
++		got := make([]byte, len(frame))
++		_, err := io.ReadFull(conn, got)
++		require.NoError(t, err)
++		assert.Equal(t, frame, got)
++	}
 +}
 +
 +func TestDNSProxyShutdown(t *testing.T) {
