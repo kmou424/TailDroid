@@ -353,7 +353,7 @@ index 28dd845..caf86a5 100644
  
  	// Remove the rule to drop off-tailnet CGNAT traffic, if needed.
  	if netfilterOn || r.netfilterMode == netfilterNoDivert {
-@@ -1655,11 +1695,120 @@ func ipRules() []netlink.Rule {
+@@ -1655,11 +1695,118 @@ func ipRules() []netlink.Rule {
  	return baseIPRules
  }
  
@@ -369,12 +369,10 @@ index 28dd845..caf86a5 100644
 +func androidIPRules(family addrFamily) []*netlink.Rule {
 +	tailnet := netlink.NewRule()
 +	tailnet.Family, tailnet.Priority, tailnet.Table = family.netlinkInt(), androidTailnetPriority, tailscaleRouteTable.Num
-+	prefix := "100.64.0.0/10"
-+	if family == v6 {
-+		prefix = "fd7a:115c:a1e0::/48"
-+	}
-+	tailnet.Dst = netipx.PrefixIPNet(netip.MustParsePrefix(prefix))
-+	tailnet.Mask = -1
++	tailnet.SuppressPrefixlen = 0 // leave the Exit Node default to the later rules
++	tailnet.Mark = tsconst.LinuxBypassMarkNum & tsconst.LinuxFwmarkMaskNum
++	tailnet.Mask = tsconst.LinuxFwmarkMaskNum
++	tailnet.Invert = true
 +
 +	forward := androidMarkedRule(family, androidForwardPriority, mainRouteTable.Num)
 +	forward.SuppressPrefixlen = 0 // main's default must not shadow netd's current network
@@ -474,7 +472,7 @@ index 28dd845..caf86a5 100644
  	if r.useIPCommand() {
  		return r.addIPRulesWithIPCommand()
  	}
-@@ -1737,6 +1886,18 @@ func (r *linuxRouter) delIPRules() error {
+@@ -1737,6 +1884,18 @@ func (r *linuxRouter) delIPRules() error {
  	if !r.ipRuleAvailable {
  		return nil
  	}
@@ -493,3 +491,52 @@ index 28dd845..caf86a5 100644
  	if r.useIPCommand() {
  		return r.delIPRulesWithIPCommand()
  	}
+diff --git a/wgengine/router/osrouter/router_linux_test.go b/wgengine/router/osrouter/router_linux_test.go
+--- a/wgengine/router/osrouter/router_linux_test.go
++++ b/wgengine/router/osrouter/router_linux_test.go
+@@ -18,6 +18,8 @@ import (
+ 	"testing"
+ 
+ 	"github.com/google/go-cmp/cmp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
+ 	"github.com/tailscale/netlink"
+ 	"github.com/tailscale/wireguard-go/tun"
+ 	"go4.org/netipx"
+@@ -35,6 +37,36 @@ import (
+ 
+ type Config = router.Config
+ 
++func TestAndroidIPRulesTailnet(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		family addrFamily
++	}{
++		{"IPv4", v4},
++		{"IPv6", v6},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			rules := androidIPRules(tc.family)
++			var tailnet *netlink.Rule
++			for _, rule := range rules {
++				if rule.Priority != androidTailnetPriority {
++					continue
++				}
++				require.Nil(t, tailnet, "duplicate Tailnet rule")
++				tailnet = rule
++			}
++			require.NotNil(t, tailnet, "missing Tailnet rule")
++			assert.Equal(t, tc.family.netlinkInt(), tailnet.Family)
++			assert.Nil(t, tailnet.Dst)
++			assert.Zero(t, tailnet.SuppressPrefixlen)
++			assert.Equal(t, tailscaleRouteTable.Num, tailnet.Table)
++			assert.Equal(t, tsconst.LinuxBypassMarkNum&tsconst.LinuxFwmarkMaskNum, tailnet.Mark)
++			assert.Equal(t, tsconst.LinuxFwmarkMaskNum, tailnet.Mask)
++			assert.True(t, tailnet.Invert)
++		})
++	}
++}
++
+ func TestRouterStates(t *testing.T) {
+ 	basic := `
+ ip rule add -4 pref 5210 fwmark 0x80000/0xff0000 table main
