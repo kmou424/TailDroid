@@ -246,6 +246,7 @@ diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
  	}
  	for _, ipt := range i.getNATTables() {
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
+index 28dd845..52109fb 100644
 --- a/wgengine/router/osrouter/router_linux.go
 +++ b/wgengine/router/osrouter/router_linux.go
 @@ -16,6 +16,7 @@
@@ -256,7 +257,15 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  	"slices"
  	"strconv"
  	"strings"
-@@ -95,6 +96,7 @@
+@@ -31,6 +32,7 @@
+ 	"golang.org/x/time/rate"
+ 	"tailscale.com/envknob"
+ 	"tailscale.com/health"
++	"tailscale.com/net/dns"
+ 	"tailscale.com/net/netmon"
+ 	"tailscale.com/net/tsaddr"
+ 	"tailscale.com/tsconst"
+@@ -95,6 +97,7 @@ type linuxRouter struct {
  
  	// ipPolicyPrefBase is the base priority at which ip rules are installed.
  	ipPolicyPrefBase int
@@ -264,7 +273,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  
  	cmd commandRunner
  	nfr linuxfw.NetfilterRunner
-@@ -289,6 +291,10 @@
+@@ -289,6 +292,10 @@ func (r *linuxRouter) useIPCommand() bool {
  	if r.cmd == nil {
  		panic("invalid init")
  	}
@@ -275,7 +284,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  	if forceIPCommand() {
  		return true
  	}
-@@ -343,7 +349,12 @@
+@@ -343,7 +350,12 @@ type AddIPRules struct{
  // about the priority number. We could just do this in response to any netlink
  // change. Filtering by known priority ranges cuts back on some logspam.
  func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
@@ -289,7 +298,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  		// Not our rule.
  		return
  	}
-@@ -360,6 +370,8 @@
+@@ -360,6 +372,8 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
  	r.rulesAddedPub.Publish(AddIPRules{})
  
  	time.AfterFunc(rr.Delay()+250*time.Millisecond, func() {
@@ -298,13 +307,16 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  		if r.ruleRestorePending.Swap(false) && !r.closed.Load() {
  			r.logf("somebody (likely systemd-networkd) deleted ip rules; restoring Tailscale's")
  			r.justAddIPRules()
-@@ -378,6 +390,19 @@
- 	}
+@@ -379,6 +393,23 @@ func (r *linuxRouter) Up() error {
  	if err := r.upInterface(); err != nil {
  		return fmt.Errorf("bringing interface up: %w", err)
-+	}
-+	if runtime.GOOS == "android" && r.ipRuleAvailable && r.netMon != nil {
-+		r.unregNetMon = r.netMon.RegisterChangeCallback(func(*netmon.ChangeDelta) {
+ 	}
++	if runtime.GOOS == "android" && r.netMon != nil {
++		r.unregNetMon = r.netMon.RegisterChangeCallback(func(delta *netmon.ChangeDelta) {
++			if r.closed.Load() {
++				return
++			}
++			dns.FlushAndroidDNSOnNetworkChange(delta)
 +			r.mu.Lock()
 +			defer r.mu.Unlock()
 +			if !r.closed.Load() && r.androidForward {
@@ -315,10 +327,11 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 +				}
 +			}
 +		})
- 	}
++	}
  
  	return nil
-@@ -424,7 +449,10 @@
+ }
+@@ -424,7 +455,10 @@ func (r *linuxRouter) setupNetfilterLocked(kind string) error {
  	r.netfilterKind = kind
  
  	var err error
@@ -330,14 +343,14 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  	if err != nil {
  		return fmt.Errorf("could not create new netfilter: %w", err)
  	}
-@@ -588,8 +616,16 @@
+@@ -588,9 +622,17 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
  
  	// Issue 11405: enable IP forwarding on gokrazy.
  	advertisingRoutes := len(cfg.SubnetRoutes) > 0
 -	if getDistroFunc() == distro.Gokrazy && advertisingRoutes {
 +	if (getDistroFunc() == distro.Gokrazy || runtime.GOOS == "android") && advertisingRoutes {
  		r.enableIPForwarding()
-+	}
+ 	}
 +	if runtime.GOOS == "android" && r.ipRuleAvailable {
 +		r.androidForward = advertisingRoutes
 +		for _, family := range r.addrFamilies() {
@@ -345,10 +358,11 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 +				errs = append(errs, err)
 +			}
 +		}
- 	}
++	}
  
  	// Remove the rule to drop off-tailnet CGNAT traffic, if needed.
-@@ -1655,10 +1692,119 @@
+ 	if netfilterOn || r.netfilterMode == netfilterNoDivert {
+@@ -1655,11 +1697,120 @@ func ipRules() []netlink.Rule {
  	return baseIPRules
  }
  
@@ -451,7 +465,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  func (r *linuxRouter) justAddIPRules() error {
  	if !r.ipRuleAvailable {
  		return nil
-+	}
+ 	}
 +	if runtime.GOOS == "android" {
 +		var errs []error
 +		for _, family := range r.addrFamilies() {
@@ -465,14 +479,14 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 +			}
 +		}
 +		return errors.Join(errs...)
- 	}
++	}
  	if r.useIPCommand() {
  		return r.addIPRulesWithIPCommand()
-@@ -1736,6 +1856,18 @@
- func (r *linuxRouter) delIPRules() error {
+ 	}
+@@ -1737,6 +1888,18 @@ func (r *linuxRouter) delIPRules() error {
  	if !r.ipRuleAvailable {
  		return nil
-+	}
+ 	}
 +	if runtime.GOOS == "android" {
 +		var errs []error
 +		for _, family := range r.addrFamilies() {
@@ -484,6 +498,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 +			}
 +		}
 +		return errors.Join(errs...)
- 	}
++	}
  	if r.useIPCommand() {
  		return r.delIPRulesWithIPCommand()
+ 	}

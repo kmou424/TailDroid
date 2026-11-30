@@ -221,9 +221,9 @@ class ElfTests(unittest.TestCase):
 
 
 class PatchTests(unittest.TestCase):
-    def test_six_topical_patches_parse(self):
+    def test_seven_topical_patches_parse(self):
         patches = build.PORT / "patches"
-        self.assertEqual(len(build.PATCHES), 6)
+        self.assertEqual(len(build.PATCHES), 7)
         self.assertEqual(sorted(path.name for path in patches.glob("*.patch")), list(build.PATCHES))
         with tempfile.TemporaryDirectory() as directory:
             for name in build.PATCHES:

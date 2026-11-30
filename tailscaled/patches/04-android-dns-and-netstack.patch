@@ -90,9 +90,10 @@ diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
  		return
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 new file mode 100644
+index 0000000..85fa188
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,288 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package dns
@@ -113,6 +114,8 @@ new file mode 100644
 +	"tailscale.com/control/controlknobs"
 +	"tailscale.com/health"
 +	"tailscale.com/net/dns/resolvconffile"
++	"tailscale.com/net/dnscache"
++	"tailscale.com/net/netmon"
 +	"tailscale.com/net/tsaddr"
 +	"tailscale.com/tsconst"
 +	"tailscale.com/types/logger"
@@ -126,9 +129,29 @@ new file mode 100644
 +)
 +
 +var androidNameserverCache struct {
-+	mu      sync.Mutex
-+	addrs   []netip.Addr
-+	expires time.Time
++	mu         sync.Mutex
++	addrs      []netip.Addr
++	expires    time.Time
++	generation uint64
++}
++
++// InvalidateAndroidNameserverCache discards the current upstream nameservers.
++func InvalidateAndroidNameserverCache() {
++	androidNameserverCache.mu.Lock()
++	defer androidNameserverCache.mu.Unlock()
++	androidNameserverCache.expires = time.Time{}
++	androidNameserverCache.addrs = nil
++	androidNameserverCache.generation++
++}
++
++// FlushAndroidDNSOnNetworkChange invalidates DNS state after a major link change.
++func FlushAndroidDNSOnNetworkChange(delta *netmon.ChangeDelta) {
++	// Rooted Android can report address changes without a known default interface.
++	if delta == nil || delta.RebindLikelyRequired || delta.DefaultInterfaceChanged ||
++		delta.InterfaceIPsChanged || delta.AvailableProtocolsChanged || delta.TimeJumped() {
++		InvalidateAndroidNameserverCache()
++		dnscache.Get().FlushCaches()
++	}
 +}
 +
 +// AndroidNameservers returns Android's current upstream nameservers with a short
@@ -141,16 +164,10 @@ new file mode 100644
 +		androidNameserverCache.mu.Unlock()
 +		return cached
 +	}
++	generation := androidNameserverCache.generation
 +	androidNameserverCache.mu.Unlock()
 +
-+	cfg, err := readAndroidBaseConfig()
-+	if err != nil || len(cfg.Nameservers) == 0 {
-+		return nil
-+	}
-+	androidNameserverCache.mu.Lock()
-+	androidNameserverCache.addrs = slices.Clone(cfg.Nameservers)
-+	androidNameserverCache.expires = time.Now().Add(5 * time.Second)
-+	androidNameserverCache.mu.Unlock()
++	cfg, _ := readAndCacheAndroidBaseConfig(generation)
 +	return cfg.Nameservers
 +}
 +
@@ -168,11 +185,20 @@ new file mode 100644
 +func (*androidManager) SupportsSplitDNS() bool { return false }
 +
 +func (*androidManager) GetBaseConfig() (OSConfig, error) {
++	androidNameserverCache.mu.Lock()
++	generation := androidNameserverCache.generation
++	androidNameserverCache.mu.Unlock()
++	return readAndCacheAndroidBaseConfig(generation)
++}
++
++func readAndCacheAndroidBaseConfig(generation uint64) (OSConfig, error) {
 +	cfg, err := readAndroidBaseConfig()
 +	if err == nil && len(cfg.Nameservers) > 0 {
 +		androidNameserverCache.mu.Lock()
-+		androidNameserverCache.addrs = slices.Clone(cfg.Nameservers)
-+		androidNameserverCache.expires = time.Now().Add(5 * time.Second)
++		if generation == androidNameserverCache.generation {
++			androidNameserverCache.addrs = slices.Clone(cfg.Nameservers)
++			androidNameserverCache.expires = time.Now().Add(5 * time.Second)
++		}
 +		androidNameserverCache.mu.Unlock()
 +	}
 +	return cfg, err
@@ -355,6 +381,191 @@ new file mode 100644
 +		return err
 +	}
 +	return ipt.Insert(table, "PREROUTING", 1, hook...)
++}
+diff --git a/net/dns/network_notandroid.go b/net/dns/network_notandroid.go
+new file mode 100644
+index 0000000..2772458
+--- /dev/null
++++ b/net/dns/network_notandroid.go
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !android
++
++package dns
++
++import "tailscale.com/net/netmon"
++
++func FlushAndroidDNSOnNetworkChange(*netmon.ChangeDelta) {}
+diff --git a/net/dnscache/dnscache.go b/net/dnscache/dnscache.go
+index 74b2920..70f3fdd 100644
+--- a/net/dnscache/dnscache.go
++++ b/net/dnscache/dnscache.go
+@@ -147,10 +147,25 @@ type Resolver struct {
+ 	// be added to all log messages printed with this logger.
+ 	Logf logger.Logf
+ 
+-	sf singleflight.Group[string, ipRes]
++	sf singleflight.Group[lookupKey, ipRes]
+ 
+-	mu      syncs.Mutex
+-	ipCache map[string]ipCacheEntry
++	mu              syncs.Mutex
++	ipCache         map[string]ipCacheEntry
++	cacheGeneration uint64
++}
++
++type lookupKey struct {
++	host       string
++	generation uint64
++}
++
++// FlushCaches clears the in-memory DNS results and isolates in-flight lookups
++// so a lookup started before the flush cannot refill the cache.
++func (r *Resolver) FlushCaches() {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	r.ipCache = nil
++	r.cacheGeneration++
+ }
+ 
+ // ipRes is the type used by the Resolver.sf singleflight group.
+@@ -269,13 +284,14 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+ 		return ip, zaddr, []netip.Addr{ip}, nil
+ 	}
+ 
+-	if ip, ip6, allIPs, ok := r.lookupIPCache(host); ok {
++	ip, ip6, allIPs, generation, ok := r.lookupIPCache(host)
++	if ok {
+ 		r.dlogf("%q = %v (cached)", host, ip)
+ 		return ip, ip6, allIPs, nil
+ 	}
+ 
+-	ch := r.sf.DoChanContext(ctx, host, func(ctx context.Context) (ret ipRes, _ error) {
+-		ip, ip6, allIPs, err := r.lookupIP(ctx, host)
++	ch := r.sf.DoChanContext(ctx, lookupKey{host, generation}, func(ctx context.Context) (ret ipRes, _ error) {
++		ip, ip6, allIPs, err := r.lookupIP(ctx, host, generation)
+ 		if err != nil {
+ 			return ret, err
+ 		}
+@@ -301,13 +317,13 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+ 	}
+ }
+ 
+-func (r *Resolver) lookupIPCache(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, ok bool) {
++func (r *Resolver) lookupIPCache(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, generation uint64, ok bool) {
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
+ 	if ent, ok := r.ipCache[host]; ok && ent.expires.After(time.Now()) {
+-		return ent.ip, ent.ip6, ent.allIPs, true
++		return ent.ip, ent.ip6, ent.allIPs, r.cacheGeneration, true
+ 	}
+-	return zaddr, zaddr, nil, false
++	return zaddr, zaddr, nil, r.cacheGeneration, false
+ }
+ 
+ func (r *Resolver) lookupIPCacheExpired(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, ok bool) {
+@@ -336,8 +352,8 @@ func (r *Resolver) lookupTimeoutForHost(host string) time.Duration {
+ 	return 10 * time.Second
+ }
+ 
+-func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, err error) {
+-	if ip, ip6, allIPs, ok := r.lookupIPCache(host); ok {
++func (r *Resolver) lookupIP(ctx context.Context, host string, generation uint64) (ip, ip6 netip.Addr, allIPs []netip.Addr, err error) {
++	if ip, ip6, allIPs, _, ok := r.lookupIPCache(host); ok {
+ 		r.dlogf("%q found in cache as %v", host, ip)
+ 		return ip, ip6, allIPs, nil
+ 	}
+@@ -412,11 +428,11 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
+ 			}
+ 		}
+ 	}
+-	r.addIPCache(host, src, ip, ip6, ips, r.ttl())
++	r.addIPCache(host, src, ip, ip6, ips, r.ttl(), generation)
+ 	return ip, ip6, ips, nil
+ }
+ 
+-func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []netip.Addr, d time.Duration) {
++func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []netip.Addr, d time.Duration, generation uint64) {
+ 	if ip.IsPrivate() {
+ 		// Don't cache obviously wrong entries from captive portals.
+ 		// TODO: use DoH or DoT for the forwarding resolver?
+@@ -436,6 +452,9 @@ func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []net
+ 
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
++	if generation != r.cacheGeneration {
++		return
++	}
+ 	if r.ipCache == nil {
+ 		r.ipCache = make(map[string]ipCacheEntry)
+ 	}
+diff --git a/net/dnscache/flush_test.go b/net/dnscache/flush_test.go
+new file mode 100644
+index 0000000..a773f96
+--- /dev/null
++++ b/net/dnscache/flush_test.go
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dnscache
++
++import (
++	"context"
++	"net/netip"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++func TestFlushCaches(t *testing.T) {
++	oldIP := netip.MustParseAddr("198.51.100.1")
++	newIP := netip.MustParseAddr("198.51.100.2")
++	var calls atomic.Int32
++	started := make(chan struct{})
++	unblock := make(chan struct{}, 1)
++	r := &Resolver{LookupIPForTest: func(ctx context.Context, host string) ([]netip.Addr, error) {
++		if calls.Add(1) == 1 {
++			close(started)
++			select {
++			case <-ctx.Done():
++				return nil, ctx.Err()
++			case <-unblock:
++			}
++			return []netip.Addr{oldIP}, nil
++		}
++		return []netip.Addr{newIP}, nil
++	}}
++	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++	defer cancel()
++	oldDone := make(chan struct{})
++	go func() {
++		defer close(oldDone)
++		_, _, _, _ = r.LookupIP(ctx, "test.example")
++	}()
++	select {
++	case <-started:
++	case <-ctx.Done():
++		t.Fatal(ctx.Err())
++	}
++	r.FlushCaches()
++	got, _, _, err := r.LookupIP(ctx, "test.example")
++	require.NoError(t, err)
++	assert.Equal(t, newIP, got)
++	// Release the old lookup and verify it cannot overwrite the fresh entry.
++	unblock <- struct{}{}
++	<-oldDone
++	got, _, _, err = r.LookupIP(ctx, "test.example")
++	require.NoError(t, err)
++	assert.Equal(t, newIP, got)
++	assert.EqualValues(t, 2, calls.Load())
++	r.FlushCaches()
++	_, _, _, err = r.LookupIP(ctx, "test.example")
++	require.NoError(t, err)
++	assert.EqualValues(t, 3, calls.Load())
 +}
 diff --git a/net/dns/resolvconfpath_android.go b/net/dns/resolvconfpath_android.go
 new file mode 100644

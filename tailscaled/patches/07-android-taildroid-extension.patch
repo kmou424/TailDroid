@@ -1,0 +1,968 @@
+# TailDroid integrates Android runtime status, Taildrop configuration and arrival notifications.
+
+diff --git a/cmd/tailscaled/taildroid_android.go b/cmd/tailscaled/taildroid_android.go
+new file mode 100644
+index 0000000..f49df61
+--- /dev/null
++++ b/cmd/tailscaled/taildroid_android.go
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build android
++
++package main
++
++import _ "tailscale.com/feature/taildroid"
+diff --git a/feature/taildroid/ext.go b/feature/taildroid/ext.go
+new file mode 100644
+index 0000000..02bad0e
+--- /dev/null
++++ b/feature/taildroid/ext.go
+@@ -0,0 +1,83 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++// Package taildroid provides runtime integration for the TailDroid Android port.
++package taildroid
++
++import (
++	"os"
++	"path/filepath"
++	"runtime"
++
++	"tailscale.com/feature/taildrop"
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnext"
++	"tailscale.com/ipn/localapi"
++	"tailscale.com/net/dns"
++	"tailscale.com/net/netmon"
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/logger"
++)
++
++func init() {
++	if runtime.GOOS == "android" {
++		ipnext.RegisterExtension("taildroid", newExtension)
++		localapi.Register("taildroid/runtime", serveRuntime)
++		localapi.Register("taildroid/taildrop", serveTaildrop)
++	}
++}
++
++type extension struct {
++	logf            logger.Logf
++	moduleProp      moduleProp
++	notifySlots     chan struct{}
++	userspaceNetMon *netmon.Monitor
++	unregister      func()
++}
++
++func newExtension(logf logger.Logf, b ipnext.SafeBackend) (ipnext.Extension, error) {
++	modDir := os.Getenv("TAILDROID_MODDIR")
++	if modDir == "" {
++		modDir = "/data/adb/modules/taildroid"
++	}
++	e := &extension{
++		logf:        logger.WithPrefix(logf, "taildroid: "),
++		moduleProp:  moduleProp{path: filepath.Join(modDir, "module.prop")},
++		notifySlots: make(chan struct{}, 4),
++	}
++	// The kernel router owns invalidation when it is present.
++	if runtime.GOOS == "android" && b.Sys().IsNetstack() {
++		e.userspaceNetMon = b.Sys().NetMon.Get()
++	}
++	return e, nil
++}
++
++func (*extension) Name() string { return "taildroid" }
++
++func (e *extension) Init(h ipnext.Host) error {
++	// The host indexes all instantiated extensions before calling Init.
++	// The setter also works before Taildrop's first manager is created.
++	if td, ok := h.Extensions().FindExtensionByName("taildrop").(*taildrop.Extension); ok {
++		td.SetDirectFileReceivedHook(e.notifyFileReceived)
++	}
++	if e.userspaceNetMon != nil {
++		e.unregister = e.userspaceNetMon.RegisterChangeCallback(dns.FlushAndroidDNSOnNetworkChange)
++	}
++	h.Hooks().BackendStateChange.Add(func(state ipn.State) {
++		if err := e.moduleProp.stateChanged(state); err != nil {
++			e.logf("module status: %v", err)
++		}
++	})
++	h.Hooks().OnSelfChange.Add(func(self tailcfg.NodeView) {
++		if err := e.moduleProp.selfChanged(self); err != nil {
++			e.logf("module status: %v", err)
++		}
++	})
++	return nil
++}
++
++func (e *extension) Shutdown() error {
++	if e.unregister != nil {
++		e.unregister()
++	}
++	return e.moduleProp.stateChanged(ipn.Stopped)
++}
+diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
+new file mode 100644
+index 0000000..3c082ab
+--- /dev/null
++++ b/feature/taildroid/ext_test.go
+@@ -0,0 +1,291 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package taildroid
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"tailscale.com/feature/taildrop"
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/ipn/localapi"
++	"tailscale.com/ipn/store/mem"
++	"tailscale.com/net/netns"
++	"tailscale.com/tailcfg"
++	"tailscale.com/tsd"
++	"tailscale.com/tsnet"
++	"tailscale.com/tstest"
++	"tailscale.com/tstest/integration"
++	"tailscale.com/tstest/integration/testcontrol"
++	"tailscale.com/types/logger"
++	"tailscale.com/types/logid"
++	"tailscale.com/util/eventbus/eventbustest"
++	"tailscale.com/wgengine"
++)
++
++func TestModuleProp(t *testing.T) {
++	dir := t.TempDir()
++	t.Setenv("TAILDROID_MODDIR", dir)
++	ext, err := newExtension(t.Logf, nil)
++	require.NoError(t, err)
++	e := ext.(*extension)
++	m := &e.moduleProp
++	path := filepath.Join(dir, "module.prop")
++	assert.Equal(t, path, m.path)
++	require.NoError(t, m.stateChanged(ipn.Starting))
++	require.NoFileExists(t, path)
++
++	const description = "id=taildroid\r\ndescription="
++	const footer = "[Android] TailDroid\r\nversion=1"
++	require.NoError(t, os.WriteFile(path, []byte(description+"[Running] [Active | 100.64.0.1] "+footer), 0o600))
++	original, err := os.Open(path)
++	require.NoError(t, err)
++	defer original.Close()
++	originalInfo, err := original.Stat()
++	require.NoError(t, err)
++
++	check := func(tag string) os.FileInfo {
++		t.Helper()
++		b, err := os.ReadFile(path)
++		require.NoError(t, err)
++		assert.Equal(t, description+tag+" "+footer, string(b))
++		fi, err := os.Stat(path)
++		require.NoError(t, err)
++		assert.Equal(t, os.FileMode(0o644), fi.Mode().Perm())
++		return fi
++	}
++	require.NoError(t, m.stateChanged(ipn.Starting))
++	startingInfo := check("[Starting]")
++	assert.False(t, os.SameFile(originalInfo, startingInfo), "update should replace the inode")
++	require.NoError(t, m.stateChanged(ipn.Starting))
++	assert.True(t, os.SameFile(startingInfo, check("[Starting]")), "unchanged status should not replace the file")
++
++	require.NoError(t, m.stateChanged(ipn.NeedsMachineAuth))
++	check("[Needs Login]")
++	require.NoError(t, m.stateChanged(ipn.Running))
++	check("[Running]")
++	require.NoError(t, m.selfChanged((&tailcfg.Node{Addresses: []netip.Prefix{
++		netip.MustParsePrefix("fd7a:115c:a1e0::10/128"),
++		netip.MustParsePrefix("fd7a:115c:a1e0::11/128"),
++	}}).View()))
++	check("[Active | fd7a:115c:a1e0::10]")
++	require.NoError(t, m.selfChanged((&tailcfg.Node{Addresses: []netip.Prefix{
++		netip.MustParsePrefix("fd7a:115c:a1e0::10/128"),
++		netip.MustParsePrefix("100.64.0.10/32"),
++		netip.MustParsePrefix("100.64.0.11/32"),
++	}}).View()))
++	check("[Active | 100.64.0.10]")
++	require.NoError(t, e.Shutdown())
++	check("[Stopped]")
++	entries, err := os.ReadDir(dir)
++	require.NoError(t, err)
++	assert.Len(t, entries, 1)
++}
++
++func TestStatusTag(t *testing.T) {
++	for state, want := range map[ipn.State]string{
++		ipn.NoState:          "[Stopped]",
++		ipn.Stopped:          "[Stopped]",
++		ipn.InUseOtherUser:   "[Stopped]",
++		ipn.Starting:         "[Starting]",
++		ipn.NeedsLogin:       "[Needs Login]",
++		ipn.NeedsMachineAuth: "[Needs Login]",
++		ipn.Running:          "[Running]",
++	} {
++		t.Run(state.String(), func(t *testing.T) {
++			assert.Equal(t, want, statusTag(state, tailcfg.NodeView{}))
++		})
++	}
++}
++
++func TestValidateDirectFileRoot(t *testing.T) {
++	for _, root := range []string{
++		"", "/sdcard/Download/Taildrop", "/sdcard/Taildrop/", "/storage/emulated/0/Download/Taildrop/",
++		"/sdcard/._Taildrop-9/+=,@%' A", "/sdcard/%2e%2e", "/sdcard/...",
++	} {
++		assert.True(t, validateDirectFileRoot(root), "%q", root)
++	}
++	for _, root := range []string{
++		"/sdcard", "/sdcard/", "/sdcard//", "/storage/emulated/0/", "/storage/emulated/0//",
++		"/storage/emulated/10/Download", "/storage/emulated/00/Download", "/data/local/tmp",
++		"sdcard/Taildrop", "/sdcardx/Taildrop", "/sdcard/../Taildrop", "/sdcard/./Taildrop",
++		"/sdcard/.", "/sdcard/..", "/sdcard/Download/../", "/sdcard/Download//Taildrop",
++		"/sdcard/Taildrop//", "/sdcard/尾随", "/sdcard/tab\t", "/sdcard/line\n",
++		"/sdcard/$HOME", "/sdcard/`id`", "/sdcard/a;b", "/sdcard/a\\b", "/sdcard/a\x00",
++	} {
++		assert.False(t, validateDirectFileRoot(root), "%q", root)
++	}
++}
++
++func callLocalAPI(h *localapi.Handler, method, endpoint, body string) *httptest.ResponseRecorder {
++	w := httptest.NewRecorder()
++	r := httptest.NewRequest(method, "/localapi/v0/taildroid/"+endpoint, strings.NewReader(body))
++	switch endpoint {
++	case "runtime":
++		serveRuntime(h, w, r)
++	case "taildrop":
++		serveTaildrop(h, w, r)
++	}
++	return w
++}
++
++func TestLocalAPI(t *testing.T) {
++	sys := tsd.NewSystemWithBus(eventbustest.NewBus(t))
++	sys.Set(new(mem.Store))
++	eng, err := wgengine.NewFakeUserspaceEngine(logger.Discard, sys.Set, sys.HealthTracker.Get(), sys.UserMetricsRegistry(), sys.Bus.Get())
++	require.NoError(t, err)
++	t.Cleanup(eng.Close)
++	sys.Set(eng)
++	b, err := ipnlocal.NewLocalBackend(logger.Discard, logid.PublicID{}, sys, 0)
++	require.NoError(t, err)
++	t.Cleanup(b.Shutdown)
++	h := localapi.NewHandler(localapi.HandlerConfig{Backend: b, Logf: t.Logf})
++	h.PermitWrite = true
++	td, ok := ipnlocal.GetExt[*taildrop.Extension](b)
++	require.True(t, ok)
++	td.SetDirectFileRoot("")
++
++	w := callLocalAPI(h, http.MethodGet, "runtime", "")
++	require.Equal(t, http.StatusOK, w.Code)
++	assert.JSONEq(t, `{"extensionVersion":1,"backendState":"NoState","tailscaleIPs":[],"directFileRoot":"","directFileModeActive":false}`, w.Body.String())
++
++	for _, tc := range []struct{ endpoint, method, allow string }{
++		{"runtime", http.MethodHead, http.MethodGet},
++		{"runtime", http.MethodPost, http.MethodGet},
++		{"taildrop", http.MethodGet, http.MethodPost},
++	} {
++		w := callLocalAPI(h, tc.method, tc.endpoint, "")
++		assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
++		assert.Equal(t, tc.allow, w.Header().Get("Allow"))
++	}
++	h.PermitWrite = false
++	assert.Equal(t, http.StatusForbidden, callLocalAPI(h, http.MethodGet, "runtime", "").Code)
++	assert.Equal(t, http.StatusForbidden, callLocalAPI(h, http.MethodPost, "taildrop", `{"directFileRoot":""}`).Code)
++	h.PermitWrite = true
++
++	const body = `{"directFileRoot":"/sdcard/Download/Taildrop/"}`
++	for _, invalid := range []string{
++		"", "{", "null", "{}", `{"directFileRoot":null}`, `{"directFileRoot":1}`,
++		`{"directFileRoot":"/sdcard/../Taildrop"}`, body + " {}", body + strings.Repeat(" ", 4097-len(body)),
++	} {
++		w := callLocalAPI(h, http.MethodPost, "taildrop", invalid)
++		assert.Equal(t, http.StatusBadRequest, w.Code)
++		assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
++		var result map[string]string
++		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
++		assert.NotEmpty(t, result["error"])
++		assert.Empty(t, td.DirectFileRoot())
++	}
++
++	w = callLocalAPI(h, http.MethodPost, "taildrop", body+strings.Repeat(" ", 4096-len(body)))
++	require.Equal(t, http.StatusOK, w.Code)
++	assert.JSONEq(t, `{"directFileRoot":"/sdcard/Download/Taildrop/","directFileModeActive":true}`, w.Body.String())
++	assert.Equal(t, "/sdcard/Download/Taildrop/", td.DirectFileRoot())
++	w = callLocalAPI(h, http.MethodGet, "runtime", "")
++	require.Equal(t, http.StatusOK, w.Code)
++	assert.JSONEq(t, `{"extensionVersion":1,"backendState":"NoState","tailscaleIPs":[],"directFileRoot":"/sdcard/Download/Taildrop/","directFileModeActive":true}`, w.Body.String())
++}
++
++func TestLiveTaildropReloadAndReceivedHook(t *testing.T) {
++	netns.SetEnabled(false)
++	t.Cleanup(func() { netns.SetEnabled(true) })
++	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
++	defer cancel()
++	control := &testcontrol.Server{
++		DERPMap:          integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
++		AllNodesSameUser: true,
++	}
++	control.HTTPTestServer = httptest.NewServer(control)
++	t.Cleanup(control.HTTPTestServer.Close)
++	startNode := func(name string) *tsnet.Server {
++		t.Helper()
++		s := &tsnet.Server{
++			Hostname: name, ControlURL: control.HTTPTestServer.URL,
++			Dir: t.TempDir(), Store: new(mem.Store), Ephemeral: true, UserLogf: logger.Discard,
++		}
++		t.Cleanup(func() { assert.NoError(t, s.Close()) })
++		_, err := s.Up(ctx)
++		require.NoError(t, err)
++		return s
++	}
++	src := startNode("sender")
++	dst := startNode("receiver")
++	b := tsnet.TestHooks.LocalBackend(dst)
++	td, ok := ipnlocal.GetExt[*taildrop.Extension](b)
++	require.True(t, ok)
++	h := localapi.NewHandler(localapi.HandlerConfig{Backend: b, Logf: t.Logf})
++	h.PermitWrite = true
++	dir := t.TempDir()
++	require.NoError(t, td.ReloadDirectFileRoot(dir))
++
++	w := callLocalAPI(h, http.MethodGet, "runtime", "")
++	require.Equal(t, http.StatusOK, w.Code)
++	var status runtimeStatus
++	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
++	assert.Equal(t, "Running", status.BackendState)
++	ip4, ip6 := dst.TailscaleIPs()
++	assert.Equal(t, []string{ip4.String(), ip6.String()}, status.TailscaleIPs)
++	assert.Equal(t, modeForRoot(dir), status.taildropMode)
++
++	received := make(chan string, 2)
++	td.SetDirectFileReceivedHook(func(path string) { received <- path })
++	defer td.SetDirectFileReceivedHook(nil)
++	existingFile := filepath.Join(dir, "test.txt")
++	require.NoError(t, os.WriteFile(existingFile, []byte("original"), 0o600))
++	client, err := src.LocalClient()
++	require.NoError(t, err)
++	dstClient, err := dst.LocalClient()
++	require.NoError(t, err)
++	dstStatus, err := dstClient.Status(ctx)
++	require.NoError(t, err)
++	require.NoError(t, tstest.WaitFor(5*time.Second, func() error {
++		targets, err := client.FileTargets(ctx)
++		for _, target := range targets {
++			if target.Node.StableID == dstStatus.Self.ID {
++				return nil
++			}
++		}
++		if err != nil {
++			return err
++		}
++		return errors.New("waiting for receiver as a Taildrop target")
++	}))
++	push := func(content string) {
++		t.Helper()
++		require.NoError(t, client.PushFile(ctx, dstStatus.Self.ID, int64(len(content)), "test.txt", strings.NewReader(content)))
++	}
++
++	push("direct")
++	select {
++	case path := <-received:
++		assert.Equal(t, filepath.Join(dir, "test (1).txt"), path)
++		data, err := os.ReadFile(path)
++		require.NoError(t, err)
++		assert.Equal(t, "direct", string(data))
++	default:
++		t.Fatal("missing direct-mode arrival hook")
++	}
++
++	w = callLocalAPI(h, http.MethodPost, "taildrop", `{"directFileRoot":""}`)
++	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
++	assert.JSONEq(t, `{"directFileRoot":"","directFileModeActive":false}`, w.Body.String())
++	assert.Equal(t, ipn.Running, b.State())
++	push("buffered")
++	files, err := td.WaitingFiles()
++	require.NoError(t, err)
++	require.Len(t, files, 1)
++	assert.Equal(t, "test.txt", files[0].Name)
++	assert.Empty(t, received, "buffered arrival must not invoke the direct-mode hook")
++}
+diff --git a/feature/taildroid/localapi.go b/feature/taildroid/localapi.go
+new file mode 100644
+index 0000000..9f7e4e5
+--- /dev/null
++++ b/feature/taildroid/localapi.go
+@@ -0,0 +1,139 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package taildroid
++
++import (
++	"encoding/json"
++	"io"
++	"net/http"
++	"strings"
++
++	"tailscale.com/feature/taildrop"
++	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/ipn/localapi"
++)
++
++type taildropMode struct {
++	DirectFileRoot       string `json:"directFileRoot"`
++	DirectFileModeActive bool   `json:"directFileModeActive"`
++}
++
++func modeForRoot(root string) taildropMode {
++	return taildropMode{DirectFileRoot: root, DirectFileModeActive: root != ""}
++}
++
++type runtimeStatus struct {
++	ExtensionVersion int      `json:"extensionVersion"`
++	BackendState     string   `json:"backendState"`
++	TailscaleIPs     []string `json:"tailscaleIPs"`
++	taildropMode
++}
++
++func serveRuntime(h *localapi.Handler, w http.ResponseWriter, r *http.Request) {
++	if !allowRequest(h, w, r, http.MethodGet) {
++		return
++	}
++	b := h.LocalBackend()
++	result := runtimeStatus{
++		ExtensionVersion: 1,
++		BackendState:     b.State().String(),
++		TailscaleIPs:     []string{},
++	}
++	if self := b.NodeBackend().Self(); self.Valid() {
++		for _, prefix := range self.Addresses().All() {
++			result.TailscaleIPs = append(result.TailscaleIPs, prefix.Addr().String())
++		}
++	}
++	if td, ok := ipnlocal.GetExt[*taildrop.Extension](b); ok {
++		result.taildropMode = modeForRoot(td.DirectFileRoot())
++	}
++	writeJSON(w, http.StatusOK, result)
++}
++
++func serveTaildrop(h *localapi.Handler, w http.ResponseWriter, r *http.Request) {
++	if !allowRequest(h, w, r, http.MethodPost) {
++		return
++	}
++	const maxBody = 4096
++	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
++	if err != nil {
++		writeError(w, http.StatusBadRequest, "could not read request body (limit 4096 bytes)")
++		return
++	}
++	var req struct {
++		DirectFileRoot *string `json:"directFileRoot"`
++	}
++	if err := json.Unmarshal(body, &req); err != nil || req.DirectFileRoot == nil {
++		writeError(w, http.StatusBadRequest, "expected a JSON object with a string directFileRoot")
++		return
++	}
++	root := *req.DirectFileRoot
++	if !validateDirectFileRoot(root) {
++		writeError(w, http.StatusBadRequest, "invalid directFileRoot")
++		return
++	}
++	td, ok := ipnlocal.GetExt[*taildrop.Extension](h.LocalBackend())
++	if !ok {
++		writeError(w, http.StatusServiceUnavailable, "Taildrop is unavailable")
++		return
++	}
++	if err := td.ReloadDirectFileRoot(root); err != nil {
++		h.Logf("taildroid: Taildrop reload: %v", err)
++		writeError(w, http.StatusInternalServerError, "could not reload Taildrop")
++		return
++	}
++	writeJSON(w, http.StatusOK, modeForRoot(root))
++}
++
++func validateDirectFileRoot(root string) bool {
++	if root == "" {
++		return true
++	}
++	subpath, ok := strings.CutPrefix(root, "/sdcard/")
++	if !ok {
++		subpath, ok = strings.CutPrefix(root, "/storage/emulated/0/")
++	}
++	if !ok {
++		return false
++	}
++	for i := range len(subpath) {
++		b := subpath[i]
++		if !('a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' ||
++			strings.IndexByte("_./+=,@%' -", b) >= 0) {
++			return false
++		}
++	}
++	for part := range strings.SplitSeq(strings.TrimSuffix(subpath, "/"), "/") {
++		switch part {
++		case "", ".", "..":
++			return false
++		}
++	}
++	return true
++}
++
++func allowRequest(h *localapi.Handler, w http.ResponseWriter, r *http.Request, method string) bool {
++	if r.Method != method {
++		w.Header().Set("Allow", method)
++		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
++		return false
++	}
++	// The Android daemon's Unix socket is owner-only and runs as root.
++	if !h.PermitWrite {
++		writeError(w, http.StatusForbidden, "access denied")
++		return false
++	}
++	return true
++}
++
++func writeError(w http.ResponseWriter, status int, message string) {
++	writeJSON(w, status, struct {
++		Error string `json:"error"`
++	}{message})
++}
++
++func writeJSON(w http.ResponseWriter, status int, body any) {
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(status)
++	_ = json.NewEncoder(w).Encode(body)
++}
+diff --git a/feature/taildroid/module_prop.go b/feature/taildroid/module_prop.go
+new file mode 100644
+index 0000000..88ae85a
+--- /dev/null
++++ b/feature/taildroid/module_prop.go
+@@ -0,0 +1,117 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package taildroid
++
++import (
++	"errors"
++	"net/netip"
++	"os"
++	"strings"
++	"sync"
++
++	"tailscale.com/atomicfile"
++	"tailscale.com/ipn"
++	"tailscale.com/tailcfg"
++)
++
++type moduleProp struct {
++	path string
++
++	mu      sync.Mutex
++	state   ipn.State
++	self    tailcfg.NodeView
++	lastTag string
++}
++
++func (m *moduleProp) stateChanged(state ipn.State) error {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	m.state = state
++	return m.updateLocked()
++}
++
++func (m *moduleProp) selfChanged(self tailcfg.NodeView) error {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	m.self = self
++	return m.updateLocked()
++}
++
++func (m *moduleProp) updateLocked() error {
++	tag := statusTag(m.state, m.self)
++	if tag == m.lastTag {
++		return nil
++	}
++	contents, err := os.ReadFile(m.path)
++	if errors.Is(err, os.ErrNotExist) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	const key = "description="
++	lines := strings.SplitAfter(string(contents), "\n")
++	for i, line := range lines {
++		desc, ok := strings.CutPrefix(line, key)
++		if !ok {
++			continue
++		}
++		lines[i] = key + tag + " " + stripStatusTags(desc)
++		if lines[i] != line {
++			if err := atomicfile.WriteFile(m.path, []byte(strings.Join(lines, "")), 0o644); err != nil {
++				return err
++			}
++		}
++		m.lastTag = tag
++		break
++	}
++	return nil
++}
++
++func stripStatusTags(desc string) string {
++	for strings.HasPrefix(desc, "[") {
++		tag, rest, ok := strings.Cut(desc, "] ")
++		if !ok {
++			break
++		}
++		switch tag {
++		case "[Running", "[Stopped", "[Starting", "[Needs Login":
++		default:
++			if ip, ok := strings.CutPrefix(tag, "[Active | "); !ok {
++				return desc
++			} else if _, err := netip.ParseAddr(ip); err != nil {
++				return desc
++			}
++		}
++		desc = rest
++	}
++	return desc
++}
++
++func statusTag(state ipn.State, self tailcfg.NodeView) string {
++	switch state {
++	case ipn.Running:
++		var v6 netip.Addr
++		if self.Valid() {
++			for _, prefix := range self.Addresses().All() {
++				addr := prefix.Addr()
++				if addr.Is4() {
++					return "[Active | " + addr.String() + "]"
++				}
++				if !v6.IsValid() && addr.Is6() {
++					v6 = addr
++				}
++			}
++		}
++		if v6.IsValid() {
++			return "[Active | " + v6.String() + "]"
++		}
++		return "[Running]"
++	case ipn.NeedsLogin, ipn.NeedsMachineAuth:
++		return "[Needs Login]"
++	case ipn.Starting:
++		return "[Starting]"
++	default:
++		return "[Stopped]"
++	}
++}
+diff --git a/feature/taildroid/notify_android.go b/feature/taildroid/notify_android.go
+new file mode 100644
+index 0000000..1274516
+--- /dev/null
++++ b/feature/taildroid/notify_android.go
+@@ -0,0 +1,28 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package taildroid
++
++import (
++	"context"
++	"os/exec"
++	"time"
++)
++
++func (e *extension) notifyFileReceived(finalPath string) {
++	select {
++	case e.notifySlots <- struct{}{}:
++		go func() {
++			defer func() { <-e.notifySlots }()
++			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++			defer cancel()
++			cmd := exec.CommandContext(ctx, "/system/bin/am", "broadcast", "--user", "0",
++				"--include-stopped-packages", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
++				"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", finalPath)
++			if err := cmd.Run(); err != nil {
++				e.logf("Taildrop arrival broadcast: %v", err)
++			}
++		}()
++	default:
++		// Arrival notifications are best-effort and cannot delay a transfer.
++	}
++}
+diff --git a/feature/taildroid/notify_other.go b/feature/taildroid/notify_other.go
+new file mode 100644
+index 0000000..d10fbbd
+--- /dev/null
++++ b/feature/taildroid/notify_other.go
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !android
++
++package taildroid
++
++func (*extension) notifyFileReceived(string) {}
+diff --git a/feature/taildrop/ext.go b/feature/taildrop/ext.go
+index 38345d8..3c494ae 100644
+--- a/feature/taildrop/ext.go
++++ b/feature/taildrop/ext.go
+@@ -67,7 +67,7 @@ type Extension struct {
+ 	logf       logger.Logf
+ 	sb         ipnext.SafeBackend
+ 	stateStore ipn.StateStore
+-	host       ipnext.Host // from Init
++	host       ipnext.Host // set once in Init under mu
+ 
+ 	// directFileRoot, if non-empty, means to write received files
+ 	// directly to this directory, without staging them in an
+@@ -87,9 +87,12 @@ type Extension struct {
+ 	// This is currently being used for Android to use the Storage Access Framework.
+ 	fileOps FileOps
+ 
++	directFileReceived atomic.Pointer[func(string)]
++
+ 	nodeBackendForTest ipnext.NodeBackend // if non-nil, pretend we're this node state for tests
+ 
+ 	mu             sync.Mutex // Lock order: lb.mu > e.mu
++	closed         bool
+ 	backendState   ipn.State
+ 	selfUID        tailcfg.UserID
+ 	capFileSharing bool
+@@ -104,7 +107,9 @@ func (e *Extension) Name() string {
+ }
+ 
+ func (e *Extension) Init(h ipnext.Host) error {
++	e.mu.Lock()
+ 	e.host = h
++	e.mu.Unlock()
+ 
+ 	osshare.SetFileSharingEnabled(false, e.logf)
+ 
+@@ -150,6 +155,9 @@ func (e *Extension) onChangeProfile(profile ipn.LoginProfileView, _ ipn.PrefsVie
+ 	e.mu.Lock()
+ 	defer e.mu.Unlock()
+ 
++	if e.closed {
++		return
++	}
+ 	uid := profile.UserProfile().ID()
+ 	activeLogin := profile.UserProfile().LoginName()
+ 
+@@ -163,6 +171,24 @@ func (e *Extension) onChangeProfile(profile ipn.LoginProfileView, _ ipn.PrefsVie
+ 		return
+ 	}
+ 
++	if err := e.rebuildManagerLocked(uid, activeLogin); err != nil {
++		e.logf("%v", err)
++		e.setMgrLocked(nil)
++	}
++}
++
++// SetDirectFileReceivedHook sets a callback for a completed direct-mode file.
++// The callback may run concurrently and must not block the transfer.
++func (e *Extension) SetDirectFileReceivedHook(fn func(finalPath string)) {
++	if fn == nil {
++		e.directFileReceived.Store(nil)
++	} else {
++		e.directFileReceived.Store(&fn)
++	}
++}
++
++// rebuildManagerLocked replaces the active manager on success. e.mu must be held.
++func (e *Extension) rebuildManagerLocked(uid tailcfg.UserID, activeLogin string) error {
+ 	// Use the provided [FileOps] implementation (typically for SAF access on Android),
+ 	// or create an [fsFileOps] instance rooted at fileRoot.
+ 	//
+@@ -172,16 +198,12 @@ func (e *Extension) onChangeProfile(profile ipn.LoginProfileView, _ ipn.PrefsVie
+ 	if fops == nil {
+ 		var fileRoot string
+ 		if fileRoot, isDirectFileMode = e.fileRoot(uid, activeLogin); fileRoot == "" {
+-			e.logf("no Taildrop directory configured")
+-			e.setMgrLocked(nil)
+-			return
++			return errors.New("no Taildrop directory configured")
+ 		}
+ 
+ 		var err error
+ 		if fops, err = newFileOps(fileRoot); err != nil {
+-			e.logf("taildrop: cannot create FileOps: %v", err)
+-			e.setMgrLocked(nil)
+-			return
++			return fmt.Errorf("cannot create FileOps: %w", err)
+ 		}
+ 	}
+ 
+@@ -192,15 +214,20 @@ func (e *Extension) onChangeProfile(profile ipn.LoginProfileView, _ ipn.PrefsVie
+ 		DirectFileMode: isDirectFileMode,
+ 		fileOps:        fops,
+ 		SendFileNotify: e.sendFileNotify,
++		OnDirectFileReceived: func(finalPath string) {
++			if fn := e.directFileReceived.Load(); fn != nil {
++				(*fn)(finalPath)
++			}
++		},
+ 	}.New())
++	return nil
+ }
+ 
+ // fileRoot returns where to store Taildrop files for the given user and whether
+ // to write received files directly to this directory, without staging them in
+ // an intermediate buffered directory for "pick-up" later.
+ //
+-// It is safe to call this with b.mu held but it does not require it or acquire
+-// it itself.
++// e.mu must be held.
+ func (e *Extension) fileRoot(uid tailcfg.UserID, activeLogin string) (root string, isDirect bool) {
+ 	if v := e.directFileRoot; v != "" {
+ 		return v, true
+@@ -242,7 +269,10 @@ func (e *Extension) Clock() tstime.Clock {
+ }
+ 
+ func (e *Extension) Shutdown() error {
+-	e.manager().Shutdown() // no-op on nil receiver
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	e.closed = true
++	e.setMgrLocked(nil)
+ 	return nil
+ }
+ 
+diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
+index 79c53dd..c63249a 100644
+--- a/feature/taildrop/paths.go
++++ b/feature/taildrop/paths.go
+@@ -4,6 +4,7 @@
+ package taildrop
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
+@@ -17,12 +18,45 @@
+ //
+ // This must be called before Tailscale is started.
+ func (e *Extension) SetDirectFileRoot(root string) {
++	e.mu.Lock()
++	defer e.mu.Unlock()
+ 	e.directFileRoot = root
+ }
+ 
++// DirectFileRoot returns the configured directory for direct file reception.
++func (e *Extension) DirectFileRoot() string {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	return e.directFileRoot
++}
++
++// ReloadDirectFileRoot sets the directory and rebuilds the active manager.
++func (e *Extension) ReloadDirectFileRoot(root string) error {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	if e.closed {
++		return errors.New("Taildrop is shutting down")
++	}
++
++	previous := e.directFileRoot
++	e.directFileRoot = root
++	if e.host != nil {
++		profile, _ := e.host.Profiles().CurrentProfileState()
++		if user := profile.UserProfile(); user.ID() != 0 {
++			if err := e.rebuildManagerLocked(user.ID(), user.LoginName()); err != nil {
++				e.directFileRoot = previous
++				return err
++			}
++		}
++	}
++	return nil
++}
++
+ // SetFileOps sets the platform specific file operations. This is used
+ // to call Android's Storage Access Framework APIs.
+ func (e *Extension) SetFileOps(fileOps FileOps) {
++	e.mu.Lock()
++	defer e.mu.Unlock()
+ 	e.fileOps = fileOps
+ }
+ 
+@@ -37,7 +71,7 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
+ 	if runtime.GOOS == "android" {
+ 		if dir := os.Getenv("TAILDROID_TAILDROP_DIR"); dir != "" {
+ 			e.logf("android Taildrop: using direct directory %v", dir)
+-			e.directFileRoot = dir
++			e.SetDirectFileRoot(dir)
+ 			return
+ 		}
+ 	}
+@@ -53,7 +87,7 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
+ 			e.logf("%s Taildrop support: %v", dg, err)
+ 		} else {
+ 			e.logf("%s Taildrop: using %v", dg, path)
+-			e.directFileRoot = path
++			e.SetDirectFileRoot(path)
+ 		}
+ 	}
+ }
+diff --git a/feature/taildrop/send.go b/feature/taildrop/send.go
+index 668166d..0716984 100644
+--- a/feature/taildrop/send.go
++++ b/feature/taildrop/send.go
+@@ -28,7 +28,7 @@ type incomingFile struct {
+ 	w              io.Writer // underlying writer
+ 	sendFileNotify func()    // called when done
+ 	partialPath    string    // non-empty in direct mode
+-	finalPath      string    // not used in direct mode
++	finalPath      string    // set after Rename succeeds
+ 
+ 	mu         sync.Mutex
+ 	copied     int64
+@@ -148,16 +148,18 @@ func (m *manager) PutFile(id clientID, baseName string, r io.Reader, offset, len
+ 
+ 	fileLength = offset + copyLength
+ 
+-	inFile.mu.Lock()
+-	inFile.done = true
+-	inFile.mu.Unlock()
+-
+ 	// 6) Finalize (rename/move) the partial into place via FileOps.Rename
+ 	finalPath, err := m.opts.fileOps.Rename(partialPath, baseName)
+ 	if err != nil {
+ 		return 0, m.redactAndLogError("Rename", err)
+ 	}
++	if m.opts.DirectFileMode && m.opts.OnDirectFileReceived != nil {
++		m.opts.OnDirectFileReceived(finalPath)
++	}
++	inFile.mu.Lock()
+ 	inFile.finalPath = finalPath
++	inFile.done = true
++	inFile.mu.Unlock()
+ 
+ 	m.totalReceived.Add(1)
+ 	m.opts.SendFileNotify()
+diff --git a/feature/taildrop/taildrop.go b/feature/taildrop/taildrop.go
+index 9839b83..89b0411 100644
+--- a/feature/taildrop/taildrop.go
++++ b/feature/taildrop/taildrop.go
+@@ -87,6 +87,10 @@ type managerOptions struct {
+ 	// to the function when reception completes.
+ 	// It is not called if nil.
+ 	SendFileNotify func()
++
++	// OnDirectFileReceived is called with the final path after a direct-mode
++	// transfer is committed. It is not called if nil.
++	OnDirectFileReceived func(finalPath string)
+ }
+ 
+ // manager manages the state for receiving and managing taildropped files.
