@@ -90,10 +90,10 @@ diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
  		return
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 new file mode 100644
-index 0000000..85fa188
+index 0000000..3017e5f
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,291 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package dns
@@ -144,14 +144,17 @@ index 0000000..85fa188
 +	androidNameserverCache.generation++
 +}
 +
-+// FlushAndroidDNSOnNetworkChange invalidates DNS state after a major link change.
-+func FlushAndroidDNSOnNetworkChange(delta *netmon.ChangeDelta) {
++// FlushAndroidDNSOnNetworkChange invalidates DNS state after a major link
++// change and reports whether the caches were flushed.
++func FlushAndroidDNSOnNetworkChange(delta *netmon.ChangeDelta) bool {
 +	// Rooted Android can report address changes without a known default interface.
 +	if delta == nil || delta.RebindLikelyRequired || delta.DefaultInterfaceChanged ||
 +		delta.InterfaceIPsChanged || delta.AvailableProtocolsChanged || delta.TimeJumped() {
 +		InvalidateAndroidNameserverCache()
 +		dnscache.Get().FlushCaches()
++		return true
 +	}
++	return false
 +}
 +
 +// AndroidNameservers returns Android's current upstream nameservers with a short
@@ -384,7 +387,7 @@ index 0000000..85fa188
 +}
 diff --git a/net/dns/network_notandroid.go b/net/dns/network_notandroid.go
 new file mode 100644
-index 0000000..2772458
+index 0000000..52ca16d
 --- /dev/null
 +++ b/net/dns/network_notandroid.go
 @@ -0,0 +1,9 @@
@@ -396,7 +399,7 @@ index 0000000..2772458
 +
 +import "tailscale.com/net/netmon"
 +
-+func FlushAndroidDNSOnNetworkChange(*netmon.ChangeDelta) {}
++func FlushAndroidDNSOnNetworkChange(*netmon.ChangeDelta) bool { return false }
 diff --git a/net/dnscache/dnscache.go b/net/dnscache/dnscache.go
 index 74b2920..70f3fdd 100644
 --- a/net/dnscache/dnscache.go

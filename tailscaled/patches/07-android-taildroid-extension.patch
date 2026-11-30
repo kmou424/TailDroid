@@ -15,19 +15,21 @@ index 0000000..f49df61
 +import _ "tailscale.com/feature/taildroid"
 diff --git a/feature/taildroid/ext.go b/feature/taildroid/ext.go
 new file mode 100644
-index 0000000..02bad0e
+index 0000000..331fcab
 --- /dev/null
 +++ b/feature/taildroid/ext.go
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,145 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +// Package taildroid provides runtime integration for the TailDroid Android port.
 +package taildroid
 +
 +import (
++	"errors"
 +	"os"
 +	"path/filepath"
 +	"runtime"
++	"sync"
 +
 +	"tailscale.com/feature/taildrop"
 +	"tailscale.com/ipn"
@@ -48,11 +50,12 @@ index 0000000..02bad0e
 +}
 +
 +type extension struct {
-+	logf            logger.Logf
-+	moduleProp      moduleProp
-+	notifySlots     chan struct{}
-+	userspaceNetMon *netmon.Monitor
-+	unregister      func()
++	logf        logger.Logf
++	moduleProp  moduleProp
++	notifySlots chan struct{}
++	netMon      *netmon.Monitor
++	dnsMgr      *dns.Manager
++	stopDNS     func()
 +}
 +
 +func newExtension(logf logger.Logf, b ipnext.SafeBackend) (ipnext.Extension, error) {
@@ -65,9 +68,10 @@ index 0000000..02bad0e
 +		moduleProp:  moduleProp{path: filepath.Join(modDir, "module.prop")},
 +		notifySlots: make(chan struct{}, 4),
 +	}
-+	// The kernel router owns invalidation when it is present.
-+	if runtime.GOOS == "android" && b.Sys().IsNetstack() {
-+		e.userspaceNetMon = b.Sys().NetMon.Get()
++	if runtime.GOOS == "android" {
++		sys := b.Sys()
++		e.netMon, _ = sys.NetMon.GetOK()
++		e.dnsMgr, _ = sys.DNSManager.GetOK()
 +	}
 +	return e, nil
 +}
@@ -80,8 +84,12 @@ index 0000000..02bad0e
 +	if td, ok := h.Extensions().FindExtensionByName("taildrop").(*taildrop.Extension); ok {
 +		td.SetDirectFileReceivedHook(e.notifyFileReceived)
 +	}
-+	if e.userspaceNetMon != nil {
-+		e.unregister = e.userspaceNetMon.RegisterChangeCallback(dns.FlushAndroidDNSOnNetworkChange)
++	if e.netMon != nil {
++		var recompile func() error
++		if e.dnsMgr != nil {
++			recompile = e.dnsMgr.RecompileDNSConfig
++		}
++		e.startDNSNetworkChanges(e.netMon.RegisterChangeCallback, dns.FlushAndroidDNSOnNetworkChange, recompile)
 +	}
 +	h.Hooks().BackendStateChange.Add(func(state ipn.State) {
 +		if err := e.moduleProp.stateChanged(state); err != nil {
@@ -97,17 +105,71 @@ index 0000000..02bad0e
 +}
 +
 +func (e *extension) Shutdown() error {
-+	if e.unregister != nil {
-+		e.unregister()
++	if e.stopDNS != nil {
++		e.stopDNS()
 +	}
 +	return e.moduleProp.stateChanged(ipn.Stopped)
 +}
++
++func (e *extension) startDNSNetworkChanges(register func(netmon.ChangeFunc) func(), flush func(*netmon.ChangeDelta) bool, recompile func() error) {
++	stop := make(chan struct{})
++	var pending, done chan struct{}
++	if recompile != nil {
++		pending = make(chan struct{}, 1)
++		done = make(chan struct{})
++		go func() {
++			defer close(done)
++			for {
++				select {
++				case <-stop:
++					return
++				case <-pending:
++				}
++				select {
++				case <-stop:
++					return
++				default:
++				}
++				if err := recompile(); err != nil && !errors.Is(err, dns.ErrNoDNSConfig) {
++					e.logf("recompiling DNS config: %v", err)
++				}
++			}
++		}()
++	}
++
++	// Unregistering does not wait for callbacks that netmon already launched.
++	var callbackMu sync.Mutex
++	unregister := register(func(delta *netmon.ChangeDelta) {
++		callbackMu.Lock()
++		defer callbackMu.Unlock()
++		select {
++		case <-stop:
++			return
++		default:
++		}
++		if flush(delta) {
++			select {
++			case pending <- struct{}{}:
++			default:
++			}
++		}
++	})
++	e.stopDNS = sync.OnceFunc(func() {
++		unregister()
++		callbackMu.Lock()
++		close(stop)
++		callbackMu.Unlock()
++		if done != nil {
++			<-done
++		}
++	})
++}
 diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
 new file mode 100644
-index 0000000..3c082ab
+index 0000000..d4974e1
 --- /dev/null
 +++ b/feature/taildroid/ext_test.go
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,413 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -122,16 +184,22 @@ index 0000000..3c082ab
 +	"os"
 +	"path/filepath"
 +	"strings"
++	"sync"
++	"sync/atomic"
 +	"testing"
++	"testing/synctest"
 +	"time"
 +
 +	"github.com/stretchr/testify/assert"
 +	"github.com/stretchr/testify/require"
 +	"tailscale.com/feature/taildrop"
 +	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnext"
 +	"tailscale.com/ipn/ipnlocal"
 +	"tailscale.com/ipn/localapi"
 +	"tailscale.com/ipn/store/mem"
++	"tailscale.com/net/dns"
++	"tailscale.com/net/netmon"
 +	"tailscale.com/net/netns"
 +	"tailscale.com/tailcfg"
 +	"tailscale.com/tsd"
@@ -145,10 +213,14 @@ index 0000000..3c082ab
 +	"tailscale.com/wgengine"
 +)
 +
++type emptySystemBackend struct{ ipnext.SafeBackend }
++
++func (emptySystemBackend) Sys() *tsd.System { return new(tsd.System) }
++
 +func TestModuleProp(t *testing.T) {
 +	dir := t.TempDir()
 +	t.Setenv("TAILDROID_MODDIR", dir)
-+	ext, err := newExtension(t.Logf, nil)
++	ext, err := newExtension(t.Logf, emptySystemBackend{})
 +	require.NoError(t, err)
 +	e := ext.(*extension)
 +	m := &e.moduleProp
@@ -202,6 +274,81 @@ index 0000000..3c082ab
 +	entries, err := os.ReadDir(dir)
 +	require.NoError(t, err)
 +	assert.Len(t, entries, 1)
++}
++
++func TestDNSNetworkChanges(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		const burst = 8
++		var callback netmon.ChangeFunc
++		var flushes atomic.Int32
++		started := make(chan int32, burst+3)
++		resume := make(chan struct{})
++		unregistered := make(chan struct{})
++		e := &extension{
++			logf:       t.Errorf,
++			moduleProp: moduleProp{path: filepath.Join(t.TempDir(), "module.prop")},
++		}
++		e.startDNSNetworkChanges(func(cb netmon.ChangeFunc) func() {
++			callback = cb
++			return func() { close(unregistered) }
++		}, func(delta *netmon.ChangeDelta) bool {
++			if !delta.InterfaceIPsChanged {
++				return false
++			}
++			flushes.Add(1)
++			return true
++		}, func() error {
++			started <- flushes.Load()
++			<-resume
++			return dns.ErrNoDNSConfig
++		})
++		defer func() {
++			close(resume)
++			assert.NoError(t, e.Shutdown())
++		}()
++
++		callback(&netmon.ChangeDelta{})
++		synctest.Wait()
++		require.Empty(t, started, "an unflushed change must not trigger recompilation")
++
++		major := &netmon.ChangeDelta{InterfaceIPsChanged: true}
++		callback(major)
++		synctest.Wait()
++		require.Len(t, started, 1)
++		assert.EqualValues(t, 1, <-started, "flush must complete before recompiling")
++
++		var callbacks sync.WaitGroup
++		for range burst {
++			callbacks.Go(func() { callback(major) })
++		}
++		callbacks.Wait()
++		assert.EqualValues(t, burst+1, flushes.Load())
++		require.Empty(t, started, "the first recompile is still running")
++
++		resume <- struct{}{}
++		synctest.Wait()
++		require.Len(t, started, 1)
++		assert.EqualValues(t, burst+1, <-started, "the follow-up sees the flushed state")
++		resume <- struct{}{}
++		synctest.Wait()
++		require.Empty(t, started, "the burst must schedule only one follow-up")
++
++		callback(major)
++		synctest.Wait()
++		require.Len(t, started, 1)
++		<-started
++		callback(major) // Pending work should be discarded during shutdown.
++		stopped := make(chan error, 1)
++		go func() { stopped <- e.Shutdown() }()
++		<-unregistered
++		synctest.Wait()
++		require.Empty(t, stopped, "shutdown must wait for the active recompile")
++		callback(major) // A callback already dispatched by netmon.
++		assert.EqualValues(t, burst+3, flushes.Load())
++		resume <- struct{}{}
++		require.NoError(t, <-stopped)
++		require.Empty(t, started, "pending recompiles must not run after shutdown")
++	})
 +}
 +
 +func TestStatusTag(t *testing.T) {
@@ -267,6 +414,11 @@ index 0000000..3c082ab
 +	require.True(t, ok)
 +	td.SetDirectFileRoot("")
 +
++	file := filepath.Join(t.TempDir(), "not-a-directory")
++	require.NoError(t, os.WriteFile(file, nil, 0o600))
++	require.Error(t, td.ReloadDirectFileRoot(file))
++	assert.Empty(t, td.DirectFileRoot())
++
 +	w := callLocalAPI(h, http.MethodGet, "runtime", "")
 +	require.Equal(t, http.StatusOK, w.Code)
 +	assert.JSONEq(t, `{"extensionVersion":1,"backendState":"NoState","tailscaleIPs":[],"directFileRoot":"","directFileModeActive":false}`, w.Body.String())
@@ -299,13 +451,11 @@ index 0000000..3c082ab
 +		assert.Empty(t, td.DirectFileRoot())
 +	}
 +
-+	w = callLocalAPI(h, http.MethodPost, "taildrop", body+strings.Repeat(" ", 4096-len(body)))
++	const disabled = `{"directFileRoot":""}`
++	w = callLocalAPI(h, http.MethodPost, "taildrop", disabled+strings.Repeat(" ", 4096-len(disabled)))
 +	require.Equal(t, http.StatusOK, w.Code)
-+	assert.JSONEq(t, `{"directFileRoot":"/sdcard/Download/Taildrop/","directFileModeActive":true}`, w.Body.String())
-+	assert.Equal(t, "/sdcard/Download/Taildrop/", td.DirectFileRoot())
-+	w = callLocalAPI(h, http.MethodGet, "runtime", "")
-+	require.Equal(t, http.StatusOK, w.Code)
-+	assert.JSONEq(t, `{"extensionVersion":1,"backendState":"NoState","tailscaleIPs":[],"directFileRoot":"/sdcard/Download/Taildrop/","directFileModeActive":true}`, w.Body.String())
++	assert.JSONEq(t, `{"directFileRoot":"","directFileModeActive":false}`, w.Body.String())
++	assert.Empty(t, td.DirectFileRoot())
 +}
 +
 +func TestLiveTaildropReloadAndReceivedHook(t *testing.T) {
@@ -337,8 +487,9 @@ index 0000000..3c082ab
 +	require.True(t, ok)
 +	h := localapi.NewHandler(localapi.HandlerConfig{Backend: b, Logf: t.Logf})
 +	h.PermitWrite = true
-+	dir := t.TempDir()
++	dir := filepath.Join(t.TempDir(), "taildrop")
 +	require.NoError(t, td.ReloadDirectFileRoot(dir))
++	require.DirExists(t, dir)
 +
 +	w := callLocalAPI(h, http.MethodGet, "runtime", "")
 +	require.Equal(t, http.StatusOK, w.Code)
@@ -350,7 +501,14 @@ index 0000000..3c082ab
 +	assert.Equal(t, modeForRoot(dir), status.taildropMode)
 +
 +	received := make(chan string, 2)
-+	td.SetDirectFileReceivedHook(func(path string) { received <- path })
++	resume := make(chan struct{})
++	td.SetDirectFileReceivedHook(func(path string) {
++		received <- path
++		select {
++		case <-resume:
++		case <-ctx.Done():
++		}
++	})
 +	defer td.SetDirectFileReceivedHook(nil)
 +	existingFile := filepath.Join(dir, "test.txt")
 +	require.NoError(t, os.WriteFile(existingFile, []byte("original"), 0o600))
@@ -377,15 +535,41 @@ index 0000000..3c082ab
 +		require.NoError(t, client.PushFile(ctx, dstStatus.Self.ID, int64(len(content)), "test.txt", strings.NewReader(content)))
 +	}
 +
-+	push("direct")
++	watch, err := dstClient.WatchIPNBus(ctx, 0)
++	require.NoError(t, err)
++	defer watch.Close()
++	pushed := make(chan error, 1)
++	go func() {
++		pushed <- client.PushFile(ctx, dstStatus.Self.ID, int64(len("direct")), "test.txt", strings.NewReader("direct"))
++	}()
++	var finalPath string
 +	select {
-+	case path := <-received:
-+		assert.Equal(t, filepath.Join(dir, "test (1).txt"), path)
-+		data, err := os.ReadFile(path)
++	case finalPath = <-received:
++	case err := <-pushed:
++		t.Fatalf("upload completed before arrival hook: %v", err)
++	case <-ctx.Done():
++		t.Fatal("missing direct-mode arrival hook", ctx.Err())
++	}
++	assert.Equal(t, filepath.Join(dir, "test (1).txt"), finalPath)
++	data, err := os.ReadFile(finalPath)
++	require.NoError(t, err)
++	assert.Equal(t, "direct", string(data))
++
++	require.Error(t, td.ReloadDirectFileRoot(existingFile))
++	assert.Equal(t, dir, td.DirectFileRoot())
++	require.NoError(t, td.ReloadDirectFileRoot(dir))
++	close(resume)
++	require.NoError(t, <-pushed)
++	// The finishing transfer is still tracked only if neither reload replaced its manager.
++	for {
++		n, err := watch.Next()
 +		require.NoError(t, err)
-+		assert.Equal(t, "direct", string(data))
-+	default:
-+		t.Fatal("missing direct-mode arrival hook")
++		if n.IncomingFiles != nil {
++			require.Len(t, n.IncomingFiles, 1)
++			assert.True(t, n.IncomingFiles[0].Done)
++			assert.Equal(t, finalPath, n.IncomingFiles[0].FinalPath)
++			break
++		}
 +	}
 +
 +	w = callLocalAPI(h, http.MethodPost, "taildrop", `{"directFileRoot":""}`)
@@ -840,7 +1024,7 @@ index 38345d8..3c494ae 100644
  }
  
 diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
-index 79c53dd..c63249a 100644
+index 79c53dd..303a27b 100644
 --- a/feature/taildrop/paths.go
 +++ b/feature/taildrop/paths.go
 @@ -4,6 +4,7 @@
@@ -851,7 +1035,7 @@ index 79c53dd..c63249a 100644
  	"fmt"
  	"os"
  	"path/filepath"
-@@ -17,12 +18,45 @@
+@@ -17,12 +18,60 @@
  //
  // This must be called before Tailscale is started.
  func (e *Extension) SetDirectFileRoot(root string) {
@@ -867,12 +1051,27 @@ index 79c53dd..c63249a 100644
 +	return e.directFileRoot
 +}
 +
-+// ReloadDirectFileRoot sets the directory and rebuilds the active manager.
++// ReloadDirectFileRoot validates the directory and updates the active manager.
 +func (e *Extension) ReloadDirectFileRoot(root string) error {
 +	e.mu.Lock()
 +	defer e.mu.Unlock()
 +	if e.closed {
 +		return errors.New("Taildrop is shutting down")
++	}
++	if root == e.directFileRoot && e.manager() != nil {
++		return nil
++	}
++	if root != "" {
++		if err := os.MkdirAll(root, 0o755); err != nil {
++			return fmt.Errorf("create Taildrop directory: %w", err)
++		}
++		fi, err := os.Stat(root)
++		if err != nil {
++			return fmt.Errorf("stat Taildrop directory: %w", err)
++		}
++		if !fi.IsDir() {
++			return fmt.Errorf("Taildrop root %q is not a directory", root)
++		}
 +	}
 +
 +	previous := e.directFileRoot
@@ -897,7 +1096,7 @@ index 79c53dd..c63249a 100644
  	e.fileOps = fileOps
  }
  
-@@ -37,7 +71,7 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
+@@ -37,7 +86,7 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
  	if runtime.GOOS == "android" {
  		if dir := os.Getenv("TAILDROID_TAILDROP_DIR"); dir != "" {
  			e.logf("android Taildrop: using direct directory %v", dir)
@@ -906,7 +1105,7 @@ index 79c53dd..c63249a 100644
  			return
  		}
  	}
-@@ -53,7 +87,7 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
+@@ -53,7 +102,7 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
  			e.logf("%s Taildrop support: %v", dg, err)
  		} else {
  			e.logf("%s Taildrop: using %v", dg, path)
