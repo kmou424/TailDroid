@@ -1,0 +1,1636 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TailDroid — Step 2 Split Tunneling Redesign &amp; Typography Polish Prototype</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Roboto", "Noto Sans CJK SC", sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", "Roboto Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: var(--font-sans);
+    background: #0d111a;
+    color: #e6ebf5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 16px 48px;
+    gap: 16px;
+  }
+
+  /* Inspector toolbar */
+  .toolbar {
+    width: 100%;
+    max-width: 1200px;
+    background: rgba(22, 27, 38, 0.94);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px;
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .toolbar h1 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; margin-right: auto; }
+  .toolbar h1 span { color: #8ab4f8; font-weight: 500; font-size: 12px; margin-left: 8px; }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #94a3b8; }
+  .seg {
+    display: inline-flex; flex-wrap: wrap;
+    background: rgba(255,255,255,0.05);
+    padding: 3px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+  .seg button {
+    border: none; background: transparent; color: #94a3b8;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 7px; cursor: pointer;
+    transition: all .15s ease;
+  }
+  .seg button.active { background: #2c71e8; color: #fff; }
+  .action-chip {
+    border: 1px solid rgba(138,180,248,0.28);
+    background: rgba(44,113,232,0.16);
+    color: #dbeafe;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 6px 10px; border-radius: 9px; cursor: pointer;
+    transition: background .15s ease;
+  }
+  .action-chip:hover { background: rgba(44,113,232,0.28); }
+  .action-chip.active { background: #b45309; border-color: #f59e0b; color: #fffbeb; }
+
+  .workspace {
+    width: 100%;
+    max-width: 1200px;
+    display: grid;
+    grid-template-columns: 396px 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 920px) {
+    .workspace { grid-template-columns: 1fr; justify-items: center; }
+  }
+
+  /* Theme tokens matching TaildroidDesignTokens.kt */
+  .phone[data-mode="miuix"][data-theme="light"] {
+    --bg: #f4f5f7; --card: #ffffff; --surface-alt: #eef0f4; --popup: #ffffff;
+    --fg: #111827; --muted: #64748b; --subtle: #7c8798; --divider: rgba(15,23,42,0.08);
+    --accent: #3482ff; --accent-fg: #ffffff; --accent-soft: rgba(52,130,255,0.12);
+    --icon-btn: rgba(15,23,42,0.06);
+    --hero-bg: linear-gradient(135deg, #1b7f4c 0%, #15623b 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.86); --hero-badge: rgba(255,255,255,0.18);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2;
+    --info-fg: #174ea6; --info-bg: #dce8ff;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6;
+    --err-fg: #93000a; --err-bg: #ffdad6;
+    --neu-fg: #334155; --neu-bg: #eceff4;
+    --check-border: rgba(15,23,42,0.28);
+    --shadow-popup: 0 14px 36px rgba(15,23,42,0.18), 0 2px 8px rgba(15,23,42,0.08);
+  }
+  .phone[data-mode="miuix"][data-theme="dark"] {
+    --bg: #111318; --card: #1c1f26; --surface-alt: #252932; --popup: #232731;
+    --fg: #f1f5f9; --muted: #94a3b8; --subtle: #7f8ea3; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --accent-soft: rgba(76,147,255,0.16);
+    --icon-btn: rgba(255,255,255,0.08);
+    --hero-bg: linear-gradient(135deg, #144d31 0%, #0f3824 100%);
+    --hero-fg: #ecfdf5; --hero-sub: rgba(236,253,245,0.82); --hero-badge: rgba(255,255,255,0.12);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #272b33;
+    --check-border: rgba(255,255,255,0.32);
+    --shadow-popup: 0 16px 40px rgba(0,0,0,0.55);
+  }
+  .phone[data-mode="miuix"][data-theme="amoled"] {
+    --bg: #000000; --card: #15171c; --surface-alt: #1f2229; --popup: #1e2128;
+    --fg: #f8fafc; --muted: #94a3b8; --subtle: #7c899c; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --accent-soft: rgba(76,147,255,0.16);
+    --icon-btn: rgba(255,255,255,0.09);
+    --hero-bg: linear-gradient(135deg, #12442b 0%, #0b2d1c 100%);
+    --hero-fg: #ecfdf5; --hero-sub: rgba(236,253,245,0.82); --hero-badge: rgba(255,255,255,0.12);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #23262c;
+    --check-border: rgba(255,255,255,0.34);
+    --shadow-popup: 0 16px 40px rgba(0,0,0,0.75);
+  }
+  .phone[data-mode="material"][data-theme="light"] {
+    --bg: #f8f9ff; --card: #edf1fa; --surface-alt: #e3e8f5; --popup: #f3f5fc;
+    --fg: #191c22; --muted: #565e71; --subtle: #697287; --divider: transparent;
+    --accent: #3859a8; --accent-fg: #ffffff; --accent-soft: #d9e2ff;
+    --icon-btn: #dce2f9;
+    --hero-bg: linear-gradient(135deg, #2d4d99 0%, #233b7a 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.86); --hero-badge: rgba(255,255,255,0.18);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2;
+    --info-fg: #174ea6; --info-bg: #dce8ff;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6;
+    --err-fg: #93000a; --err-bg: #ffdad6;
+    --neu-fg: #334155; --neu-bg: #dfe5f2;
+    --check-border: #565e71;
+    --shadow-popup: 0 10px 28px rgba(25,28,34,0.16);
+  }
+  .phone[data-mode="material"][data-theme="dark"] {
+    --bg: #111319; --card: #1d2028; --surface-alt: #272b36; --popup: #262a35;
+    --fg: #e2e5ef; --muted: #a1a9bd; --subtle: #8992a8; --divider: transparent;
+    --accent: #b0c6ff; --accent-fg: #0b2966; --accent-soft: rgba(176,198,255,0.16);
+    --icon-btn: rgba(176,198,255,0.14);
+    --hero-bg: linear-gradient(135deg, #233b75 0%, #192b57 100%);
+    --hero-fg: #edf2ff; --hero-sub: rgba(237,242,255,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #2a2f3b;
+    --check-border: #a1a9bd;
+    --shadow-popup: 0 12px 32px rgba(0,0,0,0.55);
+  }
+  .phone[data-mode="material"][data-theme="amoled"] {
+    --bg: #000000; --card: #14171e; --surface-alt: #1f232d; --popup: #1e222c;
+    --fg: #eceff7; --muted: #a1a9bd; --subtle: #8992a8; --divider: transparent;
+    --accent: #b0c6ff; --accent-fg: #0b2966; --accent-soft: rgba(176,198,255,0.16);
+    --icon-btn: rgba(176,198,255,0.14);
+    --hero-bg: linear-gradient(135deg, #1d3266 0%, #14224a 100%);
+    --hero-fg: #edf2ff; --hero-sub: rgba(237,242,255,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #242833;
+    --check-border: #a1a9bd;
+    --shadow-popup: 0 12px 32px rgba(0,0,0,0.75);
+  }
+
+  /* Phone chassis */
+  .phone {
+    width: 396px;
+    height: 820px;
+    border-radius: 44px;
+    background: var(--bg);
+    color: var(--fg);
+    border: 9px solid #1e2430;
+    box-shadow: 0 28px 64px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    transition: background .2s ease, color .2s ease;
+    user-select: none;
+  }
+  .statusbar {
+    height: 36px;
+    padding: 10px 24px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  .statusbar-icons { display: flex; gap: 6px; align-items: center; opacity: 0.85; }
+
+  .topbar {
+    height: 54px;
+    padding: 0 var(--gutter);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    position: relative;
+    z-index: 20;
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background .15s ease, transform .12s ease;
+    position: relative;
+  }
+  .phone[data-mode="miuix"] .icon-btn { background: var(--icon-btn); }
+  .icon-btn:hover { background: var(--icon-btn); }
+  .icon-btn:active { transform: scale(0.94); }
+  .topbar-title {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .phone[data-mode="miuix"] .topbar-title { font-size: 18px; }
+
+  /* Overflow Menu Popup */
+  .menu-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    background: transparent;
+  }
+  .overflow-menu {
+    position: absolute;
+    top: 86px;
+    right: 14px;
+    min-width: 214px;
+    background: var(--popup);
+    border-radius: 16px;
+    box-shadow: var(--shadow-popup);
+    border: 1px solid rgba(128,128,128,0.12);
+    padding: 6px;
+    z-index: 40;
+    animation: popIn .16s cubic-bezier(.2,.9,.3,1);
+    transform-origin: top right;
+  }
+  .phone[data-mode="material"] .overflow-menu { border-radius: 12px; padding: 6px 0; }
+  @keyframes popIn {
+    from { opacity: 0; transform: scale(0.92) translateY(-6px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .menu-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    padding: 11px 12px;
+    border-radius: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    text-align: left;
+    transition: background .12s ease;
+  }
+  .phone[data-mode="material"] .menu-item { border-radius: 0; padding: 11px 16px; }
+  .menu-item:hover { background: var(--surface-alt); }
+  .menu-item-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .menu-item-sub { font-size: 11.5px; color: var(--muted); display: block; margin-top: 2px; font-weight: 400; }
+
+  /* Pull-to-refresh banner */
+  .ptr-slot {
+    overflow: hidden;
+    transition: height .22s cubic-bezier(.2,.8,.2,1), opacity .2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .ptr-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .phone[data-mode="material"] .ptr-pill {
+    background: var(--card);
+    padding: 7px 14px;
+    border-radius: 999px;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.14);
+    color: var(--accent);
+  }
+  .spinner {
+    width: 15px; height: 15px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Scroll viewport */
+  .screen {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px var(--gutter) 28px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    scrollbar-width: none;
+    position: relative;
+  }
+  .screen > * { flex-shrink: 0; }
+  .screen::-webkit-scrollbar { display: none; }
+
+  /* Notice banner */
+  .notice {
+    border-radius: 16px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    line-height: 1.48;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .notice.info { background: var(--info-bg); color: var(--info-fg); }
+  .notice.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .notice svg { flex-shrink: 0; margin-top: 1px; }
+
+  /* Dropdown Preference Card */
+  .pref-card {
+    background: var(--card);
+    border-radius: var(--radius);
+    position: relative;
+  }
+  .pref-row {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    padding: 15px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    text-align: left;
+    border-radius: var(--radius);
+    transition: background .12s ease;
+  }
+  .pref-row:hover { background: var(--surface-alt); }
+  .pref-text { min-width: 0; flex: 1; }
+  .pref-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+  .pref-summary { font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.38; }
+  .pref-value {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .pref-value {
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 6px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+  }
+
+  /* Mode Dropdown Popup */
+  .mode-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 248px;
+    background: var(--popup);
+    border-radius: 16px;
+    box-shadow: var(--shadow-popup);
+    border: 1px solid rgba(128,128,128,0.12);
+    padding: 6px;
+    z-index: 45;
+    animation: popIn .15s cubic-bezier(.2,.9,.3,1);
+    transform-origin: top right;
+  }
+  .phone[data-mode="material"] .mode-dropdown { border-radius: 14px; padding: 6px 0; }
+  .mode-opt {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    padding: 10px 12px;
+    border-radius: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .phone[data-mode="material"] .mode-opt { border-radius: 0; padding: 10px 16px; }
+  .mode-opt:hover { background: var(--surface-alt); }
+  .mode-opt.selected { background: var(--accent-soft); color: var(--accent); }
+  .mode-opt-title { font-size: 14px; font-weight: 600; }
+  .mode-opt-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .mode-opt.selected .mode-opt-desc { color: var(--accent); opacity: 0.85; }
+
+  /* Off-state calm placeholder */
+  .off-card {
+    background: var(--card);
+    border-radius: var(--radius);
+    padding: 26px 20px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .off-badge {
+    width: 48px; height: 48px;
+    border-radius: 50%;
+    background: var(--neu-bg);
+    color: var(--neu-fg);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .off-title { font-size: 15px; font-weight: 700; }
+  .off-desc { font-size: 12.5px; color: var(--muted); line-height: 1.5; max-width: 280px; }
+
+  /* Search field — matches Miuix SearchBar/InputField & M3 SearchBarDefaults.InputField */
+  .search-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--surface-alt);
+    border-radius: 999px;
+    padding: 0 16px;
+    min-height: 44px;
+    height: 44px;
+    border: 1.5px solid transparent;
+    transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+    flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .search-box {
+    border-radius: 999px;
+    min-height: 52px;
+    height: 52px;
+    padding: 0 18px;
+    background: var(--surface-alt);
+    border-color: transparent;
+  }
+  .search-box:focus-within {
+    border-color: var(--accent);
+    background: var(--card);
+  }
+  .phone[data-mode="material"] .search-box:focus-within {
+    border-color: transparent;
+    background: var(--card);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .search-box input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: 14px;
+  }
+  .search-box input::placeholder { color: var(--muted); }
+  .search-clear {
+    border: none;
+    background: var(--surface-alt);
+    color: var(--muted);
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+
+  /* List meta bar */
+  .meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 4px;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .meta-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .tiny-pill {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    line-height: 1.3;
+    flex-shrink: 0;
+  }
+  .tiny-pill.dual { background: var(--warn-bg); color: var(--warn-fg); }
+  .tiny-pill.work { background: var(--info-bg); color: var(--info-fg); }
+  .tiny-pill.sys { background: var(--neu-bg); color: var(--neu-fg); }
+  .tiny-pill.pos { background: var(--pos-bg); color: var(--pos-fg); }
+
+  /* App list group */
+  .app-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--row-gap);
+  }
+  .phone[data-mode="miuix"] .app-list {
+    background: var(--card);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .app-row {
+    width: 100%;
+    border: none;
+    background: var(--card);
+    color: var(--fg);
+    font: inherit;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    cursor: pointer;
+    text-align: left;
+    position: relative;
+    transition: background .12s ease;
+  }
+  .app-row:hover { background: var(--surface-alt); }
+  .phone[data-mode="miuix"] .app-row + .app-row::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 62px; right: 14px;
+    height: 1px;
+    background: var(--divider);
+  }
+  .phone[data-mode="material"] .app-row {
+    border-radius: 4px;
+  }
+  .phone[data-mode="material"] .app-row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  .phone[data-mode="material"] .app-row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+
+  /* App icon + user badge overlay */
+  .app-icon-wrap {
+    width: 38px; height: 38px;
+    position: relative;
+    flex-shrink: 0;
+  }
+  .app-icon {
+    width: 38px; height: 38px;
+    border-radius: 11px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 800; color: #fff;
+    letter-spacing: -0.02em;
+  }
+  .phone[data-mode="material"] .app-icon { border-radius: 50%; }
+  .icon-subbadge {
+    position: absolute;
+    right: -3px; bottom: -3px;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--card);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 8.5px; font-weight: 800;
+  }
+  .icon-subbadge.dual { background: #f59e0b; color: #1c1000; }
+  .icon-subbadge.work { background: #3b82f6; color: #fff; }
+
+  /* 3-line app info (NO middle dots!) */
+  .app-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .app-line1 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .app-name {
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .app-pkg {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.35;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-uid {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--subtle);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+  }
+
+  /* Native Checkboxes (Miuix circular vs Material 3 rounded-square) */
+  .cb {
+    width: 22px; height: 22px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all .15s ease;
+    border: 2px solid var(--check-border);
+    background: transparent;
+  }
+  .phone[data-mode="miuix"] .cb { border-radius: 50%; }
+  .phone[data-mode="material"] .cb { width: 20px; height: 20px; border-radius: 4px; }
+  .cb.checked {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .cb svg { opacity: 0; transform: scale(0.7); transition: all .14s ease; }
+  .cb.checked svg { opacity: 1; transform: scale(1); }
+
+  /* Typography Cleanup Preview Screen */
+  .section-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    padding: 4px 4px 0;
+    letter-spacing: 0.01em;
+  }
+  .phone[data-mode="material"] .section-label { color: var(--accent); }
+  .compare-toggle {
+    display: flex;
+    background: var(--surface-alt);
+    padding: 3px;
+    border-radius: 12px;
+    gap: 4px;
+  }
+  .compare-toggle button {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 8px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: all .15s ease;
+  }
+  .compare-toggle button.active {
+    background: var(--card);
+    color: var(--fg);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+  }
+  .hero-mini {
+    background: var(--hero-bg);
+    color: var(--hero-fg);
+    border-radius: var(--hero-radius);
+    padding: 16px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .hero-medallion {
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    background: var(--hero-badge);
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .hero-medallion { border-radius: 12px; }
+  .hero-body { flex: 1; min-width: 0; }
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .hero-title { font-size: 15.5px; font-weight: 700; }
+  .hero-sub {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--hero-sub);
+    line-height: 1.45;
+  }
+  .hero-sub-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .status-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .status-tag.pos { background: var(--pos-bg); color: var(--pos-fg); }
+  .status-tag.info { background: var(--info-bg); color: var(--info-fg); }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  .demo-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--row-gap);
+  }
+  .phone[data-mode="miuix"] .demo-group {
+    background: var(--card);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .demo-row {
+    background: var(--card);
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    position: relative;
+  }
+  .phone[data-mode="miuix"] .demo-row + .demo-row::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 14px; right: 14px;
+    height: 1px;
+    background: var(--divider);
+  }
+  .phone[data-mode="material"] .demo-row { border-radius: 4px; }
+  .phone[data-mode="material"] .demo-row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  .phone[data-mode="material"] .demo-row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+  .demo-row-main { min-width: 0; flex: 1; }
+  .demo-title { font-size: 14px; font-weight: 600; }
+  .demo-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+  .demo-sub.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .demo-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+  .demo-value {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .meta-split {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .meta-split .dim { color: var(--subtle); }
+  .dot-highlight {
+    background: rgba(239, 68, 68, 0.22);
+    color: #ef4444;
+    border-radius: 4px;
+    padding: 0 3px;
+    font-weight: 800;
+  }
+
+  /* Right-side inspector cards */
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .panel {
+    background: rgba(22, 27, 38, 0.92);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 16px;
+    padding: 16px 18px;
+  }
+  .panel h2 {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #f1f5f9;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .panel h2 span {
+    font-size: 11px;
+    font-weight: 600;
+    color: #93c5fd;
+    background: rgba(59,130,246,0.16);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .panel p, .panel li {
+    font-size: 12.5px;
+    color: #cbd5e1;
+    line-height: 1.55;
+  }
+  .panel ul { padding-left: 16px; display: flex; flex-direction: column; gap: 5px; }
+  .code-box {
+    margin-top: 8px;
+    background: #0b0f17;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 11px;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #a5f3fc;
+    word-break: break-all;
+  }
+  .code-key { color: #93c5fd; }
+  .code-val { color: #fde68a; }
+  .audit-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    margin-top: 4px;
+  }
+  .audit-table th {
+    text-align: left;
+    color: #94a3b8;
+    font-weight: 600;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .audit-table td {
+    padding: 7px 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+    vertical-align: top;
+    line-height: 1.45;
+  }
+  .audit-before { color: #fca5a5; font-family: var(--font-mono); font-size: 11px; }
+  .audit-after { color: #86efac; font-family: var(--font-mono); font-size: 11px; }
+  .empty-state {
+    background: var(--card);
+    border-radius: var(--radius);
+    padding: 28px 18px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <h1>TailDroid Step 2 交互原型 <span>分应用代理重构 · 多用户/分身 · 全角点号清理</span></h1>
+  <div class="ctrl-group">
+    <span>页面</span>
+    <div class="seg" id="pageSeg">
+      <button class="active" data-page="split">分应用代理</button>
+      <button data-page="typo">全角点号清理对比</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>风格</span>
+    <div class="seg" id="modeSeg">
+      <button class="active" data-mode="miuix">Miuix</button>
+      <button data-mode="material">Material 3</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>配色</span>
+    <div class="seg" id="themeSeg">
+      <button class="active" data-theme="light">浅色</button>
+      <button data-theme="dark">深色</button>
+      <button data-theme="amoled">AMOLED</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>语言</span>
+    <div class="seg" id="langSeg">
+      <button class="active" data-lang="zh">中文</button>
+      <button data-lang="en">EN</button>
+    </div>
+  </div>
+  <button class="action-chip" id="ptrTriggerBtn">模拟下拉刷新</button>
+  <button class="action-chip" id="userspaceToggleBtn">Userspace 提示: 关</button>
+</div>
+
+<div class="workspace">
+  <!-- Interactive Phone Frame -->
+  <div class="phone" id="phone" data-mode="miuix" data-theme="light">
+    <div class="statusbar">
+      <span>03:56</span>
+      <div class="statusbar-icons">
+        <span>5G</span>
+        <span>Wi-Fi</span>
+        <span>96%</span>
+      </div>
+    </div>
+    <div class="topbar" id="topbar"></div>
+    <div class="ptr-slot" id="ptrSlot" style="height:0;opacity:0;"></div>
+    <div class="screen" id="screen"></div>
+    <div id="popupLayer"></div>
+  </div>
+
+  <!-- Live Config & Spec Inspector -->
+  <div class="side">
+    <div class="panel">
+      <h2>实时配置与多用户 UID 映射预览 <span>APP_SPLIT_*</span></h2>
+      <p>在左侧手机上切换模式、勾选主空间或「应用分身 / 工作资料」应用，下方会实时展示写入 <code>/data/adb/taildroid/config.env</code> 的配置与 <code>ctl/src/split_tunnel.rs</code> 将生成的 <code>ip rule uidrange</code>：</p>
+      <div class="code-box" id="configPreview"></div>
+      <ul style="margin-top:10px;">
+        <li><strong>向后兼容键格式：</strong>用户 0 继续写作裸包名（如 <code>com.tencent.mm</code>），非主用户（如 HyperOS 分身 User 999、工作资料 User 10）写作 <code>999:com.tencent.mm</code>，避免破坏旧配置，同时支持主应用与分身独立勾选。</li>
+        <li><strong>精准多用户 UID 枚举：</strong>通过 root <code>pm list users</code> + <code>pm list packages --user &lt;id&gt; -U</code> 获取真实 <code>UID</code>（不再受 <code>MAX_USER0_UID = 99_999</code> 限制）。</li>
+        <li><strong>交互细节：</strong>右上角 <code>⋮</code> 菜单内含 <code>Checkbox</code> 形式的「显示系统应用」；列表支持真实下拉刷新（可直接按住列表向下拉，或点击上方「模拟下拉刷新」）。</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <h2>全应用全角点号（·）清理清单 <span>共 9 处</span></h2>
+      <table class="audit-table">
+        <thead>
+          <tr><th>位置</th><th>现状（含 ·）</th><th>重构方案</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>分应用代理行</td>
+            <td class="audit-before">com.tencent.mm · UID 10248</td>
+            <td class="audit-after">包名与 UID 分行显示（3 行结构）</td>
+          </tr>
+          <tr>
+            <td>设置 → 外观</td>
+            <td class="audit-before">Miuix · 跟随系统</td>
+            <td class="audit-after">Miuix，跟随系统 / Miuix, Follow system</td>
+          </tr>
+          <tr>
+            <td>设置 → 守护进程 / 概览</td>
+            <td class="audit-before">tailscaled v1.104.7 · 运行中</td>
+            <td class="audit-after">tailscaled v1.104.7（运行中） / (Running)</td>
+          </tr>
+          <tr>
+            <td>设置 → 子网路由</td>
+            <td class="audit-before">接受：是 · 发布：无</td>
+            <td class="audit-after">接受：是，发布：无 / Accept: Yes, Advertise: None</td>
+          </tr>
+          <tr>
+            <td>设备列表 (Miuix Peers)</td>
+            <td class="audit-before">100.84.12.9 · 出口节点 · 子网路由</td>
+            <td class="audit-after">IP 独立一行 + 紧凑能力标签 Pill（对齐 Material 层次）</td>
+          </tr>
+          <tr>
+            <td>运行环境 Hero 副标题</td>
+            <td class="audit-before">1.104.7 · PID 17670 · Unix 套接字就绪</td>
+            <td class="audit-after">双行结构：v1.104.7 (PID 17670) 换行 Unix 套接字就绪</td>
+          </tr>
+          <tr>
+            <td>运行环境 → UID 分流</td>
+            <td class="audit-before">ip rule uidrange · pref 18000</td>
+            <td class="audit-after">ip rule uidrange (pref 18000)</td>
+          </tr>
+          <tr>
+            <td>运行环境 → 硬件保活槽位</td>
+            <td class="audit-before">Wi-Fi 3 槽 · 蜂窝 1 槽</td>
+            <td class="audit-after">Wi-Fi 3 槽，蜂窝 1 槽 / Wi-Fi 3, Cellular 1</td>
+          </tr>
+          <tr>
+            <td>运行环境 / 节点详情流量 &amp; Taildrop 文件</td>
+            <td class="audit-before">接收 12.4 MB · 发送 3.8 MB<br>4.2 MB · 12月1日 03:20</td>
+            <td class="audit-after">↓ 12.4 MB  ↑ 3.8 MB（间距分隔）<br>4.2 MB   12月1日 03:20（间距+对比度分隔）</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const I18N = {
+  zh: {
+    splitTitle: "分应用代理",
+    typoTitle: "排版与点号清理预览",
+    modeLabel: "分应用模式",
+    modes: {
+      off: { label: "关闭", desc: "所有应用均遵循出口节点路由" },
+      exclude: { label: "排除模式", desc: "勾选的应用绕过出口节点直连" },
+      include: { label: "仅代理模式", desc: "仅勾选的应用经由出口节点" }
+    },
+    scopeInfo: "仅作用于经由出口节点的流量；Tailnet 内部地址与 MagicDNS 始终直通不受影响。",
+    scopeUserspaceWarn: "当前运行在 Userspace 模式，内核 UID 分流规则不会生效；切换到 Kernel TUN 后规则将自动启用。",
+    offTitle: "分应用代理已关闭",
+    offDesc: "选择「排除模式」或「仅代理模式」后，将展示本机全部用户空间（含应用分身与工作资料）的应用列表。",
+    searchPlaceholder: "搜索应用名、包名或 UID",
+    selectedCount: n => `已选择 ${n} 项`,
+    shownCount: n => `显示 ${n} 项`,
+    showSystem: "显示系统应用",
+    showSystemSub: "包含系统预装及核心服务组件",
+    sysActiveHint: "含系统应用",
+    dualBadge: "应用分身",
+    workBadge: "工作资料",
+    sysBadge: "系统",
+    ptrPull: "下拉刷新应用列表",
+    ptrRelease: "释放立即刷新",
+    ptrLoading: "正在重新枚举多用户应用…",
+    ptrDone: "已刷新",
+    noApps: "没有匹配当前搜索条件的应用",
+    beforeBtn: "旧版（含 ·）",
+    afterBtn: "新版（已清理）",
+    secRuntime: "守护进程与运行环境",
+    secSettings: "设置页摘要行",
+    secPeers: "设备列表（Miuix）",
+    secTaildrop: "Taildrop 最近接收",
+    daemonRunning: "守护进程运行中",
+    runningTag: "运行中",
+    directTag: "直连",
+    derpTag: "DERP 中继",
+    exitNode: "出口节点",
+    subnets: "子网路由",
+    appearanceTitle: "外观",
+    subnetTitle: "子网路由",
+    runtimeTitle: "守护进程与运行环境",
+    splitUidTitle: "UID 分应用路由",
+    keepaliveTitle: "硬件 SocketKeepalive",
+    trafficTitle: "本次会话流量",
+    readyTag: "就绪"
+  },
+  en: {
+    splitTitle: "Split Tunneling",
+    typoTitle: "Typography Cleanup Preview",
+    modeLabel: "Split tunneling mode",
+    modes: {
+      off: { label: "Off", desc: "All apps follow exit node routing" },
+      exclude: { label: "Exclude", desc: "Selected apps bypass the exit node" },
+      include: { label: "Include only", desc: "Only selected apps use the exit node" }
+    },
+    scopeInfo: "Applies to exit-node traffic only; Tailnet addresses and MagicDNS remain reachable regardless of selection.",
+    scopeUserspaceWarn: "Userspace mode is active. Kernel UID split-tunnel rules take effect only in Kernel TUN mode.",
+    offTitle: "Split tunneling is off",
+    offDesc: "Choose Exclude or Include only to pick apps across primary, Dual App, and Work profiles.",
+    searchPlaceholder: "Search app name, package, or UID",
+    selectedCount: n => `${n} selected`,
+    shownCount: n => `${n} shown`,
+    showSystem: "Show system apps",
+    showSystemSub: "Include preinstalled and system packages",
+    sysActiveHint: "System included",
+    dualBadge: "Dual App",
+    workBadge: "Work",
+    sysBadge: "System",
+    ptrPull: "Pull to refresh apps",
+    ptrRelease: "Release to refresh",
+    ptrLoading: "Re-scanning user profiles…",
+    ptrDone: "Updated",
+    noApps: "No apps match your search",
+    beforeBtn: "Before (with ·)",
+    afterBtn: "After (Cleaned)",
+    secRuntime: "Daemon & Runtime",
+    secSettings: "Settings Summaries",
+    secPeers: "Peers List (Miuix)",
+    secTaildrop: "Taildrop Recently Received",
+    daemonRunning: "Daemon running",
+    runningTag: "Running",
+    directTag: "Direct",
+    derpTag: "DERP",
+    exitNode: "Exit node",
+    subnets: "Subnets",
+    appearanceTitle: "Appearance",
+    subnetTitle: "Subnet routes",
+    runtimeTitle: "Daemon & Runtime",
+    splitUidTitle: "UID Split Tunnel",
+    keepaliveTitle: "Hardware SocketKeepalive",
+    trafficTitle: "Session traffic",
+    readyTag: "Ready"
+  }
+};
+
+const APPS = [
+  { userId: 0, pkg: "com.tencent.mm", nameZh: "微信", nameEn: "WeChat", uid: 10248, color: "#16a34a", abbr: "微", sys: false },
+  { userId: 999, pkg: "com.tencent.mm", nameZh: "微信", nameEn: "WeChat", uid: 99910248, color: "#16a34a", abbr: "微", sys: false },
+  { userId: 0, pkg: "org.telegram.messenger", nameZh: "Telegram", nameEn: "Telegram", uid: 10312, color: "#0284c7", abbr: "TG", sys: false },
+  { userId: 999, pkg: "org.telegram.messenger", nameZh: "Telegram", nameEn: "Telegram", uid: 99910312, color: "#0284c7", abbr: "TG", sys: false },
+  { userId: 10, pkg: "com.Slack", nameZh: "Slack", nameEn: "Slack", uid: 1010402, color: "#7c3aed", abbr: "SL", sys: false },
+  { userId: 0, pkg: "tv.danmaku.bili", nameZh: "哔哩哔哩", nameEn: "Bilibili", uid: 10287, color: "#ec4899", abbr: "B", sys: false },
+  { userId: 0, pkg: "com.android.chrome", nameZh: "Chrome", nameEn: "Chrome", uid: 10195, color: "#2563eb", abbr: "Cr", sys: false },
+  { userId: 0, pkg: "com.github.metacubex.clash.meta", nameZh: "Clash Meta (mihomo)", nameEn: "Clash Meta (mihomo)", uid: 10366, color: "#0f766e", abbr: "MH", sys: false },
+  { userId: 0, pkg: "com.android.settings", nameZh: "设置", nameEn: "Settings", uid: 1000, color: "#475569", abbr: "设", sys: true },
+  { userId: 0, pkg: "com.miui.home", nameZh: "系统桌面", nameEn: "System Launcher", uid: 10112, color: "#64748b", abbr: "桌", sys: true },
+  { userId: 999, pkg: "com.android.providers.downloads", nameZh: "下载管理程序", nameEn: "Download Manager", uid: 99910054, color: "#52525b", abbr: "下", sys: true }
+];
+
+const state = {
+  page: "split",
+  mode: "miuix",
+  theme: "light",
+  lang: "zh",
+  splitMode: "exclude", // off | exclude | include
+  selected: new Set(["com.tencent.mm", "999:org.telegram.messenger", "10:com.Slack"]),
+  showSystem: false,
+  search: "",
+  menuOpen: false,
+  modeDropdownOpen: false,
+  refreshing: false,
+  userspaceWarn: false,
+  typoCompare: "after" // before | after
+};
+
+function appKey(app) {
+  return app.userId === 0 ? app.pkg : `${app.userId}:${app.pkg}`;
+}
+
+function appName(app) {
+  return state.lang === "zh" ? app.nameZh : app.nameEn;
+}
+
+const ICONS = {
+  back: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+  more: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>`,
+  search: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`,
+  chevrons: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4"/><path d="M8 15l4 4 4-4"/></svg>`,
+  check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>`,
+  info: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`,
+  warn: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+  off: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M4.9 4.9l14.2 14.2"/></svg>`,
+  chip: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5"/></svg>`,
+  chevronRight: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`
+};
+
+function renderTopbar() {
+  const t = I18N[state.lang];
+  const topbar = document.getElementById("topbar");
+  const title = state.page === "split" ? t.splitTitle : t.typoTitle;
+  const menuBtn = state.page === "split"
+    ? `<button class="icon-btn" id="moreBtn" aria-label="More actions">${ICONS.more}</button>`
+    : "";
+  topbar.innerHTML = `
+    <button class="icon-btn" aria-label="Back">${ICONS.back}</button>
+    <div class="topbar-title">${title}</div>
+    ${menuBtn}
+  `;
+  const btn = document.getElementById("moreBtn");
+  if (btn) {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      state.modeDropdownOpen = false;
+      state.menuOpen = !state.menuOpen;
+      renderPopups();
+    };
+  }
+}
+
+function renderPopups() {
+  const layer = document.getElementById("popupLayer");
+  const t = I18N[state.lang];
+  if (!state.menuOpen) {
+    layer.innerHTML = "";
+    return;
+  }
+  layer.innerHTML = `
+    <div class="menu-backdrop" id="menuBackdrop"></div>
+    <div class="overflow-menu" role="menu">
+      <button class="menu-item" id="toggleSysMenuItem" role="menuitemcheckbox" aria-checked="${state.showSystem}">
+        <span class="menu-item-left">
+          <span>
+            <span>${t.showSystem}</span>
+            <span class="menu-item-sub">${t.showSystemSub}</span>
+          </span>
+        </span>
+        <span class="cb ${state.showSystem ? "checked" : ""}">${ICONS.check}</span>
+      </button>
+    </div>
+  `;
+  document.getElementById("menuBackdrop").onclick = () => {
+    state.menuOpen = false;
+    renderPopups();
+  };
+  document.getElementById("toggleSysMenuItem").onclick = (e) => {
+    e.stopPropagation();
+    state.showSystem = !state.showSystem;
+    renderAll();
+  };
+}
+
+function getFilteredApps() {
+  const q = state.search.trim().toLowerCase();
+  const list = APPS.filter(app => {
+    if (!state.showSystem && app.sys) return false;
+    if (!q) return true;
+    const badge = app.userId === 999 ? "应用分身 dual app 999" : app.userId >= 10 ? "工作资料 work 10" : "";
+    return appName(app).toLowerCase().includes(q)
+      || app.pkg.toLowerCase().includes(q)
+      || String(app.uid).includes(q)
+      || badge.includes(q);
+  });
+  return list.sort((a, b) => {
+    const sa = state.selected.has(appKey(a)) ? 1 : 0;
+    const sb = state.selected.has(appKey(b)) ? 1 : 0;
+    if (sa !== sb) return sb - sa;
+    const nc = appName(a).localeCompare(appName(b), state.lang === "zh" ? "zh-Hans-CN" : "en");
+    if (nc !== 0) return nc;
+    return a.userId - b.userId;
+  });
+}
+
+function renderSplitScreen() {
+  const t = I18N[state.lang];
+  const screen = document.getElementById("screen");
+  const modeInfo = t.modes[state.splitMode];
+  const showPicker = state.splitMode !== "off";
+  const apps = showPicker ? getFilteredApps() : [];
+
+  const modeDropdownHtml = state.modeDropdownOpen ? `
+    <div class="mode-dropdown" id="modeDropdown">
+      ${["off", "exclude", "include"].map(m => `
+        <button class="mode-opt ${state.splitMode === m ? "selected" : ""}" data-split-mode="${m}">
+          <div>
+            <div class="mode-opt-title">${t.modes[m].label}</div>
+            <div class="mode-opt-desc">${t.modes[m].desc}</div>
+          </div>
+          ${state.splitMode === m ? ICONS.check : ""}
+        </button>
+      `).join("")}
+    </div>
+  ` : "";
+
+  const pickerHtml = !showPicker ? `
+    <div class="off-card">
+      <div class="off-badge">${ICONS.off}</div>
+      <div class="off-title">${t.offTitle}</div>
+      <div class="off-desc">${t.offDesc}</div>
+    </div>
+  ` : `
+    <div class="search-box">
+      <span style="color:var(--muted);display:flex;">${ICONS.search}</span>
+      <input id="searchInput" type="text" placeholder="${t.searchPlaceholder}" value="${state.search.replace(/"/g, "&quot;")}" />
+      ${state.search ? `<button class="search-clear" id="clearSearchBtn">✕</button>` : ""}
+    </div>
+    <div class="meta-bar">
+      <div class="meta-left">
+        <span>${t.selectedCount(state.selected.size)}</span>
+        ${state.showSystem ? `<span class="tiny-pill sys">${t.sysActiveHint}</span>` : ""}
+      </div>
+      <span>${t.shownCount(apps.length)}</span>
+    </div>
+    ${apps.length === 0 ? `<div class="empty-state">${t.noApps}</div>` : `
+      <div class="app-list">
+        ${apps.map(app => {
+          const key = appKey(app);
+          const checked = state.selected.has(key);
+          const profileBadge = app.userId === 999
+            ? `<span class="tiny-pill dual">${t.dualBadge}</span>`
+            : app.userId >= 10
+              ? `<span class="tiny-pill work">${t.workBadge}</span>`
+              : "";
+          const sysBadge = app.sys ? `<span class="tiny-pill sys">${t.sysBadge}</span>` : "";
+          const subBadge = app.userId === 999
+            ? `<span class="icon-subbadge dual">2</span>`
+            : app.userId >= 10
+              ? `<span class="icon-subbadge work">W</span>`
+              : "";
+          return `
+            <button class="app-row" data-app-key="${key}" role="checkbox" aria-checked="${checked}">
+              <div class="app-icon-wrap">
+                <div class="app-icon" style="background:${app.color};">${app.abbr}</div>
+                ${subBadge}
+              </div>
+              <div class="app-info">
+                <div class="app-line1">
+                  <span class="app-name">${appName(app)}</span>
+                  ${profileBadge}${sysBadge}
+                </div>
+                <div class="app-pkg">${app.pkg}</div>
+                <div class="app-uid">UID ${app.uid}</div>
+              </div>
+              <span class="cb ${checked ? "checked" : ""}">${ICONS.check}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `}
+  `;
+
+  screen.innerHTML = `
+    <div class="notice ${state.userspaceWarn ? "warn" : "info"}">
+      ${state.userspaceWarn ? ICONS.warn : ICONS.info}
+      <span>${state.userspaceWarn ? t.scopeUserspaceWarn : t.scopeInfo}</span>
+    </div>
+    <div class="pref-card">
+      <button class="pref-row" id="modePrefBtn" aria-expanded="${state.modeDropdownOpen}">
+        <div class="pref-text">
+          <div class="pref-title">${t.modeLabel}</div>
+          <div class="pref-summary">${modeInfo.desc}</div>
+        </div>
+        <span class="pref-value">${modeInfo.label} ${ICONS.chevrons}</span>
+      </button>
+      ${modeDropdownHtml}
+    </div>
+    ${pickerHtml}
+  `;
+
+  document.getElementById("modePrefBtn").onclick = (e) => {
+    e.stopPropagation();
+    state.menuOpen = false;
+    state.modeDropdownOpen = !state.modeDropdownOpen;
+    renderAll();
+  };
+  document.querySelectorAll("[data-split-mode]").forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      state.splitMode = btn.dataset.splitMode;
+      state.modeDropdownOpen = false;
+      renderAll();
+    };
+  });
+  const searchInput = document.getElementById("searchInput");
+  if (searchInput) {
+    searchInput.oninput = (e) => {
+      const pos = e.target.selectionStart;
+      state.search = e.target.value;
+      renderSplitScreen();
+      renderConfigPreview();
+      const restored = document.getElementById("searchInput");
+      if (restored) { restored.focus(); restored.setSelectionRange(pos, pos); }
+    };
+  }
+  const clearBtn = document.getElementById("clearSearchBtn");
+  if (clearBtn) {
+    clearBtn.onclick = () => { state.search = ""; renderAll(); };
+  }
+  document.querySelectorAll("[data-app-key]").forEach(row => {
+    row.onclick = () => {
+      const key = row.dataset.appKey;
+      if (state.selected.has(key)) state.selected.delete(key);
+      else state.selected.add(key);
+      renderAll();
+    };
+  });
+}
+
+function renderTypographyScreen() {
+  const t = I18N[state.lang];
+  const isBefore = state.typoCompare === "before";
+  const dot = `<span class="dot-highlight">·</span>`;
+  const zh = state.lang === "zh";
+  const screen = document.getElementById("screen");
+
+  const heroSub = isBefore
+    ? `<div class="hero-sub hero-sub-mono">1.104.7 ${dot} PID 17670 ${dot} ${zh ? "Unix 套接字就绪" : "Unix socket ready"}</div>`
+    : `<div class="hero-sub">
+         <div class="hero-sub-mono">v1.104.7 (PID 17670)</div>
+         <div>${zh ? "Unix 套接字就绪" : "Unix socket ready"}</div>
+       </div>`;
+
+  const appearanceSub = isBefore
+    ? (zh ? `Miuix ${dot} 跟随系统` : `Miuix ${dot} Follow system`)
+    : (zh ? `Miuix，跟随系统` : `Miuix, Follow system`);
+  const subnetSub = isBefore
+    ? (zh ? `接受：是 ${dot} 发布：无` : `Accept: Yes ${dot} Advertise: None`)
+    : (zh ? `接受：是，发布：无` : `Accept: Yes, Advertise: None`);
+  const daemonSub = isBefore
+    ? (zh ? `tailscaled v1.104.7 ${dot} 运行中` : `tailscaled v1.104.7 ${dot} Running`)
+    : (zh ? `tailscaled v1.104.7（运行中）` : `tailscaled v1.104.7 (Running)`);
+  const splitRuleSub = isBefore
+    ? `ip rule uidrange ${dot} pref 18000`
+    : `ip rule uidrange (pref 18000)`;
+  const keepaliveSub = isBefore
+    ? (zh ? `Wi-Fi 3 槽 ${dot} 蜂窝 1 槽` : `Wi-Fi 3 ${dot} Cellular 1`)
+    : (zh ? `Wi-Fi 3 槽，蜂窝 1 槽` : `Wi-Fi 3, Cellular 1`);
+  const trafficVal = isBefore
+    ? (zh ? `接收 12.4 MB ${dot} 发送 3.8 MB` : `RX 12.4 MB ${dot} TX 3.8 MB`)
+    : `↓ 12.4 MB  ↑ 3.8 MB`;
+
+  const peer1Sub = isBefore
+    ? `<div class="demo-sub mono">100.84.12.9 ${dot} ${t.exitNode} ${dot} ${t.subnets}</div>`
+    : `<div class="demo-sub mono">100.84.12.9</div>
+       <div class="demo-pills">
+         <span class="tiny-pill pos">${t.exitNode}</span>
+         <span class="tiny-pill work">${t.subnets}</span>
+       </div>`;
+
+  const fileSub = isBefore
+    ? `<div class="demo-sub">4.2 MB ${dot} ${zh ? "12月1日 03:20" : "Dec 1, 03:20"}</div>`
+    : `<div class="meta-split"><span>4.2 MB</span><span class="dim">${zh ? "12月1日 03:20" : "Dec 1, 03:20"}</span></div>`;
+
+  screen.innerHTML = `
+    <div class="compare-toggle">
+      <button class="${isBefore ? "active" : ""}" id="cmpBeforeBtn">${t.beforeBtn}</button>
+      <button class="${!isBefore ? "active" : ""}" id="cmpAfterBtn">${t.afterBtn}</button>
+    </div>
+
+    <div class="section-label">${t.secRuntime}</div>
+    <div class="hero-mini">
+      <div class="hero-medallion">${ICONS.chip}</div>
+      <div class="hero-body">
+        <div class="hero-top">
+          <div class="hero-title">${t.daemonRunning}</div>
+          <span class="status-tag pos"><span class="status-dot"></span>${t.runningTag}</span>
+        </div>
+        ${heroSub}
+      </div>
+    </div>
+    <div class="demo-group">
+      <div class="demo-row">
+        <div class="demo-row-main"><div class="demo-title">${t.trafficTitle}</div></div>
+        <div class="demo-value">${trafficVal}</div>
+      </div>
+      <div class="demo-row">
+        <div class="demo-row-main">
+          <div class="demo-title">${t.splitUidTitle}</div>
+          <div class="demo-sub mono">${splitRuleSub}</div>
+        </div>
+        <span class="status-tag pos"><span class="status-dot"></span>${t.readyTag}</span>
+      </div>
+      <div class="demo-row">
+        <div class="demo-row-main">
+          <div class="demo-title">${t.keepaliveTitle}</div>
+          <div class="demo-sub">${keepaliveSub}</div>
+        </div>
+        <span class="status-tag pos"><span class="status-dot"></span>${t.readyTag}</span>
+      </div>
+    </div>
+
+    <div class="section-label">${t.secSettings}</div>
+    <div class="demo-group">
+      <div class="demo-row">
+        <div class="demo-row-main">
+          <div class="demo-title">${t.appearanceTitle}</div>
+          <div class="demo-sub">${appearanceSub}</div>
+        </div>
+        <span style="color:var(--muted);">${ICONS.chevronRight}</span>
+      </div>
+      <div class="demo-row">
+        <div class="demo-row-main">
+          <div class="demo-title">${t.subnetTitle}</div>
+          <div class="demo-sub">${subnetSub}</div>
+        </div>
+        <span style="color:var(--muted);">${ICONS.chevronRight}</span>
+      </div>
+      <div class="demo-row">
+        <div class="demo-row-main">
+          <div class="demo-title">${t.runtimeTitle}</div>
+          <div class="demo-sub">${daemonSub}</div>
+        </div>
+        <span style="color:var(--muted);">${ICONS.chevronRight}</span>
+      </div>
+    </div>
+
+    <div class="section-label">${t.secPeers}</div>
+    <div class="demo-group">
+      <div class="demo-row">
+        <div class="demo-row-main">
+          <div class="demo-title">home-nas</div>
+          ${peer1Sub}
+        </div>
+        <span class="status-tag pos"><span class="status-dot"></span>${t.directTag}</span>
+      </div>
+    </div>
+
+    <div class="section-label">${t.secTaildrop}</div>
+    <div class="demo-group">
+      <div class="demo-row">
+        <div class="demo-row-main">
+          <div class="demo-title">taildroid-logs.zip</div>
+          ${fileSub}
+        </div>
+        <span style="color:var(--muted);">${ICONS.chevronRight}</span>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("cmpBeforeBtn").onclick = () => { state.typoCompare = "before"; renderAll(); };
+  document.getElementById("cmpAfterBtn").onclick = () => { state.typoCompare = "after"; renderAll(); };
+}
+
+function renderConfigPreview() {
+  const keys = Array.from(state.selected).sort();
+  const uids = APPS.filter(a => state.selected.has(appKey(a))).map(a => a.uid).sort((a, b) => a - b);
+  let rulePreview = "(none — split tunnel inactive)";
+  if (state.splitMode === "exclude") {
+    rulePreview = uids.length
+      ? uids.map(u => `ip rule add pref 18000 uidrange ${u}-${u} goto 18600`).join("\n")
+      : "(no apps selected — no bypass rules)";
+  } else if (state.splitMode === "include") {
+    rulePreview = uids.length
+      ? `bypass all active-user UID ranges EXCEPT [${uids.join(", ")}]`
+      : "bypass all active-user UID ranges (0..maxActiveUserUid)";
+  }
+  document.getElementById("configPreview").innerHTML =
+    `<div><span class="code-key">APP_SPLIT_MODE</span>=<span class="code-val">${state.splitMode}</span></div>` +
+    `<div><span class="code-key">APP_SPLIT_PACKAGES</span>=<span class="code-val">"${keys.join(",")}"</span></div>` +
+    `<div style="margin-top:6px;color:#94a3b8;"># Resolved UIDs: [${uids.join(", ")}]</div>` +
+    `<div style="color:#86efac;white-space:pre-wrap;">${rulePreview}</div>`;
+}
+
+function triggerPullToRefresh() {
+  if (state.refreshing) return;
+  const t = I18N[state.lang];
+  const slot = document.getElementById("ptrSlot");
+  state.refreshing = true;
+  slot.style.height = "46px";
+  slot.style.opacity = "1";
+  slot.innerHTML = `<div class="ptr-pill"><span class="spinner"></span><span>${t.ptrLoading}</span></div>`;
+  setTimeout(() => {
+    slot.innerHTML = `<div class="ptr-pill" style="color:var(--pos-fg);">${ICONS.check}<span>${t.ptrDone}</span></div>`;
+    setTimeout(() => {
+      slot.style.height = "0";
+      slot.style.opacity = "0";
+      state.refreshing = false;
+    }, 550);
+  }, 950);
+}
+
+// Pointer drag pull-to-refresh gesture on phone screen
+let dragStartY = null;
+const screenEl = document.getElementById("screen");
+screenEl.addEventListener("pointerdown", (e) => {
+  if (state.page !== "split" || state.refreshing || screenEl.scrollTop > 0) return;
+  dragStartY = e.clientY;
+});
+screenEl.addEventListener("pointermove", (e) => {
+  if (dragStartY === null || state.refreshing) return;
+  const dy = e.clientY - dragStartY;
+  if (dy > 8) {
+    const t = I18N[state.lang];
+    const h = Math.min(54, dy * 0.55);
+    const slot = document.getElementById("ptrSlot");
+    slot.style.transition = "none";
+    slot.style.height = `${h}px`;
+    slot.style.opacity = String(Math.min(1, h / 34));
+    slot.innerHTML = `<div class="ptr-pill"><span>${dy > 64 ? t.ptrRelease : t.ptrPull}</span></div>`;
+  }
+});
+window.addEventListener("pointerup", (e) => {
+  if (dragStartY === null) return;
+  const dy = e.clientY - dragStartY;
+  dragStartY = null;
+  const slot = document.getElementById("ptrSlot");
+  slot.style.transition = "";
+  if (dy > 64 && state.page === "split") {
+    triggerPullToRefresh();
+  } else if (!state.refreshing) {
+    slot.style.height = "0";
+    slot.style.opacity = "0";
+  }
+});
+
+function renderAll() {
+  const phone = document.getElementById("phone");
+  phone.dataset.mode = state.mode;
+  phone.dataset.theme = state.theme;
+  renderTopbar();
+  if (state.page === "split") renderSplitScreen();
+  else renderTypographyScreen();
+  renderPopups();
+  renderConfigPreview();
+}
+
+// Dismiss mode dropdown on outside click
+document.addEventListener("click", () => {
+  if (state.modeDropdownOpen) {
+    state.modeDropdownOpen = false;
+    renderAll();
+  }
+});
+
+// Toolbar bindings
+document.getElementById("pageSeg").onclick = (e) => {
+  if (!e.target.dataset.page) return;
+  state.page = e.target.dataset.page;
+  state.menuOpen = false;
+  state.modeDropdownOpen = false;
+  document.querySelectorAll("#pageSeg button").forEach(b => b.classList.toggle("active", b === e.target));
+  renderAll();
+};
+document.getElementById("modeSeg").onclick = (e) => {
+  if (!e.target.dataset.mode) return;
+  state.mode = e.target.dataset.mode;
+  document.querySelectorAll("#modeSeg button").forEach(b => b.classList.toggle("active", b === e.target));
+  renderAll();
+};
+document.getElementById("themeSeg").onclick = (e) => {
+  if (!e.target.dataset.theme) return;
+  state.theme = e.target.dataset.theme;
+  document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("active", b === e.target));
+  renderAll();
+};
+document.getElementById("langSeg").onclick = (e) => {
+  if (!e.target.dataset.lang) return;
+  state.lang = e.target.dataset.lang;
+  document.querySelectorAll("#langSeg button").forEach(b => b.classList.toggle("active", b === e.target));
+  renderAll();
+};
+document.getElementById("ptrTriggerBtn").onclick = () => {
+  if (state.page !== "split") {
+    state.page = "split";
+    document.querySelectorAll("#pageSeg button").forEach(b => b.classList.toggle("active", b.dataset.page === "split"));
+    renderAll();
+  }
+  triggerPullToRefresh();
+};
+document.getElementById("userspaceToggleBtn").onclick = (e) => {
+  state.userspaceWarn = !state.userspaceWarn;
+  e.target.classList.toggle("active", state.userspaceWarn);
+  e.target.textContent = state.userspaceWarn ? "Userspace 提示: 开" : "Userspace 提示: 关";
+  renderAll();
+};
+
+renderAll();
+</script>
+</body>
+</html>
