@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -35,6 +36,8 @@ DEFAULTS = {
     "TUN_MODE": "kernel",
     "TUN_NAME": "tailscale0",
     "PORT": "41641",
+    "PROXY_LISTEN": "",
+    "DNS_LISTEN": "",
     "TAILDROP_DIR": "/sdcard/Download/Taildrop",
     "TAILDROP_AUTO_RECEIVE": "true",
     "VERBOSE": "0",
@@ -523,6 +526,7 @@ class ControlTests(TempTest):
         for key, value in {
             "AUTO_START": "false", "TUN_MODE": "userspace", "TUN_NAME": "ab_AB-123",
             "PORT": "65535",
+            "PROXY_LISTEN": "127.0.0.1:1055", "DNS_LISTEN": "[::1]:1053",
             "TAILDROP_AUTO_RECEIVE": "false",
             "VERBOSE": "2", "EXTRA_DAEMON_FLAGS": "--no-logs-no-support --debug=127.0.0.1:4000",
             "WAKE_MODE": "off",
@@ -800,6 +804,8 @@ while True:
             response, status = {
                 "extensionVersion": 1, "directFileRoot": root, "directFileModeActive": bool(root),
             }, "200 OK"
+            if "TAILDROID_DNS_LISTEN" in os.environ:
+                response["dnsListen"] = os.environ["TAILDROID_DNS_LISTEN"]
         else:
             assert method == "POST" and path == "/localapi/v0/taildroid/taildrop"
             assert headers["content-type"] == "application/json"
@@ -824,6 +830,93 @@ while True:
 
         self.addCleanup(cleanup)
         return lifecycle, requests
+
+    def test_start_applies_loopback_listeners_only_on_launch(self) -> None:
+        lifecycle, _ = self.fake_daemon("live")
+        self.env["TAILDROID_DNS_LISTEN"] = "127.0.0.1:9999"
+        pidfile = self.run_dir / "tailscaled.pid"
+
+        def launch_settings(pid: int) -> tuple[list[bytes], list[bytes]]:
+            process = self.proc / str(pid)
+            args = (process / "cmdline").read_bytes().split(b"\0")
+            env = (process / "environ").read_bytes().split(b"\0")
+            return (
+                [arg for arg in args if arg.startswith((b"--socks5-server=", b"--outbound-http-proxy-listen="))],
+                [entry for entry in env if entry.startswith(b"TAILDROID_DNS_LISTEN=")],
+            )
+
+        self.ctl("start")
+        pid = int(pidfile.read_text())
+        self.assertEqual(launch_settings(pid), ([], []))
+
+        pending = {
+            "TUN_MODE": "userspace", "PROXY_LISTEN": "127.0.0.1:1055", "DNS_LISTEN": "127.0.0.1:1053",
+        }
+        for key, value in pending.items():
+            self.ctl("config", "set", key, value)
+        status = json.loads(self.ctl("status", "--json").stdout)
+        self.assertEqual(status["config"], {**DEFAULTS, **pending})
+        self.assertEqual(status["daemonPid"], pid)
+        self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}"])
+        self.assertEqual(launch_settings(pid), ([], []))
+
+        self.ctl("stop")
+        self.ctl("start")
+        new_pid = int(pidfile.read_text())
+        self.assertEqual(launch_settings(new_pid), ([
+            b"--socks5-server=127.0.0.1:1055",
+            b"--outbound-http-proxy-listen=127.0.0.1:1055",
+        ], [b"TAILDROID_DNS_LISTEN=127.0.0.1:1053"]))
+        self.assertTrue(json.loads(self.ctl("status", "--json").stdout)["capabilities"]["liveHotReload"])
+        self.ctl("stop")
+
+    @unittest.skipUnless(sys.platform == "linux", "supervise requires Linux inotify")
+    def test_supervise_starts_when_boot_completes_after_logcat_eof(self) -> None:
+        lifecycle, _ = self.fake_daemon("live")
+        boot_completed = self.root / "boot-completed"
+        boot_checks = self.root / "boot-checks"
+        logcat_started = self.root / "logcat-started"
+        boot_checks.touch()
+        self.env.update(
+            PATH=str(self.bin), TAILDROID_BOOT_TIMEOUT_SECS="180",
+            BOOT_COMPLETED=str(boot_completed), BOOT_CHECKS=str(boot_checks), LOGCAT_STARTED=str(logcat_started),
+        )
+        self.stub("getprop", """
+            [ "$1" = sys.boot_completed ] || exit 1
+            if [ -e "$BOOT_COMPLETED" ]; then echo 1; else echo 0; fi
+            printf '.\\n' >> "$BOOT_CHECKS"
+        """)
+        self.stub("logcat", ': > "$LOGCAT_STARTED"\nexit 0\n')
+
+        pidfile = self.run_dir / "tailscaled.pid"
+        with subprocess.Popen([self.control, "supervise"], env=self.env) as supervisor:
+            def wait_for(check, failure: str) -> None:
+                deadline = time.monotonic() + 4
+                while not check():
+                    self.assertIsNone(supervisor.poll(), failure)
+                    if time.monotonic() >= deadline:
+                        self.fail(failure)
+                    time.sleep(0.02)
+
+            try:
+                # The third property check follows the poll that observes logcat's EOF.
+                wait_for(lambda: len(boot_checks.read_text().splitlines()) >= 3, "logcat EOF was not observed")
+                self.assertTrue(logcat_started.exists())
+                self.assertFalse(pidfile.exists())
+                boot_completed.touch()
+                wait_for(pidfile.exists, "tailscaled did not start within 4 seconds of boot completion")
+                pid = int(pidfile.read_text())
+                self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}"])
+                self.ctl("stop")
+            finally:
+                if supervisor.poll() is None:
+                    supervisor.terminate()
+                    try:
+                        supervisor.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        supervisor.kill()
+                        raise
+            self.assertEqual(supervisor.returncode, 0)
 
     def test_direct_file_mode_restarts_daemon_on_legacy_toggle(self) -> None:
         lifecycle, _ = self.fake_daemon("legacy")

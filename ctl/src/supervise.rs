@@ -15,13 +15,14 @@ mod linux {
         fs::{File, OpenOptions},
         io::{self, Read},
         os::fd::{AsFd, BorrowedFd},
-        process::{Child, Stdio},
+        path::Path,
+        process::{Child, Command, Stdio},
         thread,
         time::{Duration, Instant},
     };
 
     use super::{Result, Runtime};
-    use crate::{command, sys::linux as sys};
+    use crate::{command, split_tunnel, sys::linux as sys};
 
     pub(crate) fn run(rt: &Runtime) -> Result<()> {
         let _watcher = rt.lock("watcher.lock", true)?;
@@ -142,11 +143,19 @@ mod linux {
         Ok(())
     }
 
+    fn boot_command(name: &str) -> io::Result<Command> {
+        split_tunnel::find_on_path(name)
+            .or_else(|| {
+                let path = Path::new("/system/bin").join(name);
+                (path.is_file() && crate::sys::executable(&path)).then_some(path)
+            })
+            .map(command)
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
     fn boot_completed() -> bool {
-        command("getprop")
-            .arg("sys.boot_completed")
-            .stderr(Stdio::null())
-            .output()
+        boot_command("getprop")
+            .and_then(|mut cmd| cmd.arg("sys.boot_completed").stderr(Stdio::null()).output())
             .is_ok_and(|output| {
                 let mut value = output.stdout.as_slice();
                 while let Some(rest) = value.strip_suffix(b"\n") {
@@ -166,10 +175,12 @@ mod linux {
             .unwrap_or(180)
             .min(180);
         let deadline = Instant::now() + Duration::from_secs(timeout);
-        let mut logcat = command("logcat")
-            .args(["-b", "system", "-b", "events", "-T", "1"])
-            .stdout(Stdio::piped())
-            .spawn()
+        let mut logcat = boot_command("logcat")
+            .and_then(|mut cmd| {
+                cmd.args(["-b", "system", "-b", "events", "-T", "1"])
+                    .stdout(Stdio::piped())
+                    .spawn()
+            })
             .map(BootLog)
             .inspect_err(|error| eprintln!("Cannot start boot logcat: {error}"))
             .ok();
@@ -186,7 +197,8 @@ mod linux {
             if remaining.is_zero() {
                 return Ok(false);
             }
-            let millis = remaining.as_nanos().div_ceil(1_000_000) as i32;
+            let max_wait = Duration::from_secs(if output.is_some() { 5 } else { 2 });
+            let millis = remaining.min(max_wait).as_nanos().div_ceil(1_000_000) as i32;
             let ready = if let Some(pipe) = output.as_ref() {
                 sys::poll([signal, pipe.as_fd()], millis)
             } else {

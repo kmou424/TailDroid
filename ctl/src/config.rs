@@ -1,12 +1,14 @@
-use std::{fs, io, path::Path};
+use std::{fs, io, net::SocketAddr, path::Path};
 
 use crate::{Result, atomic_write, decimal};
 
-const DEFAULTS: [(&str, &str); 11] = [
+const DEFAULTS: [(&str, &str); 13] = [
     ("AUTO_START", "true"),
     ("TUN_MODE", "kernel"),
     ("TUN_NAME", "tailscale0"),
     ("PORT", "41641"),
+    ("PROXY_LISTEN", ""),
+    ("DNS_LISTEN", ""),
     ("TAILDROP_DIR", "/sdcard/Download/Taildrop"),
     ("TAILDROP_AUTO_RECEIVE", "true"),
     ("VERBOSE", "0"),
@@ -128,6 +130,12 @@ fn validate<'a>(key: &str, value: &'a str) -> Option<&'a str> {
             let value = decimal(value)?;
             value.parse::<u16>().ok()?;
             return Some(value);
+        }
+        "PROXY_LISTEN" | "DNS_LISTEN" => {
+            value.is_empty()
+                || value
+                    .parse::<SocketAddr>()
+                    .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
         }
         "TAILDROP_DIR" => {
             allowed(value, b"_./+=,@%' -")

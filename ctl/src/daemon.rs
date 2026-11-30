@@ -150,6 +150,17 @@ impl Runtime {
         } else {
             cmd.env_remove(DIRECT_TAILDROP_ENV);
         }
+        let proxy_listen = &config["PROXY_LISTEN"];
+        if !proxy_listen.is_empty() {
+            cmd.arg(format!("--socks5-server={proxy_listen}"))
+                .arg(format!("--outbound-http-proxy-listen={proxy_listen}"));
+        }
+        let dns_listen = &config["DNS_LISTEN"];
+        if dns_listen.is_empty() {
+            cmd.env_remove("TAILDROID_DNS_LISTEN");
+        } else {
+            cmd.env("TAILDROID_DNS_LISTEN", dns_listen);
+        }
         sys::detach(&mut cmd);
 
         let child = match cmd.spawn() {

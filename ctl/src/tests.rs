@@ -115,6 +115,7 @@ impl Drop for Fixture {
 
 const DEFAULT_CONF: &str = concat!(
     "AUTO_START=true\nTUN_MODE=kernel\nTUN_NAME=tailscale0\nPORT=41641\n",
+    "PROXY_LISTEN=\nDNS_LISTEN=\n",
     "TAILDROP_DIR=/sdcard/Download/Taildrop\nTAILDROP_AUTO_RECEIVE=true\n",
     "VERBOSE=0\nEXTRA_DAEMON_FLAGS=\nWAKE_MODE=off\n",
     "APP_SPLIT_MODE=off\nAPP_SPLIT_PACKAGES=\n",
@@ -168,6 +169,39 @@ fn config_defaults_and_normalized_updates() {
     );
     fs::write(f.rt.config_path(), "# comment\n\nPORT=00012").unwrap();
     assert_eq!(f.rt.config().unwrap()["PORT"], *"12");
+}
+
+#[test]
+fn listener_config_requires_loopback_and_nonzero_port() {
+    let f = Fixture::new();
+    for key in ["PROXY_LISTEN", "DNS_LISTEN"] {
+        for value in ["127.0.0.1:1055", "[::1]:1053", ""] {
+            f.ctl(&["config", "set", key, value]).unwrap();
+            assert_eq!(
+                f.ctl(&["config", "get", key]).unwrap().1,
+                format!("{value}\n")
+            );
+        }
+        for value in [
+            "0.0.0.0:1055",
+            "192.168.1.1:1055",
+            "[::]:1055",
+            "127.0.0.1:0",
+            "localhost:1055",
+            "127.0.0.1:1055 extra",
+            " 127.0.0.1:1055",
+            "127.0.0.1:1055 ",
+        ] {
+            assert!(
+                f.ctl(&["config", "set", key, value]).is_err(),
+                "{key}={value:?}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(f.rt.config_path()).unwrap(),
+            DEFAULT_CONF
+        );
+    }
 }
 
 #[test]
@@ -321,6 +355,7 @@ fn status_exact_schema_and_socket_presence() {
         r#""tailscaleVersion":"1.2.3 \"nightly\"\\dev\tbuild","wakeMode":"off","splitTunnelActive":false,"#,
         r#""capabilities":{"kernelTun":<tun>,"kernelWireGuard":<wg>,"uidSplitTunnel":false,"liveHotReload":false,"ipv6Global":false,"socketKeepaliveOffload":null},"config":{"#,
         r#""AUTO_START":"true","TUN_MODE":"kernel","TUN_NAME":"tailscale0","PORT":"41641","#,
+        r#""PROXY_LISTEN":"","DNS_LISTEN":"","#,
         r#""TAILDROP_DIR":"/sdcard/Download/Taildrop","TAILDROP_AUTO_RECEIVE":"true","VERBOSE":"0","#,
         r#""EXTRA_DAEMON_FLAGS":"","WAKE_MODE":"off","APP_SPLIT_MODE":"off","APP_SPLIT_PACKAGES":""}}"#,
         "\n",
@@ -353,7 +388,7 @@ fn localapi_reads_chunked_runtime_json_and_rejects_invalid_status() {
 
     let f = Fixture::new();
     let chunks = [
-        r#"{"tailscaleIPs":["100.64.0.1"],"directFileRoot":"/Taildrop/"#,
+        r#"{"tailscaleIPs":["100.64.0.1"],"dnsListen":"127.0.0.1:1053","directFileRoot":"/Taildrop/"#,
         r#"\uD83D\uDE80","directFileModeActive":true,"extensionVersion":1}"#,
     ];
     let chunks: String = chunks
