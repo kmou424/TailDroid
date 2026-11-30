@@ -14,11 +14,14 @@ import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import moe.kmou424.taildroid.MainActivity
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.resume
 
 class TaildropReceivedReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -26,13 +29,17 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
         intent: Intent,
     ) {
         if (intent.action != ACTION_TAILDROP_RECEIVED) return
-        val path = runCatching { intent.getStringExtra("path") }.getOrNull() ?: return
+        val path = runCatching { intent.getStringExtra(EXTRA_TAILDROP_PATH) }.getOrNull() ?: return
         val result = goAsync()
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val file = validateTaildropPath(path) ?: return@launch
-                MediaScannerConnection.scanFile(app, arrayOf(file.path), null, null)
+                withTimeoutOrNull(3_000L) {
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        MediaScannerConnection.scanFile(app, arrayOf(file.path), null) { _, _ -> cont.resume(Unit) }
+                    }
+                }
                 if (Build.VERSION.SDK_INT < 33 ||
                     app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 ) {
@@ -54,14 +61,17 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.taildrop_received_channel), NotificationManager.IMPORTANCE_DEFAULT),
         )
+        val intent =
+            Intent(context, MainActivity::class.java)
+                .setAction(ACTION_OPEN_TAILDROP)
+                .putExtra(EXTRA_TAILDROP_PATH, file.path)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val open =
             PendingIntent.getActivity(
                 context,
-                0,
-                Intent(context, MainActivity::class.java).addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                ),
-                PendingIntent.FLAG_IMMUTABLE,
+                file.path.hashCode(),
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         val directory = context.getString(R.string.taildrop_saved_to, file.parent)
         val notification =
@@ -77,25 +87,32 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
         manager.notify(file.path, 0, notification)
     }
 
-    private companion object {
-        const val ACTION_TAILDROP_RECEIVED = "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED"
-        const val CHANNEL = "taildrop_received"
+    companion object {
+        internal const val ACTION_OPEN_TAILDROP = "moe.kmou424.taildroid.ACTION_OPEN_TAILDROP"
+        internal const val EXTRA_TAILDROP_PATH = "path"
+
+        private const val ACTION_TAILDROP_RECEIVED = "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED"
+        private const val CHANNEL = "taildrop_received"
     }
 }
 
 internal fun validateTaildropPath(
     path: String,
     storageRoot: String = "/storage/emulated/0",
+    requireFileExists: Boolean = false,
 ): File? {
     val normalized = if (path.startsWith("/sdcard/")) "$storageRoot/${path.removePrefix("/sdcard/")}" else path
     if (!normalized.startsWith("$storageRoot/")) return null
-    val name = normalized.substringAfterLast('/')
-    if (name.isEmpty() || name == "." || name == ".." || name.endsWith(".partial") || name.endsWith(".deleted")) return null
+    val segments = normalized.removePrefix("$storageRoot/").split('/')
+    if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
+    val name = segments.last()
+    if (name.endsWith(".partial") || name.endsWith(".deleted")) return null
 
     val file = File(normalized)
     return try {
         val canonical = file.canonicalFile
-        canonical.takeIf { it.path.startsWith("$storageRoot/") && it.path == file.absolutePath && it.isFile }
+        // Android FUSE can hide root-written files until MediaScanner indexes them.
+        canonical.takeIf { it.path.startsWith("$storageRoot/") && it.path == file.absolutePath && (!requireFileExists || it.isFile) }
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {

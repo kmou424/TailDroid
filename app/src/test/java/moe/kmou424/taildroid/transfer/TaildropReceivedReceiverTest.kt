@@ -20,17 +20,32 @@ class TaildropReceivedReceiverTest {
 
         assertEquals(file, validateTaildropPath(file.path, storage.path))
         assertEquals(file, validateTaildropPath("/sdcard/Download/Taildrop/photo 01.jpg", storage.path))
+        assertEquals(file, validateTaildropPath(file.path, storage.path, requireFileExists = true))
     }
 
     @Test
-    fun rejectsIncompleteFilesAndNonFiles() {
+    fun acceptsUnindexedPathsUnlessARegularFileIsRequired() {
+        val relativePath = "Download/Taildrop/not-yet-indexed.txt"
+        val canonical = File("/storage/emulated/0/$relativePath")
+        assertEquals(canonical, validateTaildropPath("/sdcard/$relativePath"))
+        assertEquals(canonical, validateTaildropPath(canonical.path))
+
+        val storage = temporary.newFolder("storage").canonicalFile
+        val missing = File(storage, relativePath)
+        val directory = File(storage, "directory").apply { mkdir() }
+        assertEquals(missing, validateTaildropPath(missing.path, storage.path))
+        assertNull(validateTaildropPath(missing.path, storage.path, requireFileExists = true))
+        assertNull(validateTaildropPath(directory.path, storage.path, requireFileExists = true))
+    }
+
+    @Test
+    fun rejectsIncompleteFilesAndInvalidPaths() {
         val storage = temporary.newFolder("storage").canonicalFile
         for (name in listOf(".partial", ".deleted", "file.jpg.partial", "file.jpg.deleted")) {
             val file = File(storage, name).apply { writeText("unfinished") }
             assertNull(file.path, validateTaildropPath(file.path, storage.path))
         }
-        File(storage, "directory").mkdir()
-        for (name in listOf("", ".", "..", "directory", "missing", "invalid\u0000name")) {
+        for (name in listOf("", ".", "..", "invalid\u0000name")) {
             assertNull(name, validateTaildropPath("${storage.path}/$name", storage.path))
         }
     }
@@ -51,6 +66,9 @@ class TaildropReceivedReceiverTest {
                 "$insideLink/${file.name}",
                 "$outsideLink/${file.name}",
                 "${subdirectory.path}/../subdirectory/${file.name}",
+                "${subdirectory.path}/./${file.name}",
+                "${subdirectory.path}//${file.name}",
+                "/sdcard//subdirectory/${file.name}",
                 "${file.path}/",
                 outsideFile.path,
                 "subdirectory/${file.name}",

@@ -62,12 +62,16 @@ data class SplitTunnelUiState(
 ) {
     val mode = SplitTunnelMode.fromConfig(runtime.module?.config?.appSplitMode)
     val selected = parseSplitPackages(runtime.module?.config?.appSplitPackages ?: "")
-    val unsupported = runtime.module?.capabilities?.uidSplitTunnel == false
-    val enabled = runtime.module != null && !unsupported && !runtime.busy
-    val showPicker = runtime.module != null && !unsupported && mode != SplitTunnelMode.Off
+    val capability = runtime.module?.capabilities?.uidSplitTunnel
+    val supported = capability == true
+    val unsupported = runtime.module != null && capability == false
+    val upgradeRequired = runtime.module != null && capability == null
+    val enabled = runtime.module != null && supported && !runtime.busy
+    val showPicker = runtime.module != null && supported && mode != SplitTunnelMode.Off
     val notice =
         when {
             unsupported -> R.string.split_tunnel_unsupported
+            upgradeRequired -> R.string.split_tunnel_upgrade_required
             runtime.module == null -> R.string.split_tunnel_module_unavailable
             else -> R.string.split_tunnel_scope
         }

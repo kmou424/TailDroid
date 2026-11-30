@@ -13,7 +13,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -21,23 +21,30 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import moe.kmou424.taildroid.transfer.TaildropReceivedReceiver
+import moe.kmou424.taildroid.ui.HomeRequest
 import moe.kmou424.taildroid.ui.TaildroidApp
+import moe.kmou424.taildroid.ui.component.bottombar.Tab
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import moe.kmou424.taildroid.ui.theme.AppThemeSettings
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<TaildroidViewModel>()
-    private var homeReset by mutableIntStateOf(0)
+    private var homeRequest by mutableStateOf<HomeRequest?>(null)
 
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        homeReset = savedInstanceState?.getInt(HOME_RESET) ?: 0
-        if (savedInstanceState == null) handleLaunchIntent(intent)
+        if (savedInstanceState == null) {
+            handleLaunchIntent(intent)
+        } else {
+            homeRequest =
+                savedInstanceState.getString(HOME_TAB)?.let { HomeRequest(savedInstanceState.getInt(HOME_RESET), Tab.valueOf(it)) }
+        }
         enableEdgeToEdge(SystemBarStyle.auto(0, 0), SystemBarStyle.auto(0, 0))
         window?.isNavigationBarContrastEnforced = false
-        setContent { TaildroidContent(model) { settings -> TaildroidApp(settings, model, homeReset) { it.apply(this) } } }
+        setContent { TaildroidContent(model) { settings -> TaildroidApp(settings, model, homeRequest) { it.apply(this) } } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -47,16 +54,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt(HOME_RESET, homeReset)
+        homeRequest?.let {
+            outState.putInt(HOME_RESET, it.id)
+            outState.putString(HOME_TAB, it.tab.name)
+        }
     }
 
     private fun handleLaunchIntent(intent: Intent) {
         setIntent(intent)
-        if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) homeReset++
+        val tab =
+            when (intent.action) {
+                TileService.ACTION_QS_TILE_PREFERENCES -> Tab.Overview
+                TaildropReceivedReceiver.ACTION_OPEN_TAILDROP -> Tab.Taildrop
+                else -> return
+            }
+        homeRequest = HomeRequest((homeRequest?.id ?: 0) + 1, tab)
     }
 
     private companion object {
         const val HOME_RESET = "homeReset"
+        const val HOME_TAB = "homeTab"
     }
 }
 

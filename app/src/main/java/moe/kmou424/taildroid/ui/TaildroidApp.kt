@@ -89,16 +89,22 @@ import moe.kmou424.taildroid.ui.theme.AppLanguage
 import moe.kmou424.taildroid.ui.theme.AppThemeSettings
 import moe.kmou424.taildroid.ui.theme.UiMode
 
+internal data class HomeRequest(
+    val id: Int,
+    val tab: Tab,
+)
+
 @Composable
-fun TaildroidApp(
+internal fun TaildroidApp(
     appearance: AppThemeSettings,
     model: TaildroidViewModel,
-    homeReset: Int,
+    homeRequest: HomeRequest?,
     setLanguage: (AppLanguage) -> Unit,
 ) {
     val navigation = rememberShellState()
     var appliedHomeReset by rememberSaveable { mutableIntStateOf(0) }
-    val resetRequest = homeReset.takeUnless { it == appliedHomeReset }
+    var taildropRefresh by rememberSaveable { mutableIntStateOf(0) }
+    val resetRequest = homeRequest?.takeUnless { it.id == appliedHomeReset }
     val context = LocalContext.current
     val state by model.runtime.collectAsStateWithLifecycle()
     var chosenFiles by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -152,7 +158,7 @@ fun TaildroidApp(
                 )
             Tab.Taildrop -> {
                 val lifecycle = LocalLifecycleOwner.current.lifecycle
-                LaunchedEffect(lifecycle, active, state.taildropDir, state.module != null) {
+                LaunchedEffect(lifecycle, active, state.taildropDir, state.module != null, taildropRefresh) {
                     if (active && state.module != null) {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.recentFiles() }
                     }
@@ -236,7 +242,10 @@ fun TaildroidApp(
         }
     }
     key(appearance.uiMode) {
-        val onHomeReset = { appliedHomeReset = homeReset }
+        val onHomeReset: (HomeRequest) -> Unit = {
+            appliedHomeReset = it.id
+            if (it.tab == Tab.Taildrop) taildropRefresh = it.id
+        }
         when (appearance.uiMode) {
             UiMode.Miuix -> MiuixShell(appearance, navigation, resetRequest, onHomeReset, tabs, destination)
             UiMode.Material -> MaterialShell(appearance, navigation, resetRequest, onHomeReset, tabs, destination)

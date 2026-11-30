@@ -235,8 +235,9 @@
         <item quantity="one">仅限 %d 个应用</item>
         <item quantity="other">仅限 %d 个应用</item>
     </plurals>
-    <string name="split_tunnel_scope">分应用代理仅影响出口节点流量。所有应用仍可访问 Tailnet（100.x）和 MagicDNS。修改立即生效，无需重启 tailscaled。</string>
+    <string name="split_tunnel_scope">分应用代理仅影响主用户（user 0）的出口节点流量，共享同一 Linux UID 的应用会一并生效。所有应用仍可访问 Tailnet（100.x）和 MagicDNS。修改立即生效，无需重启 tailscaled。</string>
     <string name="split_tunnel_unsupported">当前内核或 ip 工具不支持 uidrange 策略路由，无法使用分应用代理。</string>
+    <string name="split_tunnel_upgrade_required">请更新已安装的 TailDroid Root 模块以启用出口节点分应用代理。</string>
     <string name="split_tunnel_module_unavailable">TailDroid 模块不可用。连接模块后才能修改分应用代理。</string>
     <string name="split_tunnel_search">搜索应用名称或包名</string>
     <string name="split_tunnel_system">显示系统应用</string>

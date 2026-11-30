@@ -235,8 +235,9 @@
         <item quantity="one">Only %d app</item>
         <item quantity="other">Only %d apps</item>
     </plurals>
-    <string name="split_tunnel_scope">Split tunneling applies only to Exit Node traffic. All apps keep Tailnet (100.x) and MagicDNS access. Changes take effect without restarting tailscaled.</string>
+    <string name="split_tunnel_scope">Applies only to Exit Node traffic for the primary user (user 0); apps sharing a Linux UID are routed together. All apps keep Tailnet (100.x) and MagicDNS access. Changes take effect without restarting tailscaled.</string>
     <string name="split_tunnel_unsupported">This kernel or ip tool does not support uidrange policy rules. Split tunneling is unavailable.</string>
+    <string name="split_tunnel_upgrade_required">Update the installed TailDroid Root module to enable Exit Node split tunneling.</string>
     <string name="split_tunnel_module_unavailable">The TailDroid module is unavailable. Connect to the module to change split tunneling.</string>
     <string name="split_tunnel_search">Search app name or package</string>
     <string name="split_tunnel_system">System apps</string>

@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import moe.kmou424.taildroid.ui.HomeRequest
 import moe.kmou424.taildroid.ui.component.LocalBottomOverlay
 import moe.kmou424.taildroid.ui.component.LocalExternalBottomBar
 import moe.kmou424.taildroid.ui.component.bottombar.BottomBarMaterial
@@ -42,8 +43,8 @@ import moe.kmou424.taildroid.ui.theme.MaterialTaildroidTheme
 internal fun MaterialShell(
     appearance: AppThemeSettings,
     navigation: ShellState,
-    resetRequest: Int?,
-    onHomeReset: () -> Unit,
+    resetRequest: HomeRequest?,
+    onHomeReset: (HomeRequest) -> Unit,
     tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit,
     destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit,
 ) {
@@ -60,9 +61,9 @@ internal fun MaterialShell(
             if (resetRequest != null) {
                 navigation.stack.drop(1).forEach { routeStates.removeState(it.stateKey) }
                 navigation.restore(listOf(Route.Home))
-                navigation.tab = Tab.Overview.ordinal
-                pager.requestScrollToPage(Tab.Overview.ordinal)
-                onHomeReset()
+                navigation.tab = resetRequest.tab.ordinal
+                pager.requestScrollToPage(resetRequest.tab.ordinal)
+                onHomeReset(resetRequest)
             }
         }
         BackHandler(enabled = navigation.stack.size == 1 && pager.currentPage != Tab.Overview.ordinal) {

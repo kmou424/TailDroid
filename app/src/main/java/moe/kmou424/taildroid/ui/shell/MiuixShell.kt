@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import moe.kmou424.taildroid.ui.HomeRequest
 import moe.kmou424.taildroid.ui.component.LocalBottomOverlay
 import moe.kmou424.taildroid.ui.component.LocalExternalBottomBar
 import moe.kmou424.taildroid.ui.component.bottombar.BottomBarMiuix
@@ -55,8 +56,8 @@ private data class MiuixRoute(
 internal fun MiuixShell(
     appearance: AppThemeSettings,
     navigation: ShellState,
-    resetRequest: Int?,
-    onHomeReset: () -> Unit,
+    resetRequest: HomeRequest?,
+    onHomeReset: (HomeRequest) -> Unit,
     tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit,
     destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit,
 ) {
@@ -74,9 +75,9 @@ internal fun MiuixShell(
             if (resetRequest != null) {
                 controller.popUntil { (it as MiuixRoute).route() == Route.Home }
                 navigation.restore(listOf(Route.Home))
-                navigation.tab = Tab.Overview.ordinal
-                pager.requestScrollToPage(Tab.Overview.ordinal)
-                onHomeReset()
+                navigation.tab = resetRequest.tab.ordinal
+                pager.requestScrollToPage(resetRequest.tab.ordinal)
+                onHomeReset(resetRequest)
             }
         }
         BackHandler(enabled = controller.backStack.size == 1 && pager.currentPage != Tab.Overview.ordinal) {

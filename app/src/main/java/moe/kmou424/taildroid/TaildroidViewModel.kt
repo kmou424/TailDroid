@@ -223,7 +223,7 @@ class TaildroidViewModel(
 
     private fun splitTunnelConfig() =
         updates.value.module
-            ?.takeUnless { it.capabilities?.uidSplitTunnel == false }
+            ?.takeIf { it.capabilities?.uidSplitTunnel == true }
             ?.config
 
     fun fetchPreferences() = action { loadPreferences() }
