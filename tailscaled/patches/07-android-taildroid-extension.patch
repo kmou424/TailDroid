@@ -872,9 +872,9 @@ index 0000000..1274516
 +	case e.notifySlots <- struct{}{}:
 +		go func() {
 +			defer func() { <-e.notifySlots }()
-+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 +			defer cancel()
-+			cmd := exec.CommandContext(ctx, "/system/bin/am", "broadcast", "--user", "0",
++			cmd := exec.CommandContext(ctx, "/system/bin/cmd", "activity", "broadcast", "--user", "0",
 +				"--include-stopped-packages", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
 +				"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", finalPath)
 +			if err := cmd.Run(); err != nil {
