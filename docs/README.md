@@ -35,4 +35,7 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 ## Open proposals
 
 - [2026-11-27-taildroid-initial-architecture](proposals/proposed/2026-11-27-taildroid-initial-architecture/proposal.md)
-- [2026-11-30-android-runtime-and-ux-adaptation](proposals/proposed/2026-11-30-android-runtime-and-ux-adaptation/proposal.md)
+
+## Implemented proposals
+
+- [2026-11-30-android-runtime-and-ux-adaptation](proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/proposal.md)
