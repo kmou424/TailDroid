@@ -1,6 +1,6 @@
 # Proposal: Split Tunneling Redesign, Multi-User/Dual-App Support, Typography Polish & Tailnet CIDR De-Hardcoding
 
-- **Status:** Proposed (awaiting owner sign-off on prototype & component spec)
+- **Status:** Implemented (`efba5ee`..`37675f9`)
 - **Date:** 2026-12-01
 - **Interactive Prototype:** [`ui-prototype.html`](ui-prototype.html)
 - **Governing Design System:** [`docs/design/ui-design-system.md`](../../../design/ui-design-system.md) & [`docs/design/ui-screens.md`](../../../design/ui-screens.md)

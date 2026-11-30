@@ -39,3 +39,4 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 ## Implemented proposals
 
 - [2026-11-30-android-runtime-and-ux-adaptation](proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/proposal.md)
+- [2026-12-01-split-tunnel-and-typography-polish](proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/proposal.md)

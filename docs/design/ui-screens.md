@@ -2,7 +2,7 @@
 
 This document specifies the Companion app's information hierarchy, navigation flows, and per-screen behavior. Each screen binds shared immutable `<Feature>UiState` and `<Feature>Actions` and renders natively under `UiMode.Miuix` and `UiMode.Material` per [`ui-design-system.md`](ui-design-system.md).
 
-Interactive references: [`2026-11-27-taildroid-initial-architecture/ui-prototype.html`](../proposals/proposed/2026-11-27-taildroid-initial-architecture/ui-prototype.html) and [`2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html`](../proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html).
+Interactive references: [`2026-11-27-taildroid-initial-architecture/ui-prototype.html`](../proposals/proposed/2026-11-27-taildroid-initial-architecture/ui-prototype.html), [`2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html`](../proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html), and [`2026-12-01-split-tunnel-and-typography-polish/ui-prototype.html`](../proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/ui-prototype.html).
 
 ## 1. Navigation Map
 
@@ -93,16 +93,19 @@ Kept intentionally concise (4 short groups, 10 navigable rows) so users scan and
 
 Dedicated operational screen for `tailscaled` and the Root module:
 
-1. **Top Bar and Daemon Status Card:** The `More` menu contains `Restart daemon` and `Re-check environment`. When root access is granted and the installed APK bundles a Root module, a missing or mismatched module adds `Install module` or `Update module` with confirmation. The status card shares Overview's semantic gradient and uses a chip medallion, status tag, and monospace version, PID, and socket metadata.
+1. **Top Bar and Daemon Status Card:** The `More` menu contains `Restart daemon` and `Re-check environment`. When root access is granted and the installed APK bundles a Root module, a missing or mismatched module adds `Install module` or `Update module` with confirmation. When draft changes exist for restart-requiring runtime keys (`TUN_MODE`, `PROXY_LISTEN`, `DNS_LISTEN`), a top-bar `Save` action and a prominent `StatusTone.WARNING` banner appear; pressing Back opens a 3-choice confirmation dialog (`Save & restart` / `Discard` / `Keep editing`). The status card shares Overview's semantic gradient and uses a chip medallion, status tag, and a two-line subtitle (`v<version> (PID <pid>)` above socket readiness).
 2. **Session & Standby Group:**
-   - Session traffic (`RX` / `TX` formatted bytes in `tnum`)
+   - Session traffic (`↓` / `↑` formatted bytes in `tnum`)
    - Standby Mode: `Standard (Always-On)` (read-only extension seam reserved for the follow-up Wake Enhancer proposal)
 3. **Device Capabilities Group (backed by `taildroid-ctl status --json` `capabilities`):**
    - Renders structured hardware and runtime readiness rows with status pills for `Kernel TUN`, `Kernel WireGuard`, `UID Split Tunneling`, `Live Hot-Reload`, `IPv6 Global`, and `SocketKeepalive Offload` (`Wi-Fi` and `Cellular` slot counts when available).
 4. **Module Behavior Group:**
-   - `Auto-Start on Boot` toggle
-   - `Networking Mode` picker (`Kernel TUN` / `Userspace`)
-5. **Environment Readiness Section (secondary troubleshooting list backed by `taildroid-ctl doctor --json`):**
+   - `Auto-Start on Boot` toggle (applied immediately)
+   - `Networking Mode` picker (`Kernel TUN` / `Userspace`, staged as draft until saved and restarted)
+5. **Local Proxy & MagicDNS Group (staged as draft until saved and restarted):**
+   - `Mixed Proxy (SOCKS5 / HTTP)` (`PROXY_LISTEN`, loopback-only `127.0.0.1:<port>` or `[::1]:<port>`)
+   - `MagicDNS Forwarder` (`DNS_LISTEN`, loopback-only UDP+TCP forwarder via `TAILDROID_DNS_LISTEN`, validated not to collide with `PROXY_LISTEN`)
+6. **Environment Readiness Section (secondary troubleshooting list backed by `taildroid-ctl doctor --json`):**
    - The bottom group expands to show pass/warn/fail checks for daemon prerequisites (including `split_tunnel` dual-stack `uidrange` policy rule support). `Re-check environment` in `More` expands the group and reruns the checks; pull to refresh also reruns the checks when the module is available.
 
 ### 3.2 Appearance (`ui/screen/appearance/`)
@@ -132,7 +135,7 @@ Dedicated operational screen for `tailscaled` and the Root module:
 
 - **Accounts (`ui/screen/accounts/`):** Grouped accounts from `tailscale switch --list`, an active tag, and tap to switch. The top-bar plus icon adds an account; `More` contains `Refresh` and `Sign out` with confirmation. An icon-led card guides users when the list is empty.
 - **Exit Node (`ui/screen/exitnode/`):** `None`, `Suggested`, eligible exit-node peers, and `Allow LAN Access`. An icon-led card explains how to enable an exit node when there are no candidates.
-- **Split Tunneling (`ui/screen/splittunnel/`):** Per-app Exit Node routing controlled via `APP_SPLIT_MODE` (`Off`, `Exclude`, `Include Only`) and `APP_SPLIT_PACKAGES`, applied live without restarting `tailscaled`. A tinted scope notice explains that split tunneling applies to primary-user (`user 0`) Exit Node traffic, apps sharing a Linux UID are routed together, and all apps retain Tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) and MagicDNS access. Controls require explicit `capabilities.uidSplitTunnel == true` confirmation from the Root module; unsupported kernels display an unavailability notice and legacy modules without `capabilities` display a module-upgrade notice. When active (`Exclude` or `Include Only`), a searchable installed-app picker sorts selected apps first with a `Show system apps` toggle.
+- **Split Tunneling (`ui/screen/splittunnel/`):** Per-app Exit Node routing controlled via `APP_SPLIT_MODE` (`Off`, `Exclude`, `Include Only`) and `APP_SPLIT_PACKAGES` (backward-compatible `packageName` for user 0 and `userId:packageName` for Dual Apps / Work Profile users), applied live without restarting `tailscaled`. A tinted scope notice explains that split tunneling applies to Exit Node traffic only, apps sharing a Linux UID are routed together, and all apps retain Tailnet and MagicDNS access (switching to a warning banner when `TUN_MODE=userspace` is active). Controls require explicit `capabilities.uidSplitTunnel == true` confirmation from the Root module; unsupported kernels display an unavailability notice and legacy modules without `capabilities` display a module-upgrade notice. Mode selection uses a native dropdown preference (`GlassDropdownPreference`/`WindowDropdownPreference` in Miuix; `ExpressiveRow` + `DropdownMenu` in Material 3); choosing `Off` hides the search bar and app list and shows a calm off-state card. When active (`Exclude` or `Include Only`), the page supports pull-to-refresh, places a `Show system apps` `Checkbox` inside the top-right overflow menu, provides a native `SearchBar` matching app label, package name, UID, or profile label, and lists apps in three-line `Checkbox` rows (label with compact non-wrapping Dual App / Work / System pills, monospace package name on Line 2, monospace `UID <uid>` on Line 3) keyed by `storageKey`.
 - **Subnet Routes (`ui/screen/subnets/`):** `Accept routes` and an editable advertised CIDR list. A loaded list with no routes points to `Advertise routes`. Before preferences are available, the card shows loading or daemon availability guidance.
 - **Netcheck (`ui/screen/netcheck/`):** Top-bar refresh and pull-to-refresh, the network capability summary, and one grouped list of DERP regions sorted by latency with tabular values and progress bars. Running, daemon-unavailable, and empty states use the standard icon-led empty-state card.
 - **Logs (`ui/screen/logs/`):** Native segmented source switcher (`Daemon` / `Service`), search filter, and monospace log viewer. `More` contains `Copy logs`, `Export logs`, and `Refresh`. An icon-led card covers empty sources and filters with no matches.
