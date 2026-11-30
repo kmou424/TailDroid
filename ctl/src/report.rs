@@ -417,20 +417,29 @@ fn probe_keepalives() -> KeepaliveCache {
         return KeepaliveCache::ConfirmedNone;
     }
     match command(path)
-        .args(["-t", "1", "connectivity"])
+        .args(["-t", "3", "connectivity", "--short"])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
     {
-        Ok(output) if output.status.success() => {
-            parse_keepalives(&String::from_utf8_lossy(&output.stdout))
-        }
+        Ok(output) if output.status.success() => parse_keepalives(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        ),
         _ => KeepaliveCache::Unknown,
     }
 }
 
-fn parse_keepalives(text: &str) -> KeepaliveCache {
-    text.lines()
+fn parse_keepalives(stdout: &str, stderr: &str) -> KeepaliveCache {
+    if stdout.trim().is_empty()
+        || stdout.contains("[writeDump]")
+        || stderr.contains("[writeDump]")
+        || stdout.contains("Can't find service:")
+        || stderr.contains("Can't find service:")
+    {
+        return KeepaliveCache::Unknown;
+    }
+    stdout
+        .lines()
         .find_map(|line| {
             let counts = line.trim().strip_prefix("Supported Socket keepalives:")?;
             let mut counts = counts
@@ -472,17 +481,30 @@ mod tests {
     #[test]
     fn parses_keepalive_slots_in_android_transport_order() {
         assert_eq!(
-            parse_keepalives("other\n  Supported Socket keepalives: [1, 3, 0]"),
+            parse_keepalives("other\n  Supported Socket keepalives: [1, 3, 0]", ""),
             KeepaliveCache::Slots(1, 3)
         );
         assert_eq!(
-            parse_keepalives("Supported Socket keepalives: [0, 0, 2]"),
+            parse_keepalives("Supported Socket keepalives: [0, 0, 2]", ""),
             KeepaliveCache::ConfirmedNone
         );
         assert_eq!(
-            parse_keepalives("Supported Socket keepalives: [2]"),
+            parse_keepalives("Supported Socket keepalives: [2]", ""),
             KeepaliveCache::ConfirmedNone
         );
+        assert_eq!(
+            parse_keepalives("Active default network: 100\n[writeDump] poll TIMEOUT", ""),
+            KeepaliveCache::Unknown
+        );
+        assert_eq!(
+            parse_keepalives("Active default network: 100", "[writeDump] poll TIMEOUT"),
+            KeepaliveCache::Unknown
+        );
+        assert_eq!(
+            parse_keepalives("Can't find service: connectivity", ""),
+            KeepaliveCache::Unknown
+        );
+        assert_eq!(parse_keepalives("", ""), KeepaliveCache::Unknown);
     }
 
     #[test]
