@@ -72,6 +72,38 @@ class TailscaleStatusParserTest {
         assertThrows(SerializationException::class.java) { TailscaleStatusParser.status("""{"error":"unavailable"}""") }
     }
 
+    @Test
+    fun extractsAuthUrlFromJsonWithSurroundingOutput() {
+        val payload = "Waiting for login\n{\"AuthURL\":\" https://login.tailscale.com/a/example?next=1 \"}\n"
+        assertEquals("https://login.tailscale.com/a/example?next=1", TailscaleStatusParser.extractAuthUrl(payload))
+    }
+
+    @Test
+    fun extractsPlainTextAuthUrlsWithTrailingPunctuation() {
+        val tailscale = "To authenticate, visit:\n\n\thttps://login.tailscale.com/a/example\n"
+        val headscale = "To authenticate, visit (http://headscale.example:8080/register/key?x=1). \n"
+        assertEquals("https://login.tailscale.com/a/example", TailscaleStatusParser.extractAuthUrl(tailscale))
+        assertEquals("http://headscale.example:8080/register/key?x=1", TailscaleStatusParser.extractAuthUrl(headscale))
+        assertEquals("http://[::1]:8080/register/key", TailscaleStatusParser.extractAuthUrl("http://[::1]:8080/register/key"))
+    }
+
+    @Test
+    fun rejectsMissingAndInvalidAuthUrls() {
+        val invalid =
+            listOf(
+                "",
+                """{"AuthURL":" "}""",
+                """{"AuthURL":"https:///register"}""",
+                """{"Error":"See https://example.com/docs"}""",
+                "{\n\"AuthURL\":\"https://example.com/register\"\n",
+                "http://",
+                "ftp://headscale.example/register",
+                "https://name@headscale.example/register",
+                "http://headscale.example:65536/register",
+            )
+        invalid.forEach { assertNull(it, TailscaleStatusParser.extractAuthUrl(it)) }
+    }
+
     private fun fixture(name: String) = TailscaleStatusParser.status(wireFixture(name))
 }
 

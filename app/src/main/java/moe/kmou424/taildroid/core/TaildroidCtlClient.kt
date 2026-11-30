@@ -16,6 +16,8 @@ data class ModuleConfig(
     @SerialName("WAKE_MODE") val wakeMode: String = "off",
     @SerialName("APP_SPLIT_MODE") val appSplitMode: String = "off",
     @SerialName("APP_SPLIT_PACKAGES") val appSplitPackages: String = "",
+    @SerialName("PROXY_LISTEN") val proxyListen: String = "",
+    @SerialName("DNS_LISTEN") val dnsListen: String = "",
 )
 
 @Serializable
@@ -84,6 +86,8 @@ enum class ConfigKey {
     TUN_MODE,
     TUN_NAME,
     PORT,
+    PROXY_LISTEN,
+    DNS_LISTEN,
     TAILDROP_DIR,
     TAILDROP_AUTO_RECEIVE,
     VERBOSE,

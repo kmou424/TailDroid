@@ -113,6 +113,38 @@ class TailscaleClientTest {
         }
 
     @Test
+    fun loginOmitsJsonAndReturnsTheAuthenticationPromptFromStderr() =
+        runBlocking {
+            val flag = "--login-server=https://headscale.example"
+            val url = "https://headscale.example/register/key"
+            val stderr = "To authenticate, visit:\n\n\t$url"
+            val streaming =
+                object : StreamingCommandRunner {
+                    override suspend fun execute(command: String): CommandResult = error("Expected executeUntil")
+
+                    override suspend fun executeUntil(
+                        command: String,
+                        stopOnStdout: (String) -> Boolean,
+                    ): CommandResult {
+                        assertEquals(ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "login", "--timeout=15s", flag), command)
+                        assertTrue(stopOnStdout(stderr))
+                        return CommandResult("Waiting for login", stderr, 0)
+                    }
+                }
+            val client = TailscaleClient(CommandRunner { error("Expected streaming runner") }, streaming)
+            assertEquals(url, TailscaleStatusParser.extractAuthUrl(client.login(listOf(flag))))
+        }
+
+    @Test
+    fun upReturnsAuthUrlFromStderrEvenWhenTheCliTimesOut() =
+        runBlocking {
+            val url = "https://login.example/a/abc123"
+            val runner = CommandRunner { CommandResult("Waiting for login", "To authenticate, visit:\n$url", 1) }
+            val client = TailscaleClient(CommandRunner { error("Expected cancellable runner") }, runner)
+            assertEquals(url, TailscaleStatusParser.extractAuthUrl(client.up()))
+        }
+
+    @Test
     fun netcheckIgnoresStderrWarningWhenRunnerSeparatesStreams() =
         runBlocking {
             val runner =

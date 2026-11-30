@@ -4,6 +4,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
+import java.net.URI
 
 @Serializable
 data class TailscaleStatus(
@@ -95,11 +96,15 @@ internal data class UpOutput(
 )
 
 object TailscaleStatusParser {
+    private val webUrl = Regex("""\bhttps?://[^\s<>"'`]+""")
+
     fun status(payload: String): TailscaleStatus = WireJson.decodeFromString(payload)
 
     fun netcheck(payload: String): Netcheck = WireJson.decodeFromString(payload)
 
     fun extractAuthUrl(payload: String): String? {
+        val plain = StringBuilder()
+        var plainStart = 0
         var depth = 0
         var start = -1
         var inString = false
@@ -117,9 +122,12 @@ object TailscaleStatusParser {
                 continue
             }
             when (ch) {
-                '"' -> inString = true
+                '"' -> if (depth > 0) inString = true
                 '{' -> {
-                    if (depth == 0) start = i
+                    if (depth == 0) {
+                        plain.append(payload, plainStart, i).append('\n')
+                        start = i
+                    }
                     depth++
                 }
                 '}' -> {
@@ -128,15 +136,31 @@ object TailscaleStatusParser {
                         if (depth == 0 && start >= 0) {
                             val block = payload.substring(start, i + 1)
                             val parsed = runCatching { WireJson.decodeFromString<UpOutput>(block) }.getOrNull()
-                            val url = parsed?.authUrl?.takeIf(String::isNotBlank)
+                            val url = parsed?.authUrl?.trim()?.takeIf(::isValidWebUrl)
                             if (url != null) return url
+                            plainStart = i + 1
                             start = -1
                         }
                     }
                 }
             }
         }
-        return null
+        if (depth == 0) plain.append(payload, plainStart, payload.length)
+        return webUrl
+            .findAll(plain)
+            .map { match ->
+                var url = match.value.trimEnd('.', ',', ';', '!', '?', ':', ')', '}')
+                if (url.endsWith(']') && url.count { it == ']' } > url.count { it == '[' }) url = url.dropLast(1)
+                url
+            }.firstOrNull(::isValidWebUrl)
+    }
+
+    private fun isValidWebUrl(value: String): Boolean {
+        val uri = runCatching { URI(value) }.getOrNull() ?: return false
+        return uri.scheme in setOf("http", "https") &&
+            !uri.host.isNullOrBlank() &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port in 1..65535)
     }
 }
 
@@ -173,7 +197,7 @@ class TailscaleClient(
 
     suspend fun logout(): String = boundedCommand("logout")
 
-    suspend fun login(flags: List<String>): String = interactiveCommand("login", "--json", "--timeout=15s", *flags.toTypedArray())
+    suspend fun login(flags: List<String>): String = interactiveCommand("login", "--timeout=15s", *flags.toTypedArray())
 
     suspend fun switchAccount(id: String): String = boundedCommand("switch", "--", id)
 
@@ -209,7 +233,10 @@ class TailscaleClient(
                         cancellableRunner.executeUntil(fullCommand) { TailscaleStatusParser.extractAuthUrl(it) != null }
                     else -> cancellableRunner.execute(fullCommand)
                 }
-            if (result.code != 0) throw CommandFailure(result)
-            result.output
+            val output = listOf(result.output, result.error)
+            output.firstOrNull { TailscaleStatusParser.extractAuthUrl(it) != null } ?: run {
+                if (result.code != 0) throw CommandFailure(result)
+                output.filter(String::isNotBlank).joinToString("\n")
+            }
         }
 }

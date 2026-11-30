@@ -1,6 +1,7 @@
 package moe.kmou424.taildroid.ui.screen.runtime
 
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +15,7 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
+import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.ui.UiText
 import moe.kmou424.taildroid.ui.component.SettingEntry
 import moe.kmou424.taildroid.ui.component.SettingSection
@@ -28,7 +30,15 @@ data class RuntimeUiState(
     val runtime: RuntimeState,
     val expanded: Boolean = false,
     val confirmInstall: Boolean = false,
+    val draft: RuntimeDraft = RuntimeDraft(),
+    val dialog: RuntimeDialog? = null,
 ) {
+    private val config get() = runtime.module?.config
+    val draftTunMode get() = draft.tunMode ?: config?.tunMode
+    val draftProxyListen get() = draft.proxyListen ?: config?.proxyListen.orEmpty()
+    val draftDnsListen get() = draft.dnsListen ?: config?.dnsListen.orEmpty()
+    val pendingChanges get() = pendingRuntimeChanges(config, draft)
+    val hasUnsavedChanges get() = pendingChanges.isNotEmpty()
     val running get() = runtime.module?.daemonRunning == true
     val socket get() = runtime.module?.socketReady == true
     val available get() = runtime.module != null
@@ -55,6 +65,18 @@ data class RuntimeUiState(
     internal val canInstallModule get() = runtime.installable && runtime.health in setOf(ModuleHealth.Missing, ModuleHealth.Mismatch)
     internal val installLabel get() = if (runtime.health == ModuleHealth.Mismatch) R.string.update_module else R.string.install_module
     internal val canManageDaemon get() = available && !runtime.busy && !runtime.refreshing
+    internal val saveLabel get() = if (running) R.string.save_and_restart else R.string.save
+    internal val saveGuidance get() = if (running) R.string.runtime_save_restart_hint else R.string.runtime_save_hint
+    internal val listenAddress get() = if (dialog == RuntimeDialog.Proxy) draftProxyListen else draftDnsListen
+
+    @Composable
+    internal fun pendingSummary(): String {
+        val labels = mutableListOf<String>()
+        for (key in pendingChanges.keys) {
+            labels += stringResource(runtimeSettingLabel(key))
+        }
+        return labels.joinToString("\n") { "• $it" } + "\n\n" + stringResource(saveGuidance)
+    }
 
     internal val capabilityRows: List<CapabilityRow>
         get() {
@@ -106,9 +128,8 @@ data class RuntimeUiState(
         )
     }
 
-    fun behavior(actions: RuntimeActions): SettingSection {
-        val config = runtime.module?.config
-        return SettingSection(
+    fun behavior(actions: RuntimeActions): SettingSection =
+        SettingSection(
             text(R.string.module_behavior),
             buildList {
                 add(
@@ -116,18 +137,42 @@ data class RuntimeUiState(
                         actions.config(ConfigKey.AUTO_START, it.toString())
                     },
                 )
-                if (config != null) {
+                val tunMode = draftTunMode
+                if (tunMode != null && available) {
                     add(
                         SettingEntry.Choice(
                             text(R.string.tun_mode),
                             listOf(text(R.string.kernel_tun), text(R.string.userspace)),
-                            if (config.tunMode == "kernel") 0 else 1,
-                        ) { actions.config(ConfigKey.TUN_MODE, if (it == 0) "kernel" else "userspace") },
+                            if (tunMode == "kernel") 0 else 1,
+                        ) { actions.setDraftTun(if (it == 0) "kernel" else "userspace") },
                     )
                 }
             },
         )
-    }
+
+    fun proxies(actions: RuntimeActions): SettingSection =
+        SettingSection(
+            text(R.string.local_proxy_magic_dns),
+            buildList {
+                fun listenRow(
+                    dialog: RuntimeDialog,
+                    address: String,
+                ) {
+                    val title = text(runtimeSettingLabel(requireNotNull(dialog.listenKey)))
+                    val detail = if (address.isEmpty()) text(R.string.proxy_off) else text(address)
+                    add(SettingEntry.Link(title, detail) { actions.editListen(dialog) })
+                }
+                listenRow(RuntimeDialog.Proxy, draftProxyListen)
+                listenRow(RuntimeDialog.Dns, draftDnsListen)
+                if (draftProxyListen.isNotBlank() || draftDnsListen.isNotBlank()) {
+                    add(
+                        SettingEntry.Link(text(R.string.copy_mihomo_config), null) {
+                            actions.copy(mihomoConfigSnippet(draftProxyListen, draftDnsListen))
+                        },
+                    )
+                }
+            },
+        )
 
     fun environment(actions: RuntimeActions): SettingSection {
         val checks = runtime.doctor?.checks.orEmpty()
@@ -179,6 +224,80 @@ data class RuntimeUiState(
     }
 }
 
+data class RuntimeDraft(
+    val tunMode: String? = null,
+    val proxyListen: String? = null,
+    val dnsListen: String? = null,
+)
+
+enum class RuntimeDialog(
+    val listenKey: ConfigKey? = null,
+    val placeholder: String = "",
+) {
+    Proxy(ConfigKey.PROXY_LISTEN, "127.0.0.1:1055"),
+    Dns(ConfigKey.DNS_LISTEN, "127.0.0.1:1053"),
+    Save,
+    Unsaved,
+}
+
+internal fun runtimeSettingLabel(key: ConfigKey): Int =
+    when (key) {
+        ConfigKey.TUN_MODE -> R.string.tun_mode
+        ConfigKey.PROXY_LISTEN -> R.string.mixed_proxy
+        ConfigKey.DNS_LISTEN -> R.string.magic_dns_forwarder
+        else -> error("Not a staged runtime setting: $key")
+    }
+
+internal fun pendingRuntimeChanges(
+    saved: ModuleConfig?,
+    draft: RuntimeDraft,
+): Map<ConfigKey, String> =
+    buildMap {
+        draft.tunMode?.takeIf { it != saved?.tunMode }?.let { put(ConfigKey.TUN_MODE, it) }
+        draft.proxyListen?.takeIf { it != saved?.proxyListen }?.let { put(ConfigKey.PROXY_LISTEN, it) }
+        draft.dnsListen?.takeIf { it != saved?.dnsListen }?.let { put(ConfigKey.DNS_LISTEN, it) }
+    }
+
+private val loopbackListen = Regex("""(127\.0\.0\.1|\[::1]):([0-9]+)""")
+
+private fun loopbackEndpoint(value: String): Pair<String, Int>? {
+    val (host, portText) = loopbackListen.matchEntire(value)?.destructured ?: return null
+    val port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+    return host.removeSurrounding("[", "]") to port
+}
+
+internal fun isValidLoopbackListen(value: String): Boolean = value.isEmpty() || loopbackEndpoint(value) != null
+
+internal fun mihomoConfigSnippet(
+    proxyListen: String,
+    dnsListen: String,
+): String =
+    buildString {
+        val proxy = loopbackEndpoint(proxyListen)
+        if (proxy != null) {
+            val (host, port) = proxy
+            appendLine("proxies:")
+            appendLine("  - name: Tailscale")
+            appendLine("    type: socks5")
+            appendLine("    server: '$host'")
+            appendLine("    port: $port")
+            appendLine("    udp: true")
+        }
+        if (loopbackEndpoint(dnsListen) != null) {
+            appendLine("dns:")
+            appendLine("  enable: true")
+            appendLine("  nameserver-policy:")
+            appendLine("    '+.ts.net': ['$dnsListen']")
+        }
+        appendLine("rules:")
+        appendLine("  - PROCESS-NAME,tailscaled,DIRECT")
+        if (proxy != null) {
+            appendLine("  - IP-CIDR,100.64.0.0/10,Tailscale,no-resolve")
+            appendLine("  - IP-CIDR6,fd7a:115c:a1e0::/48,Tailscale,no-resolve")
+            appendLine("  - DOMAIN-SUFFIX,ts.net,Tailscale")
+        }
+    }
+
 internal data class CapabilityRow(
     val title: Int,
     val detail: UiText?,
@@ -202,9 +321,18 @@ data class RuntimeActions(
     val check: () -> Unit,
     val refresh: () -> Unit,
     val install: () -> Unit,
+    val applyChanges: (Map<ConfigKey, String>, Boolean) -> Unit,
+    val copy: (String) -> Unit,
     val toggleEnvironment: () -> Unit = {},
     val askInstall: () -> Unit = {},
     val dismissInstall: () -> Unit = {},
+    val setDraftTun: (String) -> Unit = {},
+    val editListen: (RuntimeDialog) -> Unit = {},
+    val stageListen: (String) -> Unit = {},
+    val askSave: () -> Unit = {},
+    val dismissDialog: () -> Unit = {},
+    val discardAndBack: () -> Unit = {},
+    val confirmSave: () -> Unit = {},
 )
 
 @Composable
@@ -214,14 +342,67 @@ fun RuntimeScreen(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var pendingInstallHealth by rememberSaveable { mutableStateOf<ModuleHealth?>(null) }
+    var draftTun by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftProxy by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftDns by rememberSaveable { mutableStateOf<String?>(null) }
+    var dialog by rememberSaveable { mutableStateOf<RuntimeDialog?>(null) }
     val requestedHealth = pendingInstallHealth
     val validRequest = state.retainInstallRequest(requestedHealth)
     if (requestedHealth != validRequest) {
         SideEffect { if (pendingInstallHealth == requestedHealth) pendingInstallHealth = null }
     }
-    val renderState = state.copy(expanded = expanded, confirmInstall = validRequest != null)
+    val renderState =
+        state.copy(
+            expanded = expanded,
+            confirmInstall = validRequest != null,
+            draft = RuntimeDraft(draftTun, draftProxy, draftDns),
+            dialog = dialog,
+        )
+    val pending = renderState.pendingChanges
+    if (state.available) {
+        // Drop overrides that have been written, so subsequent refreshes can update clean fields.
+        SideEffect {
+            if (draftTun == renderState.draft.tunMode) draftTun = pending[ConfigKey.TUN_MODE]
+            if (draftProxy == renderState.draft.proxyListen) draftProxy = pending[ConfigKey.PROXY_LISTEN]
+            if (draftDns == renderState.draft.dnsListen) draftDns = pending[ConfigKey.DNS_LISTEN]
+        }
+    }
+    val goBack: () -> Unit = {
+        if (renderState.hasUnsavedChanges) dialog = RuntimeDialog.Unsaved else actions.back()
+    }
+    BackHandler(enabled = renderState.hasUnsavedChanges, onBack = goBack)
     val callbacks =
         actions.copy(
+            back = goBack,
+            setDraftTun = { draftTun = it },
+            editListen = { dialog = it },
+            stageListen = { address ->
+                if (isValidLoopbackListen(address)) {
+                    when (dialog) {
+                        RuntimeDialog.Proxy -> draftProxy = address
+                        RuntimeDialog.Dns -> draftDns = address
+                        else -> Unit
+                    }
+                    dialog = null
+                }
+            },
+            askSave = { dialog = RuntimeDialog.Save },
+            dismissDialog = { dialog = null },
+            discardAndBack = {
+                draftTun = null
+                draftProxy = null
+                draftDns = null
+                dialog = null
+                actions.back()
+            },
+            confirmSave = {
+                if (renderState.canManageDaemon && pending.isNotEmpty()) {
+                    val leaving = dialog == RuntimeDialog.Unsaved
+                    dialog = null
+                    actions.applyChanges(pending, renderState.running)
+                    if (leaving) actions.back()
+                }
+            },
             toggleEnvironment = {
                 expanded = !expanded
                 if (expanded && state.available && state.runtime.doctor == null) actions.check()

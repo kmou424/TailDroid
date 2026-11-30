@@ -6,10 +6,14 @@ import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.core.ModuleStatus
 import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.Tailnet
 import moe.kmou424.taildroid.core.TailscaleStatus
+import moe.kmou424.taildroid.ui.theme.HeroKind
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OverviewUiStateTest {
@@ -38,6 +42,30 @@ class OverviewUiStateTest {
     }
 
     @Test
+    fun unauthenticatedDaemonsWithoutALinkOfferSignInWithoutAnAlert() {
+        for (backend in listOf("NeedsLogin", "NeedsMachineAuth", "NoState", "Stopped")) {
+            val runtime = RuntimeState(ModuleHealth.Ready, module, TailscaleStatus(backend, Peer(ips = emptyList())))
+            val state = OverviewUiState(runtime)
+            assertEquals(backend, ConnectionState.NeedsLogin, state.connection)
+            assertEquals(HeroKind.Authentication, state.heroKind)
+            assertEquals(HeroAction.SignIn, state.heroAction)
+            assertEquals(R.string.sign_in, state.heroActionLabel)
+            assertTrue(state.heroActionEnabled)
+            assertFalse(OverviewUiState(runtime.copy(busy = true)).heroActionEnabled)
+            assertNull(state.authUrl)
+            assertNull(state.alert)
+        }
+    }
+
+    @Test
+    fun stoppedDaemonWithSavedIdentityAndUnreadySocketAreNotMistakenForSignIn() {
+        val known = TailscaleStatus("Stopped", Peer(ips = listOf("100.64.0.1")))
+        assertEquals(ConnectionState.Stopped, OverviewUiState(RuntimeState(ModuleHealth.Ready, module, known)).connection)
+        val starting = RuntimeState(ModuleHealth.Ready, module.copy(socketReady = false), TailscaleStatus("NoState"))
+        assertEquals(ConnectionState.Connecting, OverviewUiState(starting).connection)
+    }
+
+    @Test
     fun moduleMismatchOnlySuggestsRuntimeUpdateWhenThePackageCanInstallIt() {
         val mismatch = running("Running").copy(health = ModuleHealth.Mismatch)
         assertEquals(R.string.module_unbundled_hint, OverviewUiState(mismatch).alert?.summary)
@@ -49,7 +77,7 @@ class OverviewUiStateTest {
         assertNull(OverviewUiState(RuntimeState()).alert)
         assertNull(OverviewUiState(running("Running")).alert)
         assertEquals(StatusTone.ERROR, OverviewUiState(RuntimeState(ModuleHealth.Ready)).alert?.tone)
-        assertEquals(StatusTone.WARNING, OverviewUiState(running("NeedsLogin")).alert?.tone)
+        assertNull(OverviewUiState(running("NeedsLogin")).alert)
         val mismatch = OverviewUiState(running("NeedsLogin").copy(health = ModuleHealth.Mismatch))
         assertEquals(R.string.mismatch_module_title, mismatch.alert?.title)
         assertEquals(StatusTone.WARNING, mismatch.alert?.tone)
@@ -65,6 +93,7 @@ class OverviewUiStateTest {
             OverviewActions(
                 refresh = {},
                 power = { events.add("power") },
+                signIn = { events.add("signIn") },
                 runtime = { events.add("runtime") },
                 appearance = {},
                 peers = {},
@@ -75,12 +104,13 @@ class OverviewUiStateTest {
         OverviewUiState(running("Running")).performHeroAction(actions)
         OverviewUiState(running("NeedsLogin")).performHeroAction(actions)
         OverviewUiState(running("NeedsLogin", "https://login.example")).performHeroAction(actions)
+        OverviewUiState(running("NeedsLogin").copy(busy = true)).performHeroAction(actions)
         OverviewUiState(running(null)).performHeroAction(actions)
         OverviewUiState(running("Unrecognized")).performHeroAction(actions)
         OverviewUiState(running(null).copy(busy = true)).performHeroAction(actions)
         OverviewUiState(RuntimeState()).performHeroAction(actions)
         OverviewUiState(RuntimeState(ModuleHealth.RootDenied)).performHeroAction(actions)
-        assertEquals(listOf("power", "power", "https://login.example", "power", "power", "runtime", "runtime"), events)
+        assertEquals(listOf("power", "signIn", "https://login.example", "power", "power", "runtime", "runtime"), events)
         assertEquals("node.tailnet.example", OverviewUiState(running("Running")).metadata)
     }
 
@@ -91,7 +121,7 @@ class OverviewUiStateTest {
         ModuleHealth.Ready,
         module,
         backend?.let {
-            TailscaleStatus(it, Peer(id = "self", dnsName = "node.tailnet.example."), authUrl = auth)
+            TailscaleStatus(it, Peer(id = "self", dnsName = "node.tailnet.example."), tailnet = Tailnet("tailnet.example"), authUrl = auth)
         },
     )
 

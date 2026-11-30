@@ -24,12 +24,21 @@ data class OverviewUiState(
     val backend = runtime.tailscale?.backendState
     val self = runtime.tailscale?.self
     val module = runtime.module
-    val needsLogin = backend == "NeedsLogin" || backend == "NeedsMachineAuth"
+    private val unauthenticated =
+        backend == "NeedsLogin" ||
+            backend == "NeedsMachineAuth" ||
+            (
+                module?.daemonRunning == true &&
+                    module.socketReady &&
+                    backend in setOf("Stopped", "NoState") &&
+                    runtime.tailscale?.tailnet == null &&
+                    self?.ips.isNullOrEmpty()
+            )
     val authUrl =
         runtime.tailscale
             ?.authUrl
             .orEmpty()
-            .takeIf { needsLogin && it.isNotBlank() }
+            .takeIf { unauthenticated && it.isNotBlank() }
     val powerEnabled = !runtime.busy && (module?.socketReady == true || module?.daemonRunning == false)
     val powerLabel =
         when {
@@ -42,7 +51,7 @@ data class OverviewUiState(
             runtime.health == ModuleHealth.Loading -> ConnectionState.Unknown
             module?.daemonRunning != true -> ConnectionState.DaemonDown
             backend == "Running" -> ConnectionState.Running
-            needsLogin -> ConnectionState.NeedsLogin
+            unauthenticated -> ConnectionState.NeedsLogin
             backend in setOf("Starting", "NoState") || !module.socketReady -> ConnectionState.Connecting
             backend == "Stopped" -> ConnectionState.Stopped
             else -> ConnectionState.Unknown
@@ -64,17 +73,22 @@ data class OverviewUiState(
         }
     internal val heroAction =
         when {
-            authUrl != null -> HeroAction.SignIn
+            connection == ConnectionState.NeedsLogin -> HeroAction.SignIn
             connection == ConnectionState.Unknown && !powerEnabled -> HeroAction.Runtime
             else -> HeroAction.Power
         }
     internal val heroActionLabel =
         when (heroAction) {
-            HeroAction.SignIn -> R.string.open_auth
+            HeroAction.SignIn -> if (authUrl != null) R.string.open_auth else R.string.sign_in
             HeroAction.Runtime -> R.string.open_runtime
             HeroAction.Power -> powerLabel
         }
-    internal val heroActionEnabled = heroAction != HeroAction.Power || powerEnabled
+    internal val heroActionEnabled =
+        when (heroAction) {
+            HeroAction.SignIn -> !runtime.busy
+            HeroAction.Power -> powerEnabled
+            HeroAction.Runtime -> true
+        }
     internal val fallbackSubtitle =
         when (connection) {
             ConnectionState.Running -> R.string.connected_hint
@@ -115,7 +129,6 @@ data class OverviewUiState(
             ModuleHealth.Ready ->
                 when (connection) {
                     ConnectionState.DaemonDown -> OverviewAlert(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR)
-                    ConnectionState.NeedsLogin -> OverviewAlert(title, fallbackSubtitle, StatusTone.WARNING)
                     else -> null
                 }
             ModuleHealth.Missing ->
@@ -137,7 +150,7 @@ data class OverviewUiState(
     internal fun performHeroAction(actions: OverviewActions) {
         if (!heroActionEnabled) return
         when (heroAction) {
-            HeroAction.SignIn -> authUrl?.let(actions.open)
+            HeroAction.SignIn -> if (authUrl != null) actions.open(authUrl) else actions.signIn()
             HeroAction.Runtime -> actions.runtime()
             HeroAction.Power -> actions.power()
         }
@@ -147,6 +160,7 @@ data class OverviewUiState(
 data class OverviewActions(
     val refresh: () -> Unit,
     val power: () -> Unit,
+    val signIn: () -> Unit,
     val runtime: () -> Unit,
     val appearance: () -> Unit,
     val peers: () -> Unit,

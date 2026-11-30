@@ -39,6 +39,7 @@ import moe.kmou424.taildroid.core.TailscaleClient
 import moe.kmou424.taildroid.core.TailscaleOptions
 import moe.kmou424.taildroid.core.TailscalePreferences
 import moe.kmou424.taildroid.core.TailscaleStatus
+import moe.kmou424.taildroid.core.TailscaleStatusParser
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.transfer.ReceivedFiles
 import moe.kmou424.taildroid.transfer.TaildropTransferService
@@ -92,8 +93,10 @@ class TaildroidViewModel(
     private val mutex = Mutex()
     private val updates = MutableStateFlow(RuntimeState())
     private val messages = Channel<String>(Channel.BUFFERED)
+    private val authLinks = Channel<String>(Channel.BUFFERED)
     val runtime = updates.asStateFlow()
     val notices = messages.receiveAsFlow()
+    val authUrls = authLinks.receiveAsFlow()
     val appearance = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun setUiMode(mode: UiMode) = action { store.setUiMode(mode) }
@@ -163,6 +166,15 @@ class TaildroidViewModel(
 
     fun restartDaemon() = action(refresh = true) { ctl.restartDaemon() }
 
+    fun signIn() {
+        val url = updates.value.tailscale?.authUrl
+        if (!url.isNullOrBlank()) {
+            authLinks.trySend(url)
+        } else {
+            action(refresh = true) { publishAuthUrl(tailscale.up()) }
+        }
+    }
+
     fun installModule() =
         action(refresh = true) {
             check(updates.value.health in setOf(ModuleHealth.Mismatch, ModuleHealth.Missing))
@@ -176,6 +188,14 @@ class TaildroidViewModel(
     ) = action(refresh = true) {
         ctl.setConfig(key, value)
         if (key == ConfigKey.TAILDROP_DIR) updates.update { it.copy(received = emptyList()) }
+    }
+
+    fun applyRuntimeChanges(
+        changes: Map<ConfigKey, String>,
+        restart: Boolean,
+    ) = action(refresh = true) {
+        for ((key, value) in changes) ctl.setConfig(key, value)
+        if (restart && updates.value.module?.daemonRunning == true) ctl.restartDaemon()
     }
 
     fun loadInstalledApps() =
@@ -288,8 +308,13 @@ class TaildroidViewModel(
                         require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null)
                         listOf("--login-server=$it")
                     }.orEmpty()
-            tailscale.login(flags)
+            publishAuthUrl(tailscale.login(flags))
         }
+
+    private suspend fun publishAuthUrl(output: String) {
+        val url = TailscaleStatusParser.extractAuthUrl(output) ?: recover { tailscale.status() }?.authUrl
+        if (!url.isNullOrBlank()) authLinks.trySend(url)
+    }
 
     private suspend fun loadAccounts() {
         val list = tailscale.listAccounts()

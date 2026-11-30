@@ -6,7 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import moe.kmou424.taildroid.BuildConfig
-import java.util.concurrent.atomic.AtomicReference
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
@@ -51,34 +52,7 @@ class CancellableRootRunner : StreamingCommandRunner {
                                 ShellEscaper.command("/system/bin/sh", "-c", WRAPPER, "taildrop", "/system/bin/sh", "-c", "exec $command"),
                             ).start()
                         continuation.invokeOnCancellation { runCatching { process.outputStream.close() } }
-                        val errRef = AtomicReference("")
-                        val errThread =
-                            thread(isDaemon = true, name = "taildroid-stderr") {
-                                errRef.set(
-                                    runCatching {
-                                        process.errorStream.bufferedReader().use { it.readText().trimEnd('\r', '\n') }
-                                    }.getOrDefault(""),
-                                )
-                            }
-                        val outBuilder = StringBuilder()
-                        var stoppedEarly = false
-                        process.outputStream.use { control ->
-                            process.inputStream.bufferedReader().use { reader ->
-                                while (true) {
-                                    val line = reader.readLine() ?: break
-                                    if (outBuilder.isNotEmpty()) outBuilder.append('\n')
-                                    outBuilder.append(line)
-                                    if (stopOnStdout(outBuilder.toString())) {
-                                        stoppedEarly = true
-                                        runCatching { control.close() }
-                                        break
-                                    }
-                                }
-                            }
-                        }
-                        val exitCode = process.waitFor()
-                        errThread.join(2_000)
-                        CommandResult(outBuilder.toString(), errRef.get(), if (stoppedEarly) 0 else exitCode)
+                        awaitCommandOutput(process, stopOnStdout)
                     }
                 continuation.resumeWith(result)
             }
@@ -91,6 +65,67 @@ class CancellableRootRunner : StreamingCommandRunner {
                 sleep 1; kill -KILL "${'$'}child" 2>/dev/null; fi) & watcher=${'$'}!;
             wait "${'$'}child"; status=${'$'}?; kill "${'$'}watcher" 2>/dev/null; exit "${'$'}status" """
     }
+}
+
+internal fun awaitCommandOutput(
+    process: Process,
+    stopOnOutput: (String) -> Boolean,
+): CommandResult {
+    val ready = CountDownLatch(1)
+    val lock = Any()
+    val out = StringBuilder()
+    val err = StringBuilder()
+    var openStreams = 2
+    var stoppedEarly = false
+    var failure: Throwable? = null
+
+    fun watch(
+        name: String,
+        stream: InputStream,
+        buffer: StringBuilder,
+    ) = thread(isDaemon = true, name = "taildroid-$name") {
+        try {
+            stream.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    val stop =
+                        synchronized(lock) {
+                            if (stoppedEarly || failure != null) {
+                                true
+                            } else {
+                                buffer.appendLine(line)
+                                // Keep stdout and stderr separate so stderr cannot split a JSON object on stdout.
+                                stoppedEarly = stopOnOutput(buffer.toString())
+                                if (stoppedEarly) ready.countDown()
+                                stoppedEarly
+                            }
+                        }
+                    if (stop) break
+                }
+            }
+        } catch (error: Throwable) {
+            synchronized(lock) {
+                if (!stoppedEarly && failure == null) failure = error
+                ready.countDown()
+            }
+        } finally {
+            synchronized(lock) {
+                if (--openStreams == 0) ready.countDown()
+            }
+        }
+    }
+
+    process.outputStream.use {
+        watch("stdout", process.inputStream, out)
+        watch("stderr", process.errorStream, err)
+        ready.await()
+    }
+    val capture =
+        synchronized(lock) {
+            failure?.let { throw it }
+            CommandResult(out.toString().trimEnd('\r', '\n'), err.toString().trimEnd('\r', '\n'), 0)
+        }
+    return if (stoppedEarly) capture else capture.copy(code = process.waitFor())
 }
 
 class ModuleSelfInstaller(

@@ -218,7 +218,11 @@ private fun StatusCardMaterial(
                     ),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.heroAction == HeroAction.Power) Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
+                    when (state.heroAction) {
+                        HeroAction.Power -> Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
+                        HeroAction.SignIn -> Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp))
+                        HeroAction.Runtime -> Unit
+                    }
                     Text(stringResource(state.heroActionLabel))
                 }
             }

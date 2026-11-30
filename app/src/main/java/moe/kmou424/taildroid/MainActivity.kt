@@ -25,6 +25,7 @@ import moe.kmou424.taildroid.transfer.TaildropReceivedReceiver
 import moe.kmou424.taildroid.ui.HomeRequest
 import moe.kmou424.taildroid.ui.TaildroidApp
 import moe.kmou424.taildroid.ui.component.bottombar.Tab
+import moe.kmou424.taildroid.ui.openWeb
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import moe.kmou424.taildroid.ui.theme.AppThemeSettings
 
@@ -87,6 +88,7 @@ fun ComponentActivity.TaildroidContent(
         repeatOnLifecycle(Lifecycle.State.STARTED) {
             model.refresh()
             launch { model.notices.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
+            launch { model.authUrls.collect(context::openWeb) }
         }
     }
     val settings by model.appearance.collectAsStateWithLifecycle()
