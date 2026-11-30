@@ -739,6 +739,36 @@ class ControlTests(TempTest):
         self.ctl("start", ok=False)
         self.assertEqual(json.loads(self.ctl("status", "--json").stdout)["daemonWanted"], "running")
 
+    def test_start_fails_when_daemon_exits_before_creating_socket(self) -> None:
+        pidfile = self.run_dir / "tailscaled.pid"
+        log = self.run_dir / "tailscaled.log"
+        self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "false")
+        self.stub("tailscaled", r'''
+            process="$TAILDROID_PROC_DIR/$$"
+            run="$TAILDROID_DATA_DIR/run"
+            mkdir -p "$process" || exit 1
+            printf 'tailscaled\n' > "$process/comm"
+            printf '%s (tailscaled) S 1\n' "$$" > "$process/stat"
+            printf '%s\0' "$@" > "$process/.cmdline"
+            mv "$process/.cmdline" "$process/cmdline" || exit 1
+            attempts=0
+            until [ -f "$run/tailscaled.pid" ]; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 60 ] || exit 1
+                sleep 0.05
+            done
+            sleep 0.1
+            echo "exiting after PID registration"
+            exit 1
+        ''')
+
+        result = self.ctl("start", ok=False)
+        self.assertIn(f"tailscaled failed to start; see {log}", result.stderr)
+        self.assertIn("exiting after PID registration", log.read_text())
+        self.assertFalse(pidfile.exists())
+        self.assertFalse((self.run_dir / "tailscaled.sock").exists())
+        self.assertIn("description=[Stopped] Tailscale root module", self.prop.read_text())
+
     def test_logs_bounds(self) -> None:
         (self.run_dir / "tailscaled.log").write_text("".join(f"{i}\n" for i in range(250)), encoding="ascii")
         self.assertEqual(self.ctl("logs", "daemon", "--lines", "2").stdout, "248\n249\n")

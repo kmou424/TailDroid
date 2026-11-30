@@ -205,6 +205,66 @@ fn listener_config_requires_loopback_and_nonzero_port() {
 }
 
 #[test]
+fn setting_listener_config_rejects_overlapping_endpoints_without_mutating() {
+    for (key, other, address, overlapping, different_port) in [
+        (
+            "PROXY_LISTEN",
+            "DNS_LISTEN",
+            "127.0.0.1:1053",
+            "127.0.0.1:1053",
+            "127.0.0.1:1054",
+        ),
+        (
+            "DNS_LISTEN",
+            "PROXY_LISTEN",
+            "[::1]:1053",
+            "[0:0:0:0:0:0:0:1]:1053",
+            "[::1]:1054",
+        ),
+    ] {
+        let mut config = Config::default();
+        config.set(other, address).unwrap();
+        config.set(key, different_port).unwrap();
+        assert_eq!(
+            config.set(key, overlapping).unwrap_err().to_string(),
+            "PROXY_LISTEN and DNS_LISTEN cannot use the same address"
+        );
+        assert_eq!(&config[key], different_port);
+        config.set(key, "").unwrap();
+        assert_eq!(&config[key], "");
+        assert_eq!(&config[other], address);
+    }
+}
+
+#[test]
+fn loading_listener_config_rejects_overlapping_endpoints() {
+    let f = Fixture::new();
+    let path = f.rt.config_path();
+    for address in ["127.0.0.1:1053", "[::1]:1053"] {
+        fs::write(
+            &path,
+            format!("PROXY_LISTEN={address}\nDNS_LISTEN={address}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            Config::load(&path).err().unwrap().to_string(),
+            "PROXY_LISTEN and DNS_LISTEN cannot use the same address"
+        );
+    }
+    for (proxy, dns) in [
+        ("127.0.0.1:1053", ""),
+        ("", "[::1]:1053"),
+        ("[::1]:1053", "[::1]:1054"),
+        ("127.0.0.1:1053", "[::1]:1053"),
+    ] {
+        fs::write(&path, format!("PROXY_LISTEN={proxy}\nDNS_LISTEN={dns}\n")).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(&config["PROXY_LISTEN"], proxy);
+        assert_eq!(&config["DNS_LISTEN"], dns);
+    }
+}
+
+#[test]
 fn config_rejects_invalid_or_injected_values_without_writing() {
     let f = Fixture::new();
     let path = f.rt.config_path();

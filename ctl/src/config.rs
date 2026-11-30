@@ -53,6 +53,7 @@ impl Config {
                 .to_owned();
             seen[index] = true;
         }
+        validate_listeners(&config["PROXY_LISTEN"], &config["DNS_LISTEN"])?;
         Ok(config)
     }
 
@@ -62,6 +63,11 @@ impl Config {
 
     pub(crate) fn set(&mut self, key: &str, value: &str) -> Result<()> {
         if let Some((index, value)) = Self::index(key).zip(validate(key, value)) {
+            match key {
+                "PROXY_LISTEN" => validate_listeners(value, &self["DNS_LISTEN"])?,
+                "DNS_LISTEN" => validate_listeners(&self["PROXY_LISTEN"], value)?,
+                _ => {}
+            }
             self.0[index] = value.to_owned();
             Ok(())
         } else {
@@ -113,6 +119,17 @@ impl std::ops::Index<&str> for Config {
     fn index(&self, key: &str) -> &Self::Output {
         self.get(key).expect("known runtime config key")
     }
+}
+
+fn validate_listeners(proxy: &str, dns: &str) -> Result<()> {
+    if !proxy.is_empty()
+        && !dns.is_empty()
+        && let (Ok(proxy), Ok(dns)) = (proxy.parse::<SocketAddr>(), dns.parse::<SocketAddr>())
+        && (proxy.ip(), proxy.port()) == (dns.ip(), dns.port())
+    {
+        return Err("PROXY_LISTEN and DNS_LISTEN cannot use the same address".into());
+    }
+    Ok(())
 }
 
 fn validate<'a>(key: &str, value: &'a str) -> Option<&'a str> {

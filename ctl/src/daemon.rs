@@ -181,14 +181,24 @@ impl Runtime {
                         let _ = child.wait();
                         return Err(format!("Cannot record tailscaled PID: {error}").into());
                     }
-                    let _ = wait_for(Duration::from_secs(2), || {
+                    let ready = wait_for(Duration::from_secs(2), || {
                         Ok(match child.try_wait()? {
-                            Some(_) => Some(()),
-                            None if crate::report::socket_ready(&self.socket()) => Some(()),
+                            Some(_) => Some(false),
+                            None if crate::report::socket_ready(&self.socket()) => Some(true),
                             None => None,
                         })
                     });
-                    Some(child)
+                    if matches!(ready, Ok(None | Some(true)))
+                        && matches!(child.try_wait(), Ok(None))
+                    {
+                        Some(child)
+                    } else {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        remove_file(&self.pidfile())?;
+                        remove_file(&self.socket())?;
+                        None
+                    }
                 } else {
                     let _ = child.kill();
                     let _ = child.wait();
