@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import moe.kmou424.taildroid.core.Account
 import moe.kmou424.taildroid.core.CommandFailure
 import moe.kmou424.taildroid.core.ConfigKey
@@ -212,13 +213,16 @@ class TaildroidViewModel(
         onSuccess()
     }
 
+    private var installedAppsFromRoot = false
+
     fun loadInstalledApps(refresh: Boolean = false) {
         viewModelScope.launch {
             val state = updates.value
-            if (state.refreshingApps || (!refresh && state.installedApps != null)) return@launch
+            val retryWithRoot = !installedAppsFromRoot && state.health != ModuleHealth.RootDenied && state.module != null
+            if (state.refreshingApps || (!refresh && !retryWithRoot && state.installedApps != null)) return@launch
             updates.update { it.copy(refreshingApps = true) }
             try {
-                val apps = recover { withContext(Dispatchers.IO) { installedApps() } }
+                val apps = recover { withTimeout(15_000) { withContext(Dispatchers.IO) { installedApps() } } }
                 if (apps != null) updates.update { it.copy(installedApps = apps) }
             } finally {
                 updates.update { it.copy(refreshingApps = false) }
@@ -240,14 +244,20 @@ class TaildroidViewModel(
                         info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
                     )
             }
-        val packagesByUser = recover { runner.listAndroidPackages() } ?: return primary.values.toList()
-        return packagesByUser.flatMap { (user, packages) ->
-            val profile = appProfileKind(user.id, user.name)
-            packages.filter { splitPackagePattern.matches(it.packageName) }.map { (packageName, uid) ->
-                val metadata = primary[packageName]
-                InstalledApp(packageName, metadata?.label ?: packageName, uid, metadata?.isSystem ?: false, user.id, profile)
-            }
+        val packagesByUser = recover { runner.listAndroidPackages() }
+        if (packagesByUser.isNullOrEmpty()) {
+            installedAppsFromRoot = false
+            return primary.values.toList()
         }
+        installedAppsFromRoot = true
+        return packagesByUser
+            .flatMap { (user, packages) ->
+                val profile = appProfileKind(user.id, user.name)
+                packages.filter { splitPackagePattern.matches(it.packageName) }.map { (packageName, uid) ->
+                    val metadata = primary[packageName]
+                    InstalledApp(packageName, metadata?.label ?: packageName, uid, metadata?.isSystem ?: false, user.id, profile)
+                }
+            }.distinctBy { it.storageKey }
     }
 
     fun setSplitTunnelMode(mode: SplitTunnelMode) =

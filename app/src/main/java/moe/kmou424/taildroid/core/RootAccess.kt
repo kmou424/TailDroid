@@ -5,6 +5,7 @@ import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import moe.kmou424.taildroid.BuildConfig
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
@@ -25,7 +26,11 @@ internal data class AndroidPackageUid(
     val uid: Int,
 )
 
-private val userInfoPattern = Regex("""UserInfo\{([0-9]+):([^}]*):[0-9a-fA-F]+}""")
+internal const val PER_USER_UID_RANGE = 100_000
+internal const val MAX_ANDROID_USER_ID = 42_948
+private const val PM_TIMEOUT_MS = 10_000L
+
+private val userInfoPattern = Regex("""UserInfo\{([0-9]+):(.*):[0-9a-fA-F]+}""")
 private val packageUidPattern = Regex("""package:(\S+)\s+uid:([0-9]+)""")
 
 internal fun parseAndroidUsers(output: String): List<AndroidUser> =
@@ -33,25 +38,38 @@ internal fun parseAndroidUsers(output: String): List<AndroidUser> =
         .lineSequence()
         .mapNotNull { line ->
             val (id, name) = userInfoPattern.find(line)?.destructured ?: return@mapNotNull null
-            id.toIntOrNull()?.let { AndroidUser(it, name) }
+            if (id.length > 1 && id.startsWith('0')) return@mapNotNull null
+            id.toIntOrNull()?.takeIf { it in 0..MAX_ANDROID_USER_ID }?.let { AndroidUser(it, name) }
         }.distinctBy { it.id }
         .toList()
 
-internal fun parseAndroidPackageUids(output: String): List<AndroidPackageUid> =
+internal fun parseAndroidPackageUids(
+    output: String,
+    userId: Int? = null,
+): List<AndroidPackageUid> =
     output
         .lineSequence()
         .mapNotNull { line ->
-            val (packageName, uid) = packageUidPattern.matchEntire(line.trim())?.destructured ?: return@mapNotNull null
-            uid.toIntOrNull()?.let { AndroidPackageUid(packageName, it) }
+            val (packageName, uidText) = packageUidPattern.matchEntire(line.trim())?.destructured ?: return@mapNotNull null
+            val uid = uidText.toIntOrNull() ?: return@mapNotNull null
+            if (userId != null && uid / PER_USER_UID_RANGE != userId) return@mapNotNull null
+            AndroidPackageUid(packageName, uid)
         }.distinctBy { it.packageName }
         .toList()
 
 internal suspend fun CommandRunner.listAndroidPackages(): Map<AndroidUser, List<AndroidPackageUid>>? {
-    val users = parseAndroidUsers(run("/system/bin/pm", "list", "users"))
+    val users = parseAndroidUsers(withTimeout(PM_TIMEOUT_MS) { run("/system/bin/pm", "list", "users") })
     if (users.isEmpty()) return null
-    return users.associateWith {
-        parseAndroidPackageUids(run("/system/bin/pm", "list", "packages", "--user", it.id.toString(), "-U"))
+    val results = linkedMapOf<AndroidUser, List<AndroidPackageUid>>()
+    for (user in users) {
+        val output =
+            runCatching {
+                withTimeout(PM_TIMEOUT_MS) { run("/system/bin/pm", "list", "packages", "--user", user.id.toString(), "-U") }
+            }.getOrNull() ?: continue
+        results[user] = parseAndroidPackageUids(output, user.id)
     }
+    if (results.isEmpty() || (users.any { it.id == 0 } && results.keys.none { it.id == 0 })) return null
+    return results
 }
 
 class LibsuRunner : CommandRunner {

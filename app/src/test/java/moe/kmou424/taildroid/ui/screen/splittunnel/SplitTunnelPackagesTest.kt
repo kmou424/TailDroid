@@ -38,6 +38,9 @@ class SplitTunnelPackagesTest {
                 "+1:com.example",
                 "١:com.example",
                 ":com.example",
+                "00:com.example",
+                "0010:com.example",
+                "42949:com.example",
                 "2147483648:com.example",
                 "1:2:com.example",
                 "1: com.example",
@@ -49,7 +52,7 @@ class SplitTunnelPackagesTest {
         assertEquals("999:${alpha.packageName}", dual.storageKey)
         assertEquals("10:${beta.packageName}", work.storageKey)
         val expected = setOf(alpha.storageKey, dual.storageKey, work.storageKey)
-        val tokens = listOf("0:${alpha.packageName}", alpha.storageKey, dual.storageKey, "0010:${beta.packageName}") + invalid
+        val tokens = listOf("0:${alpha.packageName}", alpha.storageKey, dual.storageKey, work.storageKey) + invalid
         assertEquals(expected, parseSplitPackages(tokens.joinToString(", ")))
         assertEquals("10:org.example.Beta,999:com.example.alpha,com.example.alpha", formatSplitPackages(tokens))
     }

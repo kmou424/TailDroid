@@ -144,14 +144,15 @@ fun SplitTunnelScreen(
 }
 
 internal val splitPackagePattern = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$""")
+internal const val MAX_SPLIT_USER_ID = 42_948
 
 internal fun canonicalSplitPackage(entry: String): String? {
     val packageName = entry.substringAfter(':')
     if (!splitPackagePattern.matches(packageName)) return null
     if (':' !in entry) return packageName
     val prefix = entry.substringBefore(':')
-    if (prefix.any { it !in '0'..'9' }) return null
-    val userId = prefix.toIntOrNull() ?: return null
+    if (prefix.isEmpty() || prefix.any { it !in '0'..'9' } || (prefix.length > 1 && prefix.startsWith('0'))) return null
+    val userId = prefix.toIntOrNull()?.takeIf { it in 0..MAX_SPLIT_USER_ID } ?: return null
     return if (userId == 0) packageName else "$userId:$packageName"
 }
 

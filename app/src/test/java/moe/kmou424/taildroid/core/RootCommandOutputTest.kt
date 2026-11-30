@@ -13,13 +13,15 @@ class RootCommandOutputTest {
             """
             Users:
                 UserInfo{0:Owner:13} running
-                UserInfo{10:Company: Work:30} running
+                UserInfo{10:Company: Work} Office:30} running
                 UserInfo{999:XSpace:800000}
+                UserInfo{42949:TooLarge:10}
+                UserInfo{0010:LeadingZero:10}
                 UserInfo{2147483648:Overflow:10}
                 UserInfo{-1:Invalid:10}
                 UserInfo{11:BadFlags:xyz}
             """.trimIndent()
-        val expected = listOf(AndroidUser(0, "Owner"), AndroidUser(10, "Company: Work"), AndroidUser(999, "XSpace"))
+        val expected = listOf(AndroidUser(0, "Owner"), AndroidUser(10, "Company: Work} Office"), AndroidUser(999, "XSpace"))
         assertEquals(expected, parseAndroidUsers(output))
     }
 
@@ -42,7 +44,38 @@ class RootCommandOutputTest {
             ),
             parseAndroidPackageUids(output),
         )
+        assertEquals(
+            listOf(AndroidPackageUid("com.tencent.mm", 99910248)),
+            parseAndroidPackageUids(output, userId = 999),
+        )
     }
+
+    @Test
+    fun packageManagerSkipsFailingSecondaryUserWithoutDiscardingOtherUsers() =
+        runBlocking {
+            val usersCommand = ShellEscaper.command("/system/bin/pm", "list", "users")
+            val user0Command = ShellEscaper.command("/system/bin/pm", "list", "packages", "--user", "0", "-U")
+            val user10Command = ShellEscaper.command("/system/bin/pm", "list", "packages", "--user", "10", "-U")
+            val user999Command = ShellEscaper.command("/system/bin/pm", "list", "packages", "--user", "999", "-U")
+            val runner =
+                CommandRunner { command ->
+                    when (command) {
+                        usersCommand ->
+                            CommandResult("Users:\n\tUserInfo{0:Owner:13}\n\tUserInfo{10:Work:30}\n\tUserInfo{999:XSpace:10}", "", 0)
+                        user0Command -> CommandResult("package:com.tencent.mm uid:10248", "", 0)
+                        user10Command -> CommandResult("", "User 10 is locked", 1)
+                        user999Command -> CommandResult("package:com.tencent.mm uid:99910248\npackage:com.stale uid:10248", "", 0)
+                        else -> error("Unexpected command: $command")
+                    }
+                }
+            assertEquals(
+                mapOf(
+                    AndroidUser(0, "Owner") to listOf(AndroidPackageUid("com.tencent.mm", 10248)),
+                    AndroidUser(999, "XSpace") to listOf(AndroidPackageUid("com.tencent.mm", 99910248)),
+                ),
+                runner.listAndroidPackages(),
+            )
+        }
 
     @Test
     fun packageManagerEnumeratesPackagesSeparatelyForEachUser() =
