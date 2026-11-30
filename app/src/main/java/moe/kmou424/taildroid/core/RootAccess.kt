@@ -30,7 +30,7 @@ internal const val PER_USER_UID_RANGE = 100_000
 internal const val MAX_ANDROID_USER_ID = 42_948
 private const val PM_TIMEOUT_MS = 10_000L
 
-private val userInfoPattern = Regex("""UserInfo\{([0-9]+):(.*):[0-9a-fA-F]+}""")
+private val userInfoPattern = Regex("""UserInfo\{([0-9]+):(.*):[0-9a-fA-F]+\}""")
 private val packageUidPattern = Regex("""package:(\S+)\s+uid:([0-9]+)""")
 
 internal fun parseAndroidUsers(output: String): List<AndroidUser> =

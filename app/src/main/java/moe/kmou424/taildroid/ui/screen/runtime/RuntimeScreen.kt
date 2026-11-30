@@ -258,7 +258,7 @@ internal fun pendingRuntimeChanges(
         draft.dnsListen?.takeIf { it != saved?.dnsListen }?.let { put(ConfigKey.DNS_LISTEN, it) }
     }
 
-private val loopbackListen = Regex("""(127\.0\.0\.1|\[::1]):([0-9]+)""")
+private val loopbackListen = Regex("""(127\.0\.0\.1|\[::1\]):([0-9]+)""")
 
 private fun loopbackEndpoint(value: String): Pair<String, Int>? {
     val (host, portText) = loopbackListen.matchEntire(value)?.destructured ?: return null
