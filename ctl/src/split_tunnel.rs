@@ -2,9 +2,12 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env,
     fmt::Write as _,
-    fs, io,
+    fs,
+    io::{self, Read as _},
     path::{Path, PathBuf},
     process::{Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -14,6 +17,7 @@ use crate::{
 
 const PER_USER_UID_RANGE: u32 = 100_000;
 const MAX_USER_ID: u32 = (u32::MAX - (PER_USER_UID_RANGE - 1)) / PER_USER_UID_RANGE;
+const PM_TIMEOUT: Duration = Duration::from_secs(5);
 const SLOTS: std::ops::Range<u32> = 18000..18500;
 const ANCHORS: std::ops::RangeInclusive<u32> = 18600..=18999;
 const FAMILIES: [&str; 2] = ["-4", "-6"];
@@ -36,9 +40,50 @@ pub(crate) fn parse_user_id(value: &str) -> Option<u32> {
     (user <= MAX_USER_ID).then_some(user)
 }
 
+fn pm_output_with_timeout(pm: Option<&Path>, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
+    let mut child = command(pm?)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        stdout.read_to_end(&mut buf).ok().map(|_| buf)
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let output = reader.join().ok()??;
+    status.success().then_some(output)
+}
+
 fn pm_output(pm: Option<&Path>, args: &[&str]) -> Option<Vec<u8>> {
-    let output = command(pm?).args(args).stdin(Stdio::null()).output().ok()?;
-    output.status.success().then_some(output.stdout)
+    pm_output_with_timeout(pm, args, PM_TIMEOUT)
+}
+
+fn users_dir_ids(dir: &Path) -> Vec<u32> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            entry.file_type().ok()?.is_dir().then_some(())?;
+            parse_user_id(entry.file_name().to_str()?)
+        })
+        .collect()
 }
 
 fn pm_users(output: &str) -> impl Iterator<Item = u32> {
@@ -156,6 +201,7 @@ fn split_tunnel_ranges(
     packages: &str,
     pm: Option<&Path>,
     packages_list: &Path,
+    users_dir: Option<&Path>,
 ) -> Result<Vec<(u32, u32)>> {
     let mut wanted = BTreeMap::<_, HashSet<_>>::new();
     for (user, package) in parse_split_packages(packages).ok_or("Invalid APP_SPLIT_PACKAGES")? {
@@ -166,8 +212,15 @@ fn split_tunnel_ranges(
     if mode == "include" {
         users.insert(0);
         users.extend(wanted.keys().copied());
-        if let Some(output) = pm_output(pm, &["list", "users"]) {
-            users.extend(pm_users(&String::from_utf8_lossy(&output)));
+        let pm_discovered: Vec<u32> = pm_output(pm, &["list", "users"])
+            .map(|output| pm_users(&String::from_utf8_lossy(&output)).collect())
+            .unwrap_or_default();
+        if pm_discovered.is_empty() {
+            if let Some(dir) = users_dir {
+                users.extend(users_dir_ids(dir));
+            }
+        } else {
+            users.extend(pm_discovered);
         }
     }
     Ok(bypass_uid_ranges(mode, uids, &users))
@@ -226,11 +279,15 @@ impl Runtime {
                         || PathBuf::from("/data/system/packages.list"),
                         PathBuf::from,
                     );
+                let users_dir = env::var_os("TAILDROID_USERS_DIR")
+                    .filter(|path| !path.is_empty())
+                    .map_or_else(|| PathBuf::from("/data/user"), PathBuf::from);
                 split_tunnel_ranges(
                     &config["APP_SPLIT_MODE"],
                     &config["APP_SPLIT_PACKAGES"],
                     pm.as_deref(),
                     &list,
+                    Some(&users_dir),
                 )
                 .and_then(|ranges| self.apply_split_tunnel(ranges))
             }
@@ -635,13 +692,14 @@ esac
                 "exclude",
                 "com.tencent.mm,999:com.tencent.mm,10:com.Slack,999:a.missing",
                 Some(&pm),
-                &list
+                &list,
+                None,
             )
             .unwrap(),
             EXCLUDED
         );
         assert_eq!(
-            split_tunnel_ranges("include", "999:com.tencent.mm", Some(&pm), &list).unwrap(),
+            split_tunnel_ranges("include", "999:com.tencent.mm", Some(&pm), &list, None).unwrap(),
             [
                 (0, 99_999),
                 (1_000_000, 1_199_999),
@@ -679,11 +737,11 @@ esac
         .unwrap();
         for (pm, dual_uid) in [(None, 99_910_248), (Some(pm.as_path()), 99_910_249)] {
             assert_eq!(
-                split_tunnel_ranges("exclude", PACKAGES, pm, &list).unwrap(),
+                split_tunnel_ranges("exclude", PACKAGES, pm, &list, None).unwrap(),
                 [EXCLUDED[0], EXCLUDED[1], (dual_uid, dual_uid)]
             );
             assert_eq!(
-                split_tunnel_ranges("include", PACKAGES, pm, &list).unwrap(),
+                split_tunnel_ranges("include", PACKAGES, pm, &list, None).unwrap(),
                 [
                     (0, 10_247),
                     (10_249, 99_999),
@@ -695,7 +753,7 @@ esac
             );
         }
         assert_eq!(
-            split_tunnel_ranges("include", "999:com.tencent.mm", None, &list).unwrap(),
+            split_tunnel_ranges("include", "999:com.tencent.mm", None, &list, None).unwrap(),
             [
                 (0, 99_999),
                 (99_900_000, 99_910_247),
@@ -707,11 +765,45 @@ esac
                 "exclude",
                 "a.invalid,999:a.invalid,10:a.missing",
                 None,
-                &list
+                &list,
+                None,
             )
             .unwrap(),
             []
         );
+    }
+
+    #[test]
+    fn falls_back_to_users_dir_and_kills_timed_out_pm() {
+        let f = Fixture::new();
+        let slow_pm = f.stub("slow-pm", "exec sleep 10");
+        let users_dir = slow_pm.with_extension("users");
+        fs::create_dir_all(users_dir.join("0")).unwrap();
+        fs::create_dir_all(users_dir.join("10")).unwrap();
+        fs::create_dir_all(users_dir.join("999")).unwrap();
+        fs::create_dir_all(users_dir.join("not-a-user")).unwrap();
+        let list = slow_pm.with_extension("packages");
+        fs::write(&list, b"com.tencent.mm 10248\n").unwrap();
+        assert_eq!(
+            split_tunnel_ranges("include", "com.tencent.mm", None, &list, Some(&users_dir))
+                .unwrap(),
+            [
+                (0, 10_247),
+                (10_249, 99_999),
+                (1_000_000, 1_099_999),
+                (99_900_000, 99_999_999),
+            ]
+        );
+        let started = Instant::now();
+        assert_eq!(
+            pm_output_with_timeout(
+                Some(&slow_pm),
+                &["list", "users"],
+                Duration::from_millis(120)
+            ),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
