@@ -90,10 +90,9 @@ diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
  		return
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 new file mode 100644
-index 0000000..3017e5f
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,300 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package dns
@@ -273,6 +272,11 @@ index 0000000..3017e5f
 +}
 +
 +func (m *androidManager) SetDNS(cfg OSConfig) error {
++	userspace := m.tun == "userspace-networking"
++	if userspace {
++		// Without a kernel TUN, Android cannot route DNATed packets to MagicDNS.
++		cfg.Nameservers = nil
++	}
 +	var targets [2]netip.Addr
 +	for _, addr := range cfg.Nameservers {
 +		i := 0
@@ -285,6 +289,10 @@ index 0000000..3017e5f
 +	}
 +	var v4err error
 +	for i, addr := range targets {
++		if userspace && !m.initialized[i] {
++			// Only clean up families this manager has configured.
++			continue
++		}
 +		if m.initialized[i] && m.targets[i] == addr {
 +			continue
 +		}

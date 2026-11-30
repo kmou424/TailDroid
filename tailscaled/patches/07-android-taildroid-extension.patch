@@ -1,4 +1,4 @@
-# TailDroid integrates Android runtime status, Taildrop configuration and arrival notifications.
+# TailDroid integrates Android runtime status, loopback MagicDNS, and Taildrop.
 
 diff --git a/cmd/tailscaled/taildroid_android.go b/cmd/tailscaled/taildroid_android.go
 new file mode 100644
@@ -13,12 +13,175 @@ index 0000000..f49df61
 +package main
 +
 +import _ "tailscale.com/feature/taildroid"
+diff --git a/feature/taildroid/dns_proxy.go b/feature/taildroid/dns_proxy.go
+new file mode 100644
+--- /dev/null
++++ b/feature/taildroid/dns_proxy.go
+@@ -0,0 +1,159 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package taildroid
++
++import (
++	"bytes"
++	"context"
++	"encoding/binary"
++	"fmt"
++	"io"
++	"net"
++	"net/netip"
++	"sync"
++	"time"
++)
++
++const (
++	dnsProxyTimeout    = 5 * time.Second
++	dnsProxyWorkers    = 64
++	dnsProxyMaxUDPSize = 4096
++	dnsProxyMaxTCPSize = 1<<16 - 1
++)
++
++type dnsQueryFunc func(context.Context, []byte, string, netip.AddrPort) ([]byte, error)
++
++type dnsProxy struct {
++	addr  netip.AddrPort
++	close func()
++}
++
++func parseLoopbackListenAddr(addr string) (netip.AddrPort, error) {
++	ap, err := netip.ParseAddrPort(addr)
++	if err != nil || !ap.Addr().IsLoopback() || ap.Port() == 0 {
++		return netip.AddrPort{}, fmt.Errorf("expected a loopback IP with a nonzero port, got %q", addr)
++	}
++	return ap, nil
++}
++
++func startDNSProxy(ap netip.AddrPort, query dnsQueryFunc) (*dnsProxy, error) {
++	udp, err := net.ListenPacket("udp", ap.String())
++	if err != nil {
++		return nil, err
++	}
++	// Use the same port for both transports even when tests request port zero.
++	addr := udp.LocalAddr().(*net.UDPAddr).AddrPort()
++	tcp, err := net.Listen("tcp", addr.String())
++	if err != nil {
++		udp.Close()
++		return nil, err
++	}
++
++	ctx, cancel := context.WithCancel(context.Background())
++	var wg sync.WaitGroup
++	queryWithTimeout := func(bs []byte, family string, from netip.AddrPort) ([]byte, error) {
++		qctx, cancel := context.WithTimeout(ctx, dnsProxyTimeout)
++		defer cancel()
++		if err := qctx.Err(); err != nil {
++			return nil, err
++		}
++		return query(qctx, bs, family, from)
++	}
++
++	wg.Go(func() {
++		slots := make(chan struct{}, dnsProxyWorkers)
++		var buf [dnsProxyMaxUDPSize + 1]byte
++		for ctx.Err() == nil {
++			n, from, err := udp.ReadFrom(buf[:])
++			if err != nil {
++				return
++			}
++			if n > dnsProxyMaxUDPSize {
++				continue
++			}
++			select {
++			case slots <- struct{}{}:
++			default:
++				continue
++			}
++			bs := bytes.Clone(buf[:n])
++			wg.Go(func() {
++				defer func() { <-slots }()
++				reply, err := queryWithTimeout(bs, "udp", from.(*net.UDPAddr).AddrPort())
++				if err == nil {
++					_, _ = udp.WriteTo(reply, from)
++				}
++			})
++		}
++	})
++	wg.Go(func() {
++		slots := make(chan struct{}, dnsProxyWorkers)
++		for ctx.Err() == nil {
++			conn, err := tcp.Accept()
++			if err != nil {
++				return
++			}
++			select {
++			case slots <- struct{}{}:
++			default:
++				conn.Close()
++				continue
++			}
++			wg.Go(func() {
++				defer func() { <-slots }()
++				defer conn.Close()
++				closed := make(chan struct{})
++				stop := context.AfterFunc(ctx, func() {
++					conn.Close()
++					close(closed)
++				})
++				defer func() {
++					if !stop() {
++						<-closed
++					}
++				}()
++				serveDNSProxyTCP(conn, queryWithTimeout)
++			})
++		}
++	})
++
++	return &dnsProxy{addr: addr, close: sync.OnceFunc(func() {
++		cancel()
++		udp.Close()
++		tcp.Close()
++		wg.Wait()
++	})}, nil
++}
++
++func serveDNSProxyTCP(conn net.Conn, query func([]byte, string, netip.AddrPort) ([]byte, error)) {
++	from := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
++	var prefix [2]byte
++	for {
++		if err := conn.SetReadDeadline(time.Now().Add(dnsProxyTimeout)); err != nil {
++			return
++		}
++		if _, err := io.ReadFull(conn, prefix[:]); err != nil {
++			return
++		}
++		size := binary.BigEndian.Uint16(prefix[:])
++		if size == 0 {
++			return
++		}
++		bs := make([]byte, size)
++		if _, err := io.ReadFull(conn, bs); err != nil {
++			return
++		}
++		reply, err := query(bs, "tcp", from)
++		if err != nil || len(reply) == 0 || len(reply) > dnsProxyMaxTCPSize {
++			return
++		}
++		binary.BigEndian.PutUint16(prefix[:], uint16(len(reply)))
++		if err := conn.SetWriteDeadline(time.Now().Add(dnsProxyTimeout)); err != nil {
++			return
++		}
++		frame := net.Buffers{prefix[:], reply}
++		if _, err := frame.WriteTo(conn); err != nil {
++			return
++		}
++	}
++}
 diff --git a/feature/taildroid/ext.go b/feature/taildroid/ext.go
 new file mode 100644
-index 0000000..331fcab
 --- /dev/null
 +++ b/feature/taildroid/ext.go
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,163 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +// Package taildroid provides runtime integration for the TailDroid Android port.
@@ -37,6 +200,7 @@ index 0000000..331fcab
 +	"tailscale.com/ipn/localapi"
 +	"tailscale.com/net/dns"
 +	"tailscale.com/net/netmon"
++	"tailscale.com/syncs"
 +	"tailscale.com/tailcfg"
 +	"tailscale.com/types/logger"
 +)
@@ -56,6 +220,8 @@ index 0000000..331fcab
 +	netMon      *netmon.Monitor
 +	dnsMgr      *dns.Manager
 +	stopDNS     func()
++	dnsListen   syncs.AtomicValue[string]
++	dnsProxy    *dnsProxy
 +}
 +
 +func newExtension(logf logger.Logf, b ipnext.SafeBackend) (ipnext.Extension, error) {
@@ -91,6 +257,17 @@ index 0000000..331fcab
 +		}
 +		e.startDNSNetworkChanges(e.netMon.RegisterChangeCallback, dns.FlushAndroidDNSOnNetworkChange, recompile)
 +	}
++	if addr := os.Getenv("TAILDROID_DNS_LISTEN"); addr != "" && e.dnsMgr != nil {
++		ap, err := parseLoopbackListenAddr(addr)
++		if err != nil {
++			e.logf("ignoring TAILDROID_DNS_LISTEN: %v", err)
++		} else if p, err := startDNSProxy(ap, e.dnsMgr.Query); err != nil {
++			e.logf("starting loopback DNS forwarder: %v", err)
++		} else {
++			e.dnsProxy = p
++			e.dnsListen.Store(p.addr.String())
++		}
++	}
 +	h.Hooks().BackendStateChange.Add(func(state ipn.State) {
 +		if err := e.moduleProp.stateChanged(state); err != nil {
 +			e.logf("module status: %v", err)
@@ -105,6 +282,10 @@ index 0000000..331fcab
 +}
 +
 +func (e *extension) Shutdown() error {
++	if e.dnsProxy != nil {
++		e.dnsProxy.close()
++		e.dnsListen.Store("")
++	}
 +	if e.stopDNS != nil {
 +		e.stopDNS()
 +	}
@@ -166,18 +347,20 @@ index 0000000..331fcab
 +}
 diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
 new file mode 100644
-index 0000000..d4974e1
 --- /dev/null
 +++ b/feature/taildroid/ext_test.go
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,564 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
 +
 +import (
 +	"context"
++	"encoding/binary"
 +	"encoding/json"
 +	"errors"
++	"io"
++	"net"
 +	"net/http"
 +	"net/http/httptest"
 +	"net/netip"
@@ -216,6 +399,154 @@ index 0000000..d4974e1
 +type emptySystemBackend struct{ ipnext.SafeBackend }
 +
 +func (emptySystemBackend) Sys() *tsd.System { return new(tsd.System) }
++
++func TestParseLoopbackListenAddr(t *testing.T) {
++	for _, addr := range []string{"127.0.0.1:1053", "[::1]:1053"} {
++		t.Run(addr, func(t *testing.T) {
++			ap, err := parseLoopbackListenAddr(addr)
++			require.NoError(t, err)
++			assert.Equal(t, netip.MustParseAddrPort(addr), ap)
++		})
++	}
++	for _, addr := range []string{"0.0.0.0:1053", "192.168.1.1:1053", "127.0.0.1:0", "", "localhost:1053", "[::]:1053"} {
++		t.Run(addr, func(t *testing.T) {
++			_, err := parseLoopbackListenAddr(addr)
++			assert.Error(t, err)
++		})
++	}
++}
++
++const (
++	testDNSQuestion = "\x04test\x07example\x00\x00\x01\x00\x01"
++	testDNSQuery    = "\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + testDNSQuestion
++	testDNSReply    = "\x00\x01\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + testDNSQuestion +
++		"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x64\x40\x00\x01"
++)
++
++func testDNSFrame(bs []byte) []byte {
++	return append(binary.BigEndian.AppendUint16(nil, uint16(len(bs))), bs...)
++}
++
++func TestDNSProxyForwarding(t *testing.T) {
++	type request struct {
++		family string
++		from   netip.AddrPort
++		wire   string
++	}
++	seen := make(chan request, 8)
++	p, err := startDNSProxy(netip.MustParseAddrPort("127.0.0.1:0"),
++		func(_ context.Context, bs []byte, family string, from netip.AddrPort) ([]byte, error) {
++			seen <- request{family, from, string(bs)}
++			reply := []byte(testDNSReply)
++			reply[0] = bs[0]
++			return reply, nil
++		})
++	require.NoError(t, err)
++	t.Cleanup(p.close)
++	assert.NotZero(t, p.addr.Port())
++
++	t.Run("UDP", func(t *testing.T) {
++		conn, err := net.Dial("udp", p.addr.String())
++		require.NoError(t, err)
++		defer conn.Close()
++		require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
++
++		_, err = conn.Write([]byte(testDNSQuery))
++		require.NoError(t, err)
++		reply := make([]byte, dnsProxyMaxUDPSize)
++		n, err := conn.Read(reply)
++		require.NoError(t, err)
++		assert.Equal(t, testDNSReply, string(reply[:n]))
++		assert.Equal(t, request{"udp", conn.LocalAddr().(*net.UDPAddr).AddrPort(), testDNSQuery}, <-seen)
++	})
++
++	t.Run("TCP", func(t *testing.T) {
++		conn, err := net.DialTimeout("tcp", p.addr.String(), 5*time.Second)
++		require.NoError(t, err)
++		defer conn.Close()
++		require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
++
++		exchange := func(ids ...byte) {
++			t.Helper()
++			var queries []byte
++			for _, id := range ids {
++				bs := []byte(testDNSQuery)
++				bs[0] = id
++				queries = append(queries, testDNSFrame(bs)...)
++			}
++			_, err := conn.Write(queries)
++			require.NoError(t, err)
++			for _, id := range ids {
++				reply := make([]byte, len(testDNSReply)+2)
++				_, err := io.ReadFull(conn, reply)
++				require.NoError(t, err)
++				want := []byte(testDNSReply)
++				want[0] = id
++				assert.Equal(t, testDNSFrame(want), reply)
++				bs := []byte(testDNSQuery)
++				bs[0] = id
++				assert.Equal(t, request{"tcp", conn.LocalAddr().(*net.TCPAddr).AddrPort(), string(bs)}, <-seen)
++			}
++		}
++		exchange(1, 2) // Pipeline two requests before reading any replies.
++		exchange(3)    // Reuse the connection for another request.
++	})
++}
++
++func TestDNSProxyShutdown(t *testing.T) {
++	started := make(chan string, 2)
++	finished := make(chan error, 2)
++	p, err := startDNSProxy(netip.MustParseAddrPort("127.0.0.1:0"),
++		func(ctx context.Context, _ []byte, family string, _ netip.AddrPort) ([]byte, error) {
++			started <- family
++			<-ctx.Done()
++			finished <- ctx.Err()
++			return nil, ctx.Err()
++		})
++	require.NoError(t, err)
++	e := &extension{dnsProxy: p, moduleProp: moduleProp{path: filepath.Join(t.TempDir(), "module.prop")}}
++	e.dnsListen.Store(p.addr.String())
++	t.Cleanup(p.close)
++
++	for _, family := range []string{"udp", "tcp"} {
++		conn, err := net.DialTimeout(family, p.addr.String(), 5*time.Second)
++		require.NoError(t, err)
++		t.Cleanup(func() { conn.Close() })
++		require.NoError(t, conn.SetWriteDeadline(time.Now().Add(5*time.Second)))
++		bs := []byte(testDNSQuery)
++		if family == "tcp" {
++			bs = testDNSFrame(bs)
++		}
++		_, err = conn.Write(bs)
++		require.NoError(t, err)
++	}
++
++	var families []string
++	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++	defer cancel()
++	for range 2 {
++		select {
++		case family := <-started:
++			families = append(families, family)
++		case <-ctx.Done():
++			t.Fatal("queries did not reach the proxy")
++		}
++	}
++	assert.ElementsMatch(t, []string{"udp", "tcp"}, families)
++	require.NoError(t, e.Shutdown())
++	assert.Empty(t, e.dnsListen.Load())
++	require.Len(t, finished, 2, "shutdown must wait for both workers")
++	for range 2 {
++		assert.ErrorIs(t, <-finished, context.Canceled)
++	}
++
++	udp, err := net.ListenPacket("udp", p.addr.String())
++	require.NoError(t, err)
++	defer udp.Close()
++	tcp, err := net.Listen("tcp", p.addr.String())
++	require.NoError(t, err)
++	defer tcp.Close()
++}
 +
 +func TestModuleProp(t *testing.T) {
 +	dir := t.TempDir()
@@ -421,7 +752,7 @@ index 0000000..d4974e1
 +
 +	w := callLocalAPI(h, http.MethodGet, "runtime", "")
 +	require.Equal(t, http.StatusOK, w.Code)
-+	assert.JSONEq(t, `{"extensionVersion":1,"backendState":"NoState","tailscaleIPs":[],"directFileRoot":"","directFileModeActive":false}`, w.Body.String())
++	assert.JSONEq(t, `{"extensionVersion":1,"backendState":"NoState","tailscaleIPs":[],"dnsListen":"","directFileRoot":"","directFileModeActive":false}`, w.Body.String())
 +
 +	for _, tc := range []struct{ endpoint, method, allow string }{
 +		{"runtime", http.MethodHead, http.MethodGet},
@@ -585,10 +916,9 @@ index 0000000..d4974e1
 +}
 diff --git a/feature/taildroid/localapi.go b/feature/taildroid/localapi.go
 new file mode 100644
-index 0000000..9f7e4e5
 --- /dev/null
 +++ b/feature/taildroid/localapi.go
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,143 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -617,6 +947,7 @@ index 0000000..9f7e4e5
 +	ExtensionVersion int      `json:"extensionVersion"`
 +	BackendState     string   `json:"backendState"`
 +	TailscaleIPs     []string `json:"tailscaleIPs"`
++	DNSListen        string   `json:"dnsListen"`
 +	taildropMode
 +}
 +
@@ -629,6 +960,9 @@ index 0000000..9f7e4e5
 +		ExtensionVersion: 1,
 +		BackendState:     b.State().String(),
 +		TailscaleIPs:     []string{},
++	}
++	if e, ok := ipnlocal.GetExt[*extension](b); ok {
++		result.DNSListen = e.dnsListen.Load()
 +	}
 +	if self := b.NodeBackend().Self(); self.Valid() {
 +		for _, prefix := range self.Addresses().All() {
