@@ -26,7 +26,6 @@ import moe.kmou424.taildroid.ui.component.SemanticBanner
 import moe.kmou424.taildroid.ui.component.SemanticHero
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
-import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
@@ -38,12 +37,10 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -112,23 +109,6 @@ fun OverviewMiuix(
                         actions.exitNode,
                     )
                 }
-            }
-        }
-        item {
-            SmallTitle(stringResource(R.string.network_service))
-            MiuixSettingGroup {
-                ArrowPreference(
-                    stringResource(R.string.netcheck),
-                    summary = networkPath(state),
-                    startAction = { Icon(MiuixTaildroidIcons.Bolt, null) },
-                    onClick = actions.netcheck,
-                )
-                ArrowPreference(
-                    stringResource(R.string.runtime),
-                    summary = daemonSummary(state.runtime),
-                    startAction = { Icon(MiuixTaildroidIcons.Chip, null) },
-                    onClick = actions.runtime,
-                )
             }
         }
     }

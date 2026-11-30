@@ -1,12 +1,15 @@
 package moe.kmou424.taildroid.ui.screen.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.BuildConfig
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.ui.screen.overview.daemonSummary
 import moe.kmou424.taildroid.ui.screen.overview.exitNodeSummary
+import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelMode
+import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelUiState
 import moe.kmou424.taildroid.ui.theme.AppThemeSettings
 import moe.kmou424.taildroid.ui.theme.UiMode
 
@@ -16,6 +19,7 @@ enum class SettingsPage(
     Appearance(R.string.appearance),
     Accounts(R.string.accounts),
     ExitNode(R.string.exit_node),
+    SplitTunnel(R.string.split_tunnel),
     Subnets(R.string.subnet_routes),
     NetworkAccess(R.string.network_access),
     Runtime(R.string.runtime),
@@ -38,7 +42,13 @@ data class SettingsUiState(
             SettingsGroup(R.string.personalization, listOf(SettingsPage.Appearance)),
             SettingsGroup(
                 R.string.tailscale_section,
-                listOf(SettingsPage.Accounts, SettingsPage.ExitNode, SettingsPage.Subnets, SettingsPage.NetworkAccess),
+                listOf(
+                    SettingsPage.Accounts,
+                    SettingsPage.ExitNode,
+                    SettingsPage.SplitTunnel,
+                    SettingsPage.Subnets,
+                    SettingsPage.NetworkAccess,
+                ),
             ),
             SettingsGroup(R.string.service_diagnostics, listOf(SettingsPage.Runtime, SettingsPage.Netcheck, SettingsPage.Logs)),
             SettingsGroup(R.string.about_section, listOf(SettingsPage.About)),
@@ -54,6 +64,7 @@ data class SettingsUiState(
                     stringResource(appearance.language.label),
                 )
             SettingsPage.ExitNode -> exitNodeSummary(runtime)
+            SettingsPage.SplitTunnel -> splitTunnelSummary()
             SettingsPage.Subnets ->
                 runtime.preferences?.let { preferences ->
                     stringResource(
@@ -69,6 +80,18 @@ data class SettingsUiState(
             SettingsPage.About -> "v${BuildConfig.VERSION_NAME}"
             else -> null
         }
+
+    @Composable
+    private fun splitTunnelSummary(): String {
+        val split = SplitTunnelUiState(runtime)
+        if (split.unsupported) return stringResource(R.string.unsupported)
+        val count = split.selected.size
+        return when (split.mode) {
+            SplitTunnelMode.Off -> stringResource(R.string.split_tunnel_off)
+            SplitTunnelMode.Exclude -> pluralStringResource(R.plurals.split_tunnel_summary_exclude, count, count)
+            SplitTunnelMode.Include -> pluralStringResource(R.plurals.split_tunnel_summary_include, count, count)
+        }
+    }
 }
 
 data class SettingsActions(

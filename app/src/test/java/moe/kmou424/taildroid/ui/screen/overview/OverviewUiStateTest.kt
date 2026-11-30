@@ -69,7 +69,6 @@ class OverviewUiStateTest {
                 appearance = {},
                 peers = {},
                 exitNode = {},
-                netcheck = {},
                 copy = {},
                 open = { events.add(it) },
             )

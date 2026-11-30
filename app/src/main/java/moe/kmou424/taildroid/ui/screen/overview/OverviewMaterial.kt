@@ -1,7 +1,6 @@
 package moe.kmou424.taildroid.ui.screen.overview
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -19,7 +18,6 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
@@ -128,36 +126,6 @@ fun OverviewMaterial(
                             exitNodeSummary(state.runtime),
                             actions.exitNode,
                         )
-                }
-            }
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.network_service),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                SegmentedList(2) { index ->
-                    if (index == 0) {
-                        SummaryMaterial(
-                            index,
-                            2,
-                            Icons.Rounded.Bolt,
-                            stringResource(R.string.netcheck),
-                            networkPath(state),
-                            actions.netcheck,
-                        )
-                    } else {
-                        SummaryMaterial(
-                            index,
-                            2,
-                            Icons.Rounded.Memory,
-                            stringResource(R.string.runtime),
-                            daemonSummary(state.runtime),
-                            actions.runtime,
-                        )
-                    }
                 }
             }
         }

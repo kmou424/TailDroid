@@ -78,7 +78,6 @@
     <string name="idle">Idle</string>
     <string name="offline">Offline</string>
     <string name="derp_label">DERP %1$s</string>
-    <string name="derp_latency">Region %1$d · %2$s</string>
     <string name="latency_ms">%1$.1f ms</string>
     <string name="online_peers">Online peers</string>
     <string name="online_ratio">%1$d / %2$d</string>
@@ -213,9 +212,44 @@
     <string name="network_access">Network &amp; Access</string>
     <string name="dns_access">DNS &amp; Access</string>
     <string name="control_server_section">Control Server</string>
-    <string name="network_service">Network &amp; Service</string>
     <string name="tailscale_ip">Tailscale IP</string>
     <string name="session_standby">Session &amp; Standby</string>
+    <string name="device_capabilities">Device Capabilities</string>
+    <string name="split_tunnel_uid">UID Split Tunnel</string>
+    <string name="capability_hot_reload">Live Hot-Reload</string>
+    <string name="capability_ipv6">Global IPv6</string>
+    <string name="capability_keepalive">Hardware SocketKeepalive</string>
+    <string name="capability_ready">Ready</string>
+    <string name="capability_active">Active</string>
+    <string name="capability_slots">Wi-Fi %1$d · Cellular %2$d</string>
+    <string name="unsupported">Unsupported</string>
+    <string name="split_tunnel">Split Tunneling</string>
+    <string name="split_tunnel_off">Off</string>
+    <string name="split_tunnel_exclude">Exclude</string>
+    <string name="split_tunnel_include">Include Only</string>
+    <plurals name="split_tunnel_summary_exclude">
+        <item quantity="one">Excluding %d app</item>
+        <item quantity="other">Excluding %d apps</item>
+    </plurals>
+    <plurals name="split_tunnel_summary_include">
+        <item quantity="one">Only %d app</item>
+        <item quantity="other">Only %d apps</item>
+    </plurals>
+    <string name="split_tunnel_scope">Split tunneling applies only to Exit Node traffic. All apps keep Tailnet (100.x) and MagicDNS access. Changes take effect without restarting tailscaled.</string>
+    <string name="split_tunnel_unsupported">This kernel or ip tool does not support uidrange policy rules. Split tunneling is unavailable.</string>
+    <string name="split_tunnel_module_unavailable">The TailDroid module is unavailable. Connect to the module to change split tunneling.</string>
+    <string name="split_tunnel_search">Search app name or package</string>
+    <string name="split_tunnel_system">System apps</string>
+    <plurals name="split_tunnel_selected">
+        <item quantity="one">%d app selected</item>
+        <item quantity="other">%d apps selected</item>
+    </plurals>
+    <string name="split_tunnel_package_uid">%1$s · UID %2$d</string>
+    <string name="split_tunnel_no_apps">No matching apps</string>
+    <string name="split_tunnel_apps_unavailable">Could not load installed apps</string>
+    <string name="taildrop_received_channel">Taildrop arrivals</string>
+    <string name="taildrop_received_title">Taildrop received %1$s</string>
+    <string name="taildrop_saved_to">Saved to %1$s</string>
     <string name="module_behavior">Module Behavior</string>
     <string name="environment_readiness">Environment Readiness</string>
     <string name="environment_readiness_hint">Check underlying prerequisites for troubleshooting.</string>

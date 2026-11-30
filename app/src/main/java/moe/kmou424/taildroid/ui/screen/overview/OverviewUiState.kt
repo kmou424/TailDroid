@@ -151,7 +151,6 @@ data class OverviewActions(
     val appearance: () -> Unit,
     val peers: () -> Unit,
     val exitNode: () -> Unit,
-    val netcheck: () -> Unit,
     val copy: (String) -> Unit,
     val open: (String) -> Unit,
 )

@@ -78,7 +78,6 @@
     <string name="idle">空闲</string>
     <string name="offline">离线</string>
     <string name="derp_label">DERP %1$s</string>
-    <string name="derp_latency">区域 %1$d · %2$s</string>
     <string name="latency_ms">%1$.1f 毫秒</string>
     <string name="online_peers">在线节点</string>
     <string name="online_ratio">%1$d / %2$d</string>
@@ -213,9 +212,44 @@
     <string name="network_access">DNS 与访问控制</string>
     <string name="dns_access">DNS 与访问</string>
     <string name="control_server_section">控制服务器</string>
-    <string name="network_service">服务与网络</string>
     <string name="tailscale_ip">Tailscale 地址</string>
     <string name="session_standby">会话与待机</string>
+    <string name="device_capabilities">设备能力</string>
+    <string name="split_tunnel_uid">UID 分应用路由</string>
+    <string name="capability_hot_reload">实时热同步</string>
+    <string name="capability_ipv6">公网 IPv6</string>
+    <string name="capability_keepalive">硬件 SocketKeepalive 卸载</string>
+    <string name="capability_ready">已就绪</string>
+    <string name="capability_active">已启用</string>
+    <string name="capability_slots">Wi-Fi %1$d 槽 · 蜂窝 %2$d 槽</string>
+    <string name="unsupported">不支持</string>
+    <string name="split_tunnel">分应用代理</string>
+    <string name="split_tunnel_off">关闭</string>
+    <string name="split_tunnel_exclude">排除所选</string>
+    <string name="split_tunnel_include">仅限所选</string>
+    <plurals name="split_tunnel_summary_exclude">
+        <item quantity="one">排除 %d 个应用</item>
+        <item quantity="other">排除 %d 个应用</item>
+    </plurals>
+    <plurals name="split_tunnel_summary_include">
+        <item quantity="one">仅限 %d 个应用</item>
+        <item quantity="other">仅限 %d 个应用</item>
+    </plurals>
+    <string name="split_tunnel_scope">分应用代理仅影响出口节点流量。所有应用仍可访问 Tailnet（100.x）和 MagicDNS。修改立即生效，无需重启 tailscaled。</string>
+    <string name="split_tunnel_unsupported">当前内核或 ip 工具不支持 uidrange 策略路由，无法使用分应用代理。</string>
+    <string name="split_tunnel_module_unavailable">TailDroid 模块不可用。连接模块后才能修改分应用代理。</string>
+    <string name="split_tunnel_search">搜索应用名称或包名</string>
+    <string name="split_tunnel_system">显示系统应用</string>
+    <plurals name="split_tunnel_selected">
+        <item quantity="one">已选 %d 个应用</item>
+        <item quantity="other">已选 %d 个应用</item>
+    </plurals>
+    <string name="split_tunnel_package_uid">%1$s · UID %2$d</string>
+    <string name="split_tunnel_no_apps">没有匹配的应用</string>
+    <string name="split_tunnel_apps_unavailable">无法加载已安装的应用</string>
+    <string name="taildrop_received_channel">Taildrop 文件接收</string>
+    <string name="taildrop_received_title">Taildrop 已收到 %1$s</string>
+    <string name="taildrop_saved_to">已保存到 %1$s</string>
     <string name="module_behavior">模块行为</string>
     <string name="environment_readiness">运行环境检查</string>
     <string name="environment_readiness_hint">按需查看底层依赖状态以进行排障。</string>

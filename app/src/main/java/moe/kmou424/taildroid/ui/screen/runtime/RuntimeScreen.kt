@@ -14,6 +14,7 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
+import moe.kmou424.taildroid.ui.UiText
 import moe.kmou424.taildroid.ui.component.SettingEntry
 import moe.kmou424.taildroid.ui.component.SettingSection
 import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
@@ -54,6 +55,39 @@ data class RuntimeUiState(
     internal val canInstallModule get() = runtime.installable && runtime.health in setOf(ModuleHealth.Missing, ModuleHealth.Mismatch)
     internal val installLabel get() = if (runtime.health == ModuleHealth.Mismatch) R.string.update_module else R.string.install_module
     internal val canManageDaemon get() = available && !runtime.busy && !runtime.refreshing
+
+    internal val capabilityRows: List<CapabilityRow>
+        get() {
+            val caps = runtime.module?.capabilities
+            val split =
+                when {
+                    caps == null -> R.string.unavailable
+                    !caps.uidSplitTunnel -> R.string.unsupported
+                    runtime.module.splitTunnelActive -> R.string.capability_active
+                    else -> R.string.capability_ready
+                }
+            val offload = caps?.socketKeepaliveOffload
+            return listOf(
+                CapabilityRow(R.string.kernel_tun, text("/dev/net/tun"), readiness(caps?.kernelTun)),
+                CapabilityRow(R.string.doctor_wireguard, text("CONFIG_WIREGUARD"), readiness(caps?.kernelWireGuard)),
+                CapabilityRow(R.string.split_tunnel_uid, text("ip rule uidrange · pref 18000"), split),
+                CapabilityRow(
+                    R.string.capability_hot_reload,
+                    text("/localapi/v0/taildroid"),
+                    if (caps?.liveHotReload == true) R.string.capability_active else R.string.unavailable,
+                ),
+                CapabilityRow(
+                    R.string.capability_ipv6,
+                    text("2000::/3"),
+                    if (caps?.ipv6Global == false) R.string.none else readiness(caps?.ipv6Global),
+                ),
+                CapabilityRow(
+                    R.string.capability_keepalive,
+                    offload?.let { text(R.string.capability_slots, it.wifiSlots, it.cellularSlots) },
+                    readiness(offload?.let { it.wifiSlots > 0 || it.cellularSlots > 0 }),
+                ),
+            )
+        }
 
     @Composable
     internal fun daemonSubtitle(): String {
@@ -144,6 +178,22 @@ data class RuntimeUiState(
         if (retainInstallRequest(requestedHealth) != null && !runtime.busy) install()
     }
 }
+
+internal data class CapabilityRow(
+    val title: Int,
+    val detail: UiText?,
+    val status: Int,
+) {
+    val tone: StatusTone
+        get() =
+            when (status) {
+                R.string.capability_active, R.string.capability_ready -> StatusTone.POSITIVE
+                R.string.unsupported -> StatusTone.WARNING
+                else -> StatusTone.NEUTRAL
+            }
+}
+
+private fun readiness(ready: Boolean?) = if (ready == true) R.string.capability_ready else R.string.unavailable
 
 data class RuntimeActions(
     val back: () -> Unit,

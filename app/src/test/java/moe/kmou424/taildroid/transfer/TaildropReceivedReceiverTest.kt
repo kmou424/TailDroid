@@ -1,0 +1,62 @@
+package moe.kmou424.taildroid.transfer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+
+class TaildropReceivedReceiverTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun acceptsOrdinaryFileAndNormalizesSdcardAlias() {
+        val storage = temporary.newFolder("storage").canonicalFile
+        val file = File(storage, "Download/Taildrop/photo 01.jpg")
+        check(requireNotNull(file.parentFile).mkdirs())
+        file.writeText("photo")
+
+        assertEquals(file, validateTaildropPath(file.path, storage.path))
+        assertEquals(file, validateTaildropPath("/sdcard/Download/Taildrop/photo 01.jpg", storage.path))
+    }
+
+    @Test
+    fun rejectsIncompleteFilesAndNonFiles() {
+        val storage = temporary.newFolder("storage").canonicalFile
+        for (name in listOf(".partial", ".deleted", "file.jpg.partial", "file.jpg.deleted")) {
+            val file = File(storage, name).apply { writeText("unfinished") }
+            assertNull(file.path, validateTaildropPath(file.path, storage.path))
+        }
+        File(storage, "directory").mkdir()
+        for (name in listOf("", ".", "..", "directory", "missing", "invalid\u0000name")) {
+            assertNull(name, validateTaildropPath("${storage.path}/$name", storage.path))
+        }
+    }
+
+    @Test
+    fun rejectsSymlinksTraversalAndPathsOutsideSharedStorage() {
+        val storage = temporary.newFolder("storage").canonicalFile
+        val subdirectory = File(storage, "subdirectory").apply { mkdir() }
+        val file = File(subdirectory, "received.txt").apply { writeText("received") }
+        val outside = temporary.newFolder("storage-elsewhere").canonicalFile
+        val outsideFile = File(outside, file.name).apply { writeText("outside") }
+        val directLink = Files.createSymbolicLink(File(storage, "link.txt").toPath(), file.toPath())
+        val insideLink = Files.createSymbolicLink(File(storage, "inside").toPath(), subdirectory.toPath())
+        val outsideLink = Files.createSymbolicLink(File(storage, "outside").toPath(), outside.toPath())
+        val rejected =
+            listOf(
+                directLink.toString(),
+                "$insideLink/${file.name}",
+                "$outsideLink/${file.name}",
+                "${subdirectory.path}/../subdirectory/${file.name}",
+                "${file.path}/",
+                outsideFile.path,
+                "subdirectory/${file.name}",
+            )
+        for (path in rejected) {
+            assertNull(path, validateTaildropPath(path, storage.path))
+        }
+    }
+}

@@ -4,11 +4,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Rule
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Nightlight
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +33,7 @@ import moe.kmou424.taildroid.ui.component.material.MaterialOverflowMenu
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
+import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import moe.kmou424.taildroid.ui.theme.UiMode
@@ -136,7 +142,37 @@ fun RuntimeMaterial(
                 }
             }
         }
+        item {
+            val rows = state.capabilityRows
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.device_capabilities),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                SegmentedList(rows.size) { index ->
+                    val row = rows[index]
+                    ExpressiveRow(
+                        index,
+                        rows.size,
+                        leading = { Icon(row.materialIcon(), null) },
+                        supporting = row.detail?.let { { Text(it.resolve(), fontFamily = FontFamily.Monospace) } },
+                        trailing = { StatusTagMaterial(stringResource(row.status), row.tone) },
+                    ) { Text(stringResource(row.title)) }
+                }
+            }
+        }
         item { ExpressiveSettingsGroup(state.behavior(actions)) }
         item { ExpressiveSettingsGroup(state.environment(actions)) }
     }
 }
+
+private fun CapabilityRow.materialIcon() =
+    when (title) {
+        R.string.kernel_tun -> Icons.Rounded.Memory
+        R.string.doctor_wireguard -> Icons.Rounded.DeveloperBoard
+        R.string.split_tunnel_uid -> Icons.AutoMirrored.Rounded.Rule
+        R.string.capability_hot_reload -> Icons.Rounded.Bolt
+        R.string.capability_ipv6 -> Icons.Rounded.Public
+        else -> Icons.Rounded.Sensors
+    }

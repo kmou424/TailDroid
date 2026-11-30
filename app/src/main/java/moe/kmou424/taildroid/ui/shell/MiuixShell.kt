@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.ui.shell
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +55,8 @@ private data class MiuixRoute(
 internal fun MiuixShell(
     appearance: AppThemeSettings,
     navigation: ShellState,
+    resetRequest: Int?,
+    onHomeReset: () -> Unit,
     tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit,
     destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit,
 ) {
@@ -67,6 +70,18 @@ internal fun MiuixShell(
         LaunchedEffect(pager, navigation) { snapshotFlow { pager.currentPage }.collect { navigation.tab = it } }
         val scope = rememberCoroutineScope()
         val select: (Int) -> Unit = { scope.launch { pager.animateScrollToPage(it) } }
+        LaunchedEffect(resetRequest) {
+            if (resetRequest != null) {
+                controller.popUntil { (it as MiuixRoute).route() == Route.Home }
+                navigation.restore(listOf(Route.Home))
+                navigation.tab = Tab.Overview.ordinal
+                pager.requestScrollToPage(Tab.Overview.ordinal)
+                onHomeReset()
+            }
+        }
+        BackHandler(enabled = controller.backStack.size == 1 && pager.currentPage != Tab.Overview.ordinal) {
+            select(Tab.Overview.ordinal)
+        }
         val push: (Route) -> Unit = {
             val key = MiuixRoute(it)
             if (controller.backStack.lastOrNull() != key) controller.push(key)

@@ -42,6 +42,8 @@ import moe.kmou424.taildroid.ui.theme.MaterialTaildroidTheme
 internal fun MaterialShell(
     appearance: AppThemeSettings,
     navigation: ShellState,
+    resetRequest: Int?,
+    onHomeReset: () -> Unit,
     tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit,
     destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit,
 ) {
@@ -54,13 +56,25 @@ internal fun MaterialShell(
         LaunchedEffect(pager, navigation) { snapshotFlow { pager.currentPage }.collect { navigation.tab = it } }
         val scope = rememberCoroutineScope()
         val select: (Int) -> Unit = { scope.launch { pager.animateScrollToPage(it) } }
+        LaunchedEffect(resetRequest) {
+            if (resetRequest != null) {
+                navigation.stack.drop(1).forEach { routeStates.removeState(it.stateKey) }
+                navigation.restore(listOf(Route.Home))
+                navigation.tab = Tab.Overview.ordinal
+                pager.requestScrollToPage(Tab.Overview.ordinal)
+                onHomeReset()
+            }
+        }
+        BackHandler(enabled = navigation.stack.size == 1 && pager.currentPage != Tab.Overview.ordinal) {
+            select(Tab.Overview.ordinal)
+        }
         AnimatedContent(
             targetState = route,
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
             transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
             label = "Destination",
         ) { current ->
-            val stateKey = "${current.kind.name}:${current.value}"
+            val stateKey = current.stateKey
             DisposableEffect(stateKey) {
                 onDispose { if (current !in navigation.stack) routeStates.removeState(stateKey) }
             }
@@ -110,3 +124,5 @@ internal fun MaterialShell(
         }
     }
 }
+
+private val Route.stateKey get() = "${kind.name}:$value"

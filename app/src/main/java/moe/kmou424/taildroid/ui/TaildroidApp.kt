@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -71,6 +72,9 @@ import moe.kmou424.taildroid.ui.screen.settings.SettingsActions
 import moe.kmou424.taildroid.ui.screen.settings.SettingsPage
 import moe.kmou424.taildroid.ui.screen.settings.SettingsScreen
 import moe.kmou424.taildroid.ui.screen.settings.SettingsUiState
+import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelActions
+import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelScreen
+import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelUiState
 import moe.kmou424.taildroid.ui.screen.subnets.SubnetsActions
 import moe.kmou424.taildroid.ui.screen.subnets.SubnetsScreen
 import moe.kmou424.taildroid.ui.screen.subnets.SubnetsUiState
@@ -89,9 +93,12 @@ import moe.kmou424.taildroid.ui.theme.UiMode
 fun TaildroidApp(
     appearance: AppThemeSettings,
     model: TaildroidViewModel,
+    homeReset: Int,
     setLanguage: (AppLanguage) -> Unit,
 ) {
     val navigation = rememberShellState()
+    var appliedHomeReset by rememberSaveable { mutableIntStateOf(0) }
+    val resetRequest = homeReset.takeUnless { it == appliedHomeReset }
     val context = LocalContext.current
     val state by model.runtime.collectAsStateWithLifecycle()
     var chosenFiles by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -134,7 +141,6 @@ fun TaildroidApp(
                         { page(SettingsPage.Appearance) },
                         { select(Tab.Peers.ordinal) },
                         { page(SettingsPage.ExitNode) },
-                        { page(SettingsPage.Netcheck) },
                         context::copyText,
                         context::openWeb,
                     ),
@@ -230,9 +236,10 @@ fun TaildroidApp(
         }
     }
     key(appearance.uiMode) {
+        val onHomeReset = { appliedHomeReset = homeReset }
         when (appearance.uiMode) {
-            UiMode.Miuix -> MiuixShell(appearance, navigation, tabs, destination)
-            UiMode.Material -> MaterialShell(appearance, navigation, tabs, destination)
+            UiMode.Miuix -> MiuixShell(appearance, navigation, resetRequest, onHomeReset, tabs, destination)
+            UiMode.Material -> MaterialShell(appearance, navigation, resetRequest, onHomeReset, tabs, destination)
         }
     }
 }
@@ -254,6 +261,7 @@ private fun SettingsDestination(
         when (page) {
             SettingsPage.Accounts -> if (socket) model.accounts()
             SettingsPage.ExitNode, SettingsPage.Subnets, SettingsPage.NetworkAccess -> if (socket) model.fetchPreferences()
+            SettingsPage.SplitTunnel -> if (module) model.loadInstalledApps()
             SettingsPage.Netcheck -> if (socket) model.netcheck()
             SettingsPage.Logs -> if (module) model.logs(LogSource.Daemon)
             else -> Unit
@@ -292,6 +300,11 @@ private fun SettingsDestination(
                     busy = state.busy,
                 ),
                 ExitNodeActions(back, model::setOptions),
+            )
+        SettingsPage.SplitTunnel ->
+            SplitTunnelScreen(
+                SplitTunnelUiState(state),
+                SplitTunnelActions(back, model::setSplitTunnelMode, model::setSplitTunnelPackage),
             )
         SettingsPage.Subnets -> SubnetsScreen(SubnetsUiState(state.preferences, state.busy), SubnetsActions(back, model::setOptions))
         SettingsPage.Netcheck -> NetcheckScreen(NetcheckUiState(state.netcheck, state.busy, socket), NetcheckActions(back, model::netcheck))

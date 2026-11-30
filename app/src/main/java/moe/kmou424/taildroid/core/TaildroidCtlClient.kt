@@ -14,6 +14,8 @@ data class ModuleConfig(
     @SerialName("VERBOSE") val verbose: String = "0",
     @SerialName("EXTRA_DAEMON_FLAGS") val extraDaemonFlags: String = "",
     @SerialName("WAKE_MODE") val wakeMode: String = "off",
+    @SerialName("APP_SPLIT_MODE") val appSplitMode: String = "off",
+    @SerialName("APP_SPLIT_PACKAGES") val appSplitPackages: String = "",
 )
 
 @Serializable
@@ -24,6 +26,22 @@ enum class ConfigSwitch {
     @SerialName("false")
     Off,
 }
+
+@Serializable
+data class SocketKeepaliveOffload(
+    val wifiSlots: Int = 0,
+    val cellularSlots: Int = 0,
+)
+
+@Serializable
+data class DeviceCapabilities(
+    val kernelTun: Boolean = false,
+    val kernelWireGuard: Boolean = false,
+    val uidSplitTunnel: Boolean = false,
+    val liveHotReload: Boolean = false,
+    val ipv6Global: Boolean = false,
+    val socketKeepaliveOffload: SocketKeepaliveOffload? = null,
+)
 
 @Serializable
 data class ModuleStatus(
@@ -37,6 +55,8 @@ data class ModuleStatus(
     val wakeMode: String,
     val config: ModuleConfig,
     val taildropAutoReceiveRunning: Boolean = false,
+    val splitTunnelActive: Boolean = false,
+    val capabilities: DeviceCapabilities? = null,
 )
 
 @Serializable
@@ -59,7 +79,19 @@ enum class LogSource(
     Service("service"),
 }
 
-enum class ConfigKey { AUTO_START, TUN_MODE, TUN_NAME, PORT, TAILDROP_DIR, TAILDROP_AUTO_RECEIVE, VERBOSE, EXTRA_DAEMON_FLAGS, WAKE_MODE }
+enum class ConfigKey {
+    AUTO_START,
+    TUN_MODE,
+    TUN_NAME,
+    PORT,
+    TAILDROP_DIR,
+    TAILDROP_AUTO_RECEIVE,
+    VERBOSE,
+    EXTRA_DAEMON_FLAGS,
+    WAKE_MODE,
+    APP_SPLIT_MODE,
+    APP_SPLIT_PACKAGES,
+}
 
 object TaildroidCtlParser {
     fun status(payload: String): ModuleStatus = WireJson.decodeFromString(payload)

@@ -41,6 +41,7 @@ private fun SettingsPage.miuixIcon() =
         SettingsPage.Appearance -> MiuixTaildroidIcons.Palette
         SettingsPage.Accounts -> MiuixTaildroidIcons.AccountCircle
         SettingsPage.ExitNode -> MiuixTaildroidIcons.Globe
+        SettingsPage.SplitTunnel -> MiuixTaildroidIcons.MeshNodes
         SettingsPage.Subnets -> MiuixTaildroidIcons.Route
         SettingsPage.NetworkAccess -> MiuixTaildroidIcons.Shield
         SettingsPage.Runtime -> MiuixTaildroidIcons.Chip

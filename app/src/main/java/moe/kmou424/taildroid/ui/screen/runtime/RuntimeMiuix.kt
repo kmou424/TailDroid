@@ -17,6 +17,7 @@ import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingsGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
+import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import moe.kmou424.taildroid.ui.theme.UiMode
@@ -119,7 +120,30 @@ fun RuntimeMiuix(
                 )
             }
         }
+        item {
+            SmallTitle(stringResource(R.string.device_capabilities))
+            MiuixSettingGroup {
+                state.capabilityRows.forEach { row ->
+                    BasicComponent(
+                        title = stringResource(row.title),
+                        summary = row.detail?.resolve(),
+                        startAction = { Icon(row.miuixIcon(), null) },
+                        endActions = { StatusTagMiuix(stringResource(row.status), row.tone) },
+                    )
+                }
+            }
+        }
         item { MiuixSettingsGroup(state.behavior(actions)) }
         item { MiuixSettingsGroup(state.environment(actions)) }
     }
 }
+
+private fun CapabilityRow.miuixIcon() =
+    when (title) {
+        R.string.kernel_tun -> MiuixTaildroidIcons.Chip
+        R.string.doctor_wireguard -> MiuixTaildroidIcons.Shield
+        R.string.split_tunnel_uid -> MiuixTaildroidIcons.MeshNodes
+        R.string.capability_hot_reload -> MiuixTaildroidIcons.Bolt
+        R.string.capability_ipv6 -> MiuixTaildroidIcons.Globe
+        else -> MiuixTaildroidIcons.Standby
+    }

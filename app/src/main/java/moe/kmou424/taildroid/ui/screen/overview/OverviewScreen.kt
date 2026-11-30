@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
-import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.LocalUiMode
 import moe.kmou424.taildroid.ui.theme.UiMode
 
@@ -16,18 +15,6 @@ fun OverviewScreen(
     when (LocalUiMode.current) {
         UiMode.Miuix -> OverviewMiuix(state, actions)
         UiMode.Material -> OverviewMaterial(state, actions)
-    }
-}
-
-@Composable
-internal fun networkPath(state: OverviewUiState): String {
-    val netcheck = state.runtime.netcheck
-    val region = netcheck?.preferredDerp?.takeIf { it != 0 }
-    val latency = region?.let { netcheck.regionLatency?.get(it) }
-    return if (region != null && latency != null) {
-        stringResource(R.string.derp_latency, region, stringResource(R.string.latency_ms, latency / 1e6))
-    } else {
-        state.self?.relay?.takeIf(String::isNotBlank) ?: state.path.label.resolve()
     }
 }
 

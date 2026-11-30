@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Rule
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.ManageAccounts
@@ -60,6 +61,7 @@ private fun SettingsPage.materialIcon() =
         SettingsPage.Appearance -> Icons.Rounded.Palette
         SettingsPage.Accounts -> Icons.Rounded.ManageAccounts
         SettingsPage.ExitNode -> Icons.Rounded.Public
+        SettingsPage.SplitTunnel -> Icons.AutoMirrored.Rounded.Rule
         SettingsPage.Subnets -> Icons.Rounded.Route
         SettingsPage.NetworkAccess -> Icons.Rounded.Shield
         SettingsPage.Runtime -> Icons.Rounded.Memory

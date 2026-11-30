@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -81,6 +82,18 @@ fun SegmentedList(
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+internal fun LazyListScope.segmentedList(
+    count: Int,
+    key: (Int) -> String,
+    content: @Composable (Int) -> Unit,
+) {
+    items(count, key = key) { index ->
+        val gap = if (index < count - 1) ListItemDefaults.SegmentedGap else 0.dp
+        Box(Modifier.padding(bottom = gap)) { content(index) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveRow(
     index: Int,
@@ -121,7 +134,7 @@ fun ExpressiveRow(
 @Composable
 fun ExpressiveSwitch(
     checked: Boolean,
-    change: (Boolean) -> Unit,
+    change: ((Boolean) -> Unit)?,
     enabled: Boolean = true,
 ) {
     Switch(
@@ -201,6 +214,7 @@ fun ExpressiveMenuRow(
 fun ExpressiveSegments(
     options: List<String>,
     selected: Int,
+    enabled: Boolean = true,
     select: (Int) -> Unit,
 ) {
     Row(
@@ -211,6 +225,7 @@ fun ExpressiveSegments(
             ToggleButton(
                 checked = index == selected,
                 onCheckedChange = { select(index) },
+                enabled = enabled,
                 modifier = Modifier.weight(1f),
                 contentPadding =
                     androidx.compose.foundation.layout

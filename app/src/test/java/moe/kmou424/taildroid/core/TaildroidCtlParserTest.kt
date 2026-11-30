@@ -31,15 +31,20 @@ class TaildroidCtlParserTest {
                 """
                 {"moduleVersion":"1.2.3","moduleVersionCode":45,"daemonRunning":true,"daemonPid":12345,
                  "daemonWanted":"running","socketReady":true,"taildropAutoReceiveRunning":true,"tailscaleVersion":"1.104.7","wakeMode":"off",
+                 "splitTunnelActive":true,"capabilities":{"kernelTun":true,"kernelWireGuard":true,"uidSplitTunnel":true,
+                 "liveHotReload":true,"ipv6Global":true,"socketKeepaliveOffload":{"wifiSlots":3,"cellularSlots":1}},
                  "config":{"AUTO_START":"false","TUN_MODE":"userspace","TUN_NAME":"tail0","PORT":"0",
                  "TAILDROP_DIR":"/sdcard/My \"Files\"","TAILDROP_AUTO_RECEIVE":"false","VERBOSE":"2",
-                 "EXTRA_DAEMON_FLAGS":"--no-logs-no-support","WAKE_MODE":"off"},
+                 "EXTRA_DAEMON_FLAGS":"--no-logs-no-support","WAKE_MODE":"off",
+                 "APP_SPLIT_MODE":"exclude","APP_SPLIT_PACKAGES":"com.example.app,org.example.other"},
                  "unknownFutureField":true}
                 """.trimIndent(),
             )
         assertTrue(status.daemonRunning)
         assertTrue(status.socketReady)
         assertTrue(status.taildropAutoReceiveRunning)
+        assertTrue(status.splitTunnelActive)
+        assertEquals(DeviceCapabilities(true, true, true, true, true, SocketKeepaliveOffload(3, 1)), status.capabilities)
         assertEquals(12345, status.daemonPid)
         assertEquals("1.104.7", status.tailscaleVersion)
         assertEquals(
@@ -52,13 +57,15 @@ class TaildroidCtlParserTest {
                 ConfigSwitch.Off,
                 "2",
                 "--no-logs-no-support",
+                appSplitMode = "exclude",
+                appSplitPackages = "com.example.app,org.example.other",
             ),
             status.config,
         )
     }
 
     @Test
-    fun legacyModuleStatusReportsAutoReceiveAsUnsupported() {
+    fun legacyModuleStatusDefaultsNewFields() {
         val legacy =
             wireFixture("module-stopped")
                 .lineSequence()
@@ -67,6 +74,21 @@ class TaildroidCtlParserTest {
         val parsed = TaildroidCtlParser.status(legacy)
         assertFalse(parsed.taildropAutoReceiveRunning)
         assertNull(parsed.config.taildropAutoReceive)
+        assertFalse(parsed.splitTunnelActive)
+        assertNull(parsed.capabilities)
+        assertEquals("off", parsed.config.appSplitMode)
+        assertEquals("", parsed.config.appSplitPackages)
+    }
+
+    @Test
+    fun partialCapabilityReportDefaultsUnsetProbesAndAcceptsNullOffload() {
+        val payload =
+            wireFixture("module-stopped").replaceFirst(
+                "\"config\":",
+                "\"capabilities\":{\"kernelTun\":true,\"socketKeepaliveOffload\":null}, \"config\":",
+            )
+        val parsed = TaildroidCtlParser.status(payload)
+        assertEquals(DeviceCapabilities(kernelTun = true), parsed.capabilities)
     }
 
     @Test

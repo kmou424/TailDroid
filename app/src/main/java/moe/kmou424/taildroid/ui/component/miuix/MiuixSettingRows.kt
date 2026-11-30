@@ -10,8 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
@@ -34,8 +36,12 @@ fun MiuixCircleIcon(
 }
 
 @Composable
-fun MiuixSettingGroup(content: @Composable () -> Unit) {
-    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) { content() }
+fun MiuixSettingGroup(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = CardDefaults.CornerRadius,
+    content: @Composable () -> Unit,
+) {
+    Card(modifier.fillMaxWidth(), cornerRadius = cornerRadius, insideMargin = PaddingValues(0.dp)) { content() }
 }
 
 @Composable

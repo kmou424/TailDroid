@@ -1,11 +1,13 @@
 package moe.kmou424.taildroid
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import moe.kmou424.taildroid.core.Account
 import moe.kmou424.taildroid.core.CommandFailure
 import moe.kmou424.taildroid.core.ConfigKey
@@ -39,6 +42,11 @@ import moe.kmou424.taildroid.core.TailscaleStatus
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.transfer.ReceivedFiles
 import moe.kmou424.taildroid.transfer.TaildropTransferService
+import moe.kmou424.taildroid.ui.screen.splittunnel.InstalledApp
+import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelMode
+import moe.kmou424.taildroid.ui.screen.splittunnel.formatSplitPackages
+import moe.kmou424.taildroid.ui.screen.splittunnel.parseSplitPackages
+import moe.kmou424.taildroid.ui.screen.splittunnel.splitPackagePattern
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import moe.kmou424.taildroid.ui.theme.ColorMode
 import moe.kmou424.taildroid.ui.theme.ThemeSettingsStore
@@ -60,6 +68,7 @@ data class RuntimeState(
     val doctor: DoctorReport? = null,
     val ping: Map<String, String> = emptyMap(),
     val received: List<ReceivedFile> = emptyList(),
+    val installedApps: List<InstalledApp>? = null,
 ) {
     val peers: List<Peer>
         get() =
@@ -168,6 +177,54 @@ class TaildroidViewModel(
         ctl.setConfig(key, value)
         if (key == ConfigKey.TAILDROP_DIR) updates.update { it.copy(received = emptyList()) }
     }
+
+    fun loadInstalledApps() =
+        action {
+            val apps =
+                withContext(Dispatchers.IO) {
+                    val pm = AppLanguage.wrap(app).packageManager
+                    @Suppress("DEPRECATION")
+                    pm
+                        .getInstalledApplications(0)
+                        .filter { splitPackagePattern.matches(it.packageName) }
+                        .map {
+                            InstalledApp(
+                                it.packageName,
+                                it.loadLabel(pm).toString().ifBlank { it.packageName },
+                                it.uid,
+                                it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+                            )
+                        }
+                }
+            updates.update { it.copy(installedApps = apps) }
+        }
+
+    fun setSplitTunnelMode(mode: SplitTunnelMode) =
+        action(refresh = true) {
+            val config = splitTunnelConfig() ?: return@action
+            if (mode == SplitTunnelMode.fromConfig(config.appSplitMode)) return@action
+            if (mode != SplitTunnelMode.Off) {
+                ctl.setConfig(ConfigKey.APP_SPLIT_PACKAGES, formatSplitPackages(parseSplitPackages(config.appSplitPackages)))
+            }
+            ctl.setConfig(ConfigKey.APP_SPLIT_MODE, mode.value)
+        }
+
+    fun setSplitTunnelPackage(
+        packageName: String,
+        selected: Boolean,
+    ) = action(refresh = true) {
+        val config = splitTunnelConfig() ?: return@action
+        if (SplitTunnelMode.fromConfig(config.appSplitMode) == SplitTunnelMode.Off) return@action
+        require(splitPackagePattern.matches(packageName))
+        val packages = parseSplitPackages(config.appSplitPackages)
+        val next = if (selected) packages + packageName else packages - packageName
+        if (next != packages) ctl.setConfig(ConfigKey.APP_SPLIT_PACKAGES, formatSplitPackages(next))
+    }
+
+    private fun splitTunnelConfig() =
+        updates.value.module
+            ?.takeUnless { it.capabilities?.uidSplitTunnel == false }
+            ?.config
 
     fun fetchPreferences() = action { loadPreferences() }
 
