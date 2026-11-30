@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env,
     fmt::Write as _,
     fs, io,
@@ -7,9 +7,13 @@ use std::{
     process::{Output, Stdio},
 };
 
-use crate::{Config, Result, Runtime, atomic_write, command, decimal, remove_file, sys};
+use crate::{
+    Config, Result, Runtime, atomic_write, command, config::parse_split_packages, decimal,
+    remove_file, sys,
+};
 
-const MAX_USER0_UID: u32 = 99_999;
+const PER_USER_UID_RANGE: u32 = 100_000;
+const MAX_USER_ID: u32 = (u32::MAX - (PER_USER_UID_RANGE - 1)) / PER_USER_UID_RANGE;
 const SLOTS: std::ops::Range<u32> = 18000..18500;
 const ANCHORS: std::ops::RangeInclusive<u32> = 18600..=18999;
 const FAMILIES: [&str; 2] = ["-4", "-6"];
@@ -23,52 +27,150 @@ pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
     })
 }
 
-fn resolve_uids(packages: &str, list: &[u8]) -> Vec<u32> {
-    let wanted: HashSet<_> = packages.split(',').map(str::as_bytes).collect();
-    list.split(|&b| b == b'\n')
-        .filter_map(|line| {
-            let mut fields = line
-                .split(|b| b.is_ascii_whitespace())
-                .filter(|s| !s.is_empty());
-            wanted.contains(fields.next()?).then_some(())?;
-            let uid = decimal(std::str::from_utf8(fields.next()?).ok()?)?
-                .parse()
-                .ok()?;
-            (uid <= MAX_USER0_UID).then_some(uid)
-        })
-        .collect()
+pub(crate) fn parse_user_id(value: &str) -> Option<u32> {
+    let canonical = decimal(value)?;
+    if canonical != value {
+        return None;
+    }
+    let user = canonical.parse().ok()?;
+    (user <= MAX_USER_ID).then_some(user)
 }
 
-fn bypass_uid_ranges(mode: &str, uids: &[u32]) -> Vec<(u32, u32)> {
-    if !matches!(mode, "exclude" | "include") {
-        return Vec::new();
+fn pm_output(pm: Option<&Path>, args: &[&str]) -> Option<Vec<u8>> {
+    let output = command(pm?).args(args).stdin(Stdio::null()).output().ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+fn pm_users(output: &str) -> impl Iterator<Item = u32> {
+    output.lines().filter_map(|line| {
+        let info = line.trim_start().strip_prefix("UserInfo{")?;
+        parse_user_id(info.split_once('}')?.0.split_once(':')?.0)
+    })
+}
+
+fn pm_uids<'a>(
+    output: &'a str,
+    user: u32,
+    wanted: &'a HashSet<&str>,
+) -> impl Iterator<Item = u32> + 'a {
+    output.lines().filter_map(move |line| {
+        let mut fields = line.split_ascii_whitespace();
+        let package = fields.next()?.strip_prefix("package:")?;
+        wanted.contains(package).then_some(())?;
+        let uid: u32 = decimal(fields.next()?.strip_prefix("uid:")?)?
+            .parse()
+            .ok()?;
+        (uid / PER_USER_UID_RANGE == user).then_some(uid)
+    })
+}
+
+fn packages_list_app_ids(list: &[u8]) -> impl Iterator<Item = (&[u8], u32)> {
+    list.split(|&b| b == b'\n').filter_map(|line| {
+        let mut fields = line
+            .split(|b| b.is_ascii_whitespace())
+            .filter(|s| !s.is_empty());
+        let package = fields.next()?;
+        let app_id: u32 = decimal(std::str::from_utf8(fields.next()?).ok()?)?
+            .parse()
+            .ok()?;
+        (app_id < PER_USER_UID_RANGE).then_some((package, app_id))
+    })
+}
+
+fn resolve_uids(
+    wanted: &BTreeMap<u32, HashSet<&str>>,
+    pm: Option<&Path>,
+    packages_list: &Path,
+) -> Result<Vec<u32>> {
+    let mut uids = Vec::new();
+    let mut fallback = Vec::new();
+    for (&user, packages) in wanted {
+        if let Some(output) =
+            pm_output(pm, &["list", "packages", "--user", &user.to_string(), "-U"])
+        {
+            uids.extend(pm_uids(&String::from_utf8_lossy(&output), user, packages));
+        } else {
+            fallback.push((user, packages));
+        }
     }
-    let mut uids = uids.to_vec();
-    uids.retain(|&uid| uid <= MAX_USER0_UID);
+    if !fallback.is_empty() {
+        let list = fs::read(packages_list)
+            .map_err(|error| format!("Cannot read {}: {error}", packages_list.display()))?;
+        let app_ids: HashMap<_, _> = packages_list_app_ids(&list).collect();
+        for (user, packages) in fallback {
+            uids.extend(
+                packages
+                    .iter()
+                    .filter_map(|package| app_ids.get(package.as_bytes()))
+                    .map(|app_id| user * PER_USER_UID_RANGE + app_id),
+            );
+        }
+    }
+    Ok(uids)
+}
+
+fn push_range(ranges: &mut Vec<(u32, u32)>, start: u32, end: u32) {
+    match ranges.last_mut() {
+        Some((_, last)) if last.checked_add(1) == Some(start) => *last = end,
+        _ => ranges.push((start, end)),
+    }
+}
+
+fn bypass_uid_ranges(mode: &str, mut uids: Vec<u32>, users: &BTreeSet<u32>) -> Vec<(u32, u32)> {
     uids.sort_unstable();
     uids.dedup();
 
     let mut ranges = Vec::new();
-    if mode == "exclude" {
-        for uid in uids {
-            match ranges.last_mut() {
-                Some((_, end)) if *end + 1 == uid => *end = uid,
-                _ => ranges.push((uid, uid)),
+    match mode {
+        "exclude" => {
+            for uid in uids {
+                push_range(&mut ranges, uid, uid);
             }
         }
-    } else {
-        let mut next = 0;
-        for uid in uids {
-            if next < uid {
-                ranges.push((next, uid - 1));
+        "include" => {
+            for user in users {
+                let start = user * PER_USER_UID_RANGE;
+                let end = start + (PER_USER_UID_RANGE - 1);
+                let mut next = start;
+                for &uid in uids[uids.partition_point(|&uid| uid < start)..]
+                    .iter()
+                    .take_while(|&&uid| uid <= end)
+                {
+                    if next < uid {
+                        push_range(&mut ranges, next, uid - 1);
+                    }
+                    next = uid + 1;
+                }
+                if next <= end {
+                    push_range(&mut ranges, next, end);
+                }
             }
-            next = uid + 1;
         }
-        if next <= MAX_USER0_UID {
-            ranges.push((next, MAX_USER0_UID));
-        }
+        _ => {}
     }
     ranges
+}
+
+fn split_tunnel_ranges(
+    mode: &str,
+    packages: &str,
+    pm: Option<&Path>,
+    packages_list: &Path,
+) -> Result<Vec<(u32, u32)>> {
+    let mut wanted = BTreeMap::<_, HashSet<_>>::new();
+    for (user, package) in parse_split_packages(packages).ok_or("Invalid APP_SPLIT_PACKAGES")? {
+        wanted.entry(user).or_default().insert(package);
+    }
+    let uids = resolve_uids(&wanted, pm, packages_list)?;
+    let mut users = BTreeSet::new();
+    if mode == "include" {
+        users.insert(0);
+        users.extend(wanted.keys().copied());
+        if let Some(output) = pm_output(pm, &["list", "users"]) {
+            users.extend(pm_users(&String::from_utf8_lossy(&output)));
+        }
+    }
+    Ok(bypass_uid_ranges(mode, uids, &users))
 }
 
 impl Runtime {
@@ -110,29 +212,31 @@ impl Runtime {
             Some(config)
                 if config.tun() != "userspace-networking" && &config["APP_SPLIT_MODE"] != "off" =>
             {
-                self.split_tunnel_ranges(&config["APP_SPLIT_MODE"], &config["APP_SPLIT_PACKAGES"])
-                    .and_then(|ranges| self.apply_split_tunnel(ranges))
+                let pm = env::var_os("TAILDROID_PM_BIN")
+                    .filter(|path| !path.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| find_on_path("pm"))
+                    .or_else(|| {
+                        let path = PathBuf::from("/system/bin/pm");
+                        (path.is_file() && sys::executable(&path)).then_some(path)
+                    });
+                let list = env::var_os("TAILDROID_PACKAGES_LIST")
+                    .filter(|path| !path.is_empty())
+                    .map_or_else(
+                        || PathBuf::from("/data/system/packages.list"),
+                        PathBuf::from,
+                    );
+                split_tunnel_ranges(
+                    &config["APP_SPLIT_MODE"],
+                    &config["APP_SPLIT_PACKAGES"],
+                    pm.as_deref(),
+                    &list,
+                )
+                .and_then(|ranges| self.apply_split_tunnel(ranges))
             }
             _ => self.apply_split_tunnel(Vec::new()),
         };
         result.map_err(|error| format!("Cannot sync split tunnel: {error}").into())
-    }
-
-    fn split_tunnel_ranges(&self, mode: &str, packages: &str) -> Result<Vec<(u32, u32)>> {
-        let uids = if packages.is_empty() {
-            Vec::new()
-        } else {
-            let path = env::var_os("TAILDROID_PACKAGES_LIST")
-                .filter(|path| !path.is_empty())
-                .map_or_else(
-                    || PathBuf::from("/data/system/packages.list"),
-                    PathBuf::from,
-                );
-            let list = fs::read(&path)
-                .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-            resolve_uids(packages, &list)
-        };
-        Ok(bypass_uid_ranges(mode, &uids))
     }
 
     fn apply_split_tunnel(&self, ranges: Vec<(u32, u32)>) -> Result<()> {
@@ -304,10 +408,7 @@ impl SplitState {
                 .and_then(|span| span.split_once('-'))
                 .ok_or(INVALID)?;
             let (start, end) = (start.parse()?, end.parse()?);
-            if start > end
-                || end > MAX_USER0_UID
-                || ranges.last().is_some_and(|&(_, last)| start <= last)
-            {
+            if start > end || ranges.last().is_some_and(|&(_, last)| start <= last) {
                 return Err(INVALID.into());
             }
             ranges.push((start, end));
@@ -497,30 +598,174 @@ fn has_anchor(rules: &str, pref: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::Fixture;
+
+    const PACKAGES: &str = "com.tencent.mm,999:com.tencent.mm,10:com.Slack";
+    const EXCLUDED: [(u32, u32); 3] = [
+        (10_248, 10_248),
+        (1_010_402, 1_010_402),
+        (99_910_248, 99_910_248),
+    ];
 
     #[test]
-    fn resolves_selected_packages_with_ascii_fields_and_bounded_uids() {
+    fn resolves_pm_uids_once_per_user_and_includes_discovered_users() {
+        let f = Fixture::new();
+        let pm = f.stub(
+            "pm",
+            r#"
+printf '%s\n' "$*" >> "$0.calls"
+case "$*" in
+    'list packages --user 0 -U') printf 'package:com.tencent.mm uid:10248\n' ;;
+    'list packages --user 10 -U') printf 'package:com.Slack uid:1010402\n' ;;
+    'list packages --user 999 -U')
+        printf '%s\n' 'package:com.tencent.mm uid:99910248' \
+            'package:com.tencent.mm uid:10248' 'package:com.tencent.mm uid:-1' \
+            'package:a.other uid:99910000'
+        ;;
+    'list users')
+        printf 'Users:\n\tUserInfo{10:Work Profile:30} running\n\tUserInfo{11:Other:10}\n'
+        ;;
+    *) exit 1 ;;
+esac
+"#,
+        );
+        let list = pm.with_extension("missing");
         assert_eq!(
-            resolve_uids(
-                "a.first,b.shared,c.multi,d.invalid,e.max,f.missing",
-                b"a.first\t0 1\nb.shared 0 unrelated\nc.multi 1010001\nc.multi 11001\n\
-                  d.invalid -1\n d.invalid 100000\n e.max 99999 \xff\nz.other 1\n",
-            ),
-            [0, 0, 11_001, MAX_USER0_UID]
+            split_tunnel_ranges(
+                "exclude",
+                "com.tencent.mm,999:com.tencent.mm,10:com.Slack,999:a.missing",
+                Some(&pm),
+                &list
+            )
+            .unwrap(),
+            EXCLUDED
+        );
+        assert_eq!(
+            split_tunnel_ranges("include", "999:com.tencent.mm", Some(&pm), &list).unwrap(),
+            [
+                (0, 99_999),
+                (1_000_000, 1_199_999),
+                (99_900_000, 99_910_247),
+                (99_910_249, 99_999_999),
+            ]
+        );
+        assert_eq!(
+            fs::read_to_string(pm.with_extension("calls")).unwrap(),
+            concat!(
+                "list packages --user 0 -U\nlist packages --user 10 -U\n",
+                "list packages --user 999 -U\nlist packages --user 999 -U\nlist users\n",
+            )
         );
     }
 
     #[test]
-    fn builds_minimal_ranges_including_uid_space_boundaries() {
-        let max = MAX_USER0_UID;
-        let uids = [max, 3, 2, 0, 2, 4, max - 1, max + 1];
-        assert_eq!(bypass_uid_ranges("off", &uids), []);
-        assert_eq!(bypass_uid_ranges("exclude", &[]), []);
-        assert_eq!(bypass_uid_ranges("include", &[]), [(0, max)]);
-        assert_eq!(
-            bypass_uid_ranges("exclude", &uids),
-            [(0, 0), (2, 4), (max - 1, max)]
+    fn falls_back_when_pm_is_missing_or_exits_with_error() {
+        let f = Fixture::new();
+        let pm = f.stub(
+            "pm",
+            r#"
+case "$*" in
+    'list packages --user 999 -U') printf 'package:com.tencent.mm uid:99910249\n' ;;
+    *) exit 1 ;;
+esac
+"#,
         );
-        assert_eq!(bypass_uid_ranges("include", &uids), [(1, 1), (5, max - 2)]);
+        let list = pm.with_extension("packages");
+        fs::write(
+            &list,
+            b"com.tencent.mm\t10248 extra\ncom.tencent.mm 99910248\ncom.Slack 10402 \xff\n\
+              a.invalid -1\na.invalid 100000\n",
+        )
+        .unwrap();
+        for (pm, dual_uid) in [(None, 99_910_248), (Some(pm.as_path()), 99_910_249)] {
+            assert_eq!(
+                split_tunnel_ranges("exclude", PACKAGES, pm, &list).unwrap(),
+                [EXCLUDED[0], EXCLUDED[1], (dual_uid, dual_uid)]
+            );
+            assert_eq!(
+                split_tunnel_ranges("include", PACKAGES, pm, &list).unwrap(),
+                [
+                    (0, 10_247),
+                    (10_249, 99_999),
+                    (1_000_000, 1_010_401),
+                    (1_010_403, 1_099_999),
+                    (99_900_000, dual_uid - 1),
+                    (dual_uid + 1, 99_999_999),
+                ]
+            );
+        }
+        assert_eq!(
+            split_tunnel_ranges("include", "999:com.tencent.mm", None, &list).unwrap(),
+            [
+                (0, 99_999),
+                (99_900_000, 99_910_247),
+                (99_910_249, 99_999_999),
+            ]
+        );
+        assert_eq!(
+            split_tunnel_ranges(
+                "exclude",
+                "a.invalid,999:a.invalid,10:a.missing",
+                None,
+                &list
+            )
+            .unwrap(),
+            []
+        );
+    }
+
+    #[test]
+    fn builds_minimal_ranges_at_uid_space_boundaries() {
+        let users = BTreeSet::from([0, 1, MAX_USER_ID]);
+        let max = MAX_USER_ID * PER_USER_UID_RANGE + PER_USER_UID_RANGE - 1;
+        let uids = vec![2, 3, 0, 2, 4, 99_999, 100_000, max];
+        assert_eq!(bypass_uid_ranges("off", uids.clone(), &users), []);
+        assert_eq!(bypass_uid_ranges("exclude", Vec::new(), &users), []);
+        assert_eq!(
+            bypass_uid_ranges("include", Vec::new(), &users),
+            [(0, 199_999), (max - 99_999, max)]
+        );
+        assert_eq!(
+            bypass_uid_ranges("exclude", uids.clone(), &users),
+            [(0, 0), (2, 4), (99_999, 100_000), (max, max)]
+        );
+        assert_eq!(
+            bypass_uid_ranges("include", uids, &users),
+            [
+                (1, 1),
+                (5, 99_998),
+                (100_001, 199_999),
+                (max - 99_999, max - 1)
+            ]
+        );
+        assert_eq!(
+            bypass_uid_ranges("exclude", vec![u32::MAX, u32::MAX - 1], &users),
+            [(u32::MAX - 1, u32::MAX)]
+        );
+    }
+
+    #[test]
+    fn split_state_round_trips_high_uids_and_rejects_invalid_ranges() {
+        let state = SplitState {
+            slot: 18_000,
+            anchor: 18_600,
+            ranges: vec![(99_910_248, 99_910_248), (u32::MAX - 1, u32::MAX)],
+        };
+        let encoded = state.encode();
+        let decoded = SplitState::decode(encoded.as_bytes()).unwrap();
+        assert_eq!(decoded.ranges, state.ranges);
+        assert_eq!(decoded.encode(), encoded);
+        for invalid in [
+            "range=99910249-99910248\n",
+            "range=99910248-99910249\nrange=99910249-99910250\n",
+            "range=99910248-99910249\nrange=0-1\n",
+            "range=4294967296-4294967296\n",
+        ] {
+            assert!(
+                SplitState::decode(format!("slot=18000\nanchor=18600\n{invalid}").as_bytes())
+                    .is_err(),
+                "{invalid:?}"
+            );
+        }
     }
 }

@@ -1,6 +1,6 @@
-use std::{fs, io, net::SocketAddr, path::Path};
+use std::{borrow::Cow, collections::HashSet, fs, io, net::SocketAddr, path::Path};
 
-use crate::{Result, atomic_write, decimal};
+use crate::{Result, atomic_write, decimal, split_tunnel::parse_user_id};
 
 const DEFAULTS: [(&str, &str); 13] = [
     ("AUTO_START", "true"),
@@ -50,7 +50,7 @@ impl Config {
             }
             config.0[index] = validate(key, value)
                 .ok_or_else(|| format!("Invalid key or value in runtime.conf: {key}"))?
-                .to_owned();
+                .into_owned();
             seen[index] = true;
         }
         validate_listeners(&config["PROXY_LISTEN"], &config["DNS_LISTEN"])?;
@@ -64,11 +64,11 @@ impl Config {
     pub(crate) fn set(&mut self, key: &str, value: &str) -> Result<()> {
         if let Some((index, value)) = Self::index(key).zip(validate(key, value)) {
             match key {
-                "PROXY_LISTEN" => validate_listeners(value, &self["DNS_LISTEN"])?,
-                "DNS_LISTEN" => validate_listeners(&self["PROXY_LISTEN"], value)?,
+                "PROXY_LISTEN" => validate_listeners(&value, &self["DNS_LISTEN"])?,
+                "DNS_LISTEN" => validate_listeners(&self["PROXY_LISTEN"], &value)?,
                 _ => {}
             }
-            self.0[index] = value.to_owned();
+            self.0[index] = value.into_owned();
             Ok(())
         } else {
             Err(format!("Unknown config key or invalid value: {key}").into())
@@ -132,13 +132,45 @@ fn validate_listeners(proxy: &str, dns: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate<'a>(key: &str, value: &'a str) -> Option<&'a str> {
-    fn allowed(value: &str, symbols: &[u8]) -> bool {
-        value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || symbols.contains(&b))
-    }
+fn allowed(value: &str, symbols: &[u8]) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || symbols.contains(&b))
+}
 
+pub(crate) fn parse_split_packages(value: &str) -> Option<Vec<(u32, &str)>> {
+    if value.is_empty() {
+        return Some(Vec::new());
+    }
+    if value.len() > 8192 {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    let mut packages = Vec::new();
+    for entry in value.split(',') {
+        let (user, package) = match entry.split_once(':') {
+            Some((user, package)) => (parse_user_id(user)?, package),
+            None => (0, entry),
+        };
+        if !package
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+            || !package.contains('.')
+            || !package
+                .split('.')
+                .all(|part| !part.is_empty() && allowed(part, b"_"))
+        {
+            return None;
+        }
+        if seen.insert((user, package)) {
+            packages.push((user, package));
+        }
+    }
+    Some(packages)
+}
+
+fn validate<'a>(key: &str, value: &'a str) -> Option<Cow<'a, str>> {
     let valid = match key {
         "AUTO_START" | "TAILDROP_AUTO_RECEIVE" => matches!(value, "true" | "false"),
         "TUN_MODE" => matches!(value, "kernel" | "userspace"),
@@ -146,7 +178,7 @@ fn validate<'a>(key: &str, value: &'a str) -> Option<&'a str> {
         "PORT" => {
             let value = decimal(value)?;
             value.parse::<u16>().ok()?;
-            return Some(value);
+            return Some(value.into());
         }
         "PROXY_LISTEN" | "DNS_LISTEN" => {
             value.is_empty()
@@ -192,20 +224,20 @@ fn validate<'a>(key: &str, value: &'a str) -> Option<&'a str> {
         "WAKE_MODE" => value == "off",
         "APP_SPLIT_MODE" => matches!(value, "off" | "exclude" | "include"),
         "APP_SPLIT_PACKAGES" => {
-            value.is_empty()
-                || (value.len() <= 8192
-                    && value.split(',').all(|package| {
-                        package
-                            .as_bytes()
-                            .first()
-                            .is_some_and(u8::is_ascii_alphabetic)
-                            && package.contains('.')
-                            && package
-                                .split('.')
-                                .all(|part| !part.is_empty() && allowed(part, b"_"))
-                    }))
+            use std::fmt::Write as _;
+            let mut normalized = String::new();
+            for (user, package) in parse_split_packages(value)? {
+                if !normalized.is_empty() {
+                    normalized.push(',');
+                }
+                if user != 0 {
+                    let _ = write!(normalized, "{user}:");
+                }
+                normalized.push_str(package);
+            }
+            return Some(normalized.into());
         }
         _ => false,
     };
-    valid.then_some(value)
+    valid.then_some(value.into())
 }

@@ -13,13 +13,13 @@ use flate2::{Compression, write::GzEncoder};
 
 use super::*;
 
-struct Fixture {
+pub(super) struct Fixture {
     rt: Runtime,
     root: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
         fs::create_dir_all(&base).unwrap();
@@ -58,7 +58,7 @@ impl Fixture {
         Ok((code, String::from_utf8(out)?))
     }
 
-    fn stub(&self, name: &str, script: &str) -> PathBuf {
+    pub(super) fn stub(&self, name: &str, script: &str) -> PathBuf {
         let path = self.rt.module.join("bin").join(name);
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -169,6 +169,76 @@ fn config_defaults_and_normalized_updates() {
     );
     fs::write(f.rt.config_path(), "# comment\n\nPORT=00012").unwrap();
     assert_eq!(f.rt.config().unwrap()["PORT"], *"12");
+}
+
+#[test]
+fn split_packages_normalize_on_read_and_write() {
+    let f = Fixture::new();
+    let path = f.rt.config_path();
+    let entries = "com.tencent.mm,999:com.tencent.mm,10:com.Slack,0:org.foo";
+    let normalized = "com.tencent.mm,999:com.tencent.mm,10:com.Slack,org.foo";
+    let duplicates = format!("{entries},0:com.tencent.mm,999:com.tencent.mm,org.foo");
+    let conf = format!("APP_SPLIT_PACKAGES={duplicates}\n");
+    fs::write(&path, &conf).unwrap();
+    assert_eq!(
+        f.ctl(&["config", "get", "APP_SPLIT_PACKAGES"]).unwrap(),
+        (0, format!("{normalized}\n"))
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), conf);
+
+    assert_eq!(
+        f.ctl(&["config", "set", "APP_SPLIT_PACKAGES", &duplicates])
+            .unwrap()
+            .0,
+        0
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .ends_with(&format!("APP_SPLIT_PACKAGES={normalized}\n"))
+    );
+
+    f.ctl(&["config", "set", "APP_SPLIT_PACKAGES", "42948:a.b"])
+        .unwrap();
+    assert_eq!(
+        f.ctl(&["config", "get", "APP_SPLIT_PACKAGES"]).unwrap(),
+        (0, "42948:a.b\n".into())
+    );
+}
+
+#[test]
+fn split_packages_reject_invalid_user_entries_on_read_and_write() {
+    let f = Fixture::new();
+    let path = f.rt.config_path();
+    let initial = "APP_SPLIT_PACKAGES=a.b\n";
+    for invalid in [
+        ":a.b",
+        "999:",
+        "00:a.b",
+        "0999:a.b",
+        "42949:a.b",
+        "99999999:a.b",
+        "-1:a.b",
+        "+1:a.b",
+        "work:a.b",
+        "1:2:a.b",
+        "999:a..b",
+        "a.b,,999:a.b",
+        "999:a.b,",
+    ] {
+        fs::write(&path, initial).unwrap();
+        assert!(
+            f.ctl(&["config", "set", "APP_SPLIT_PACKAGES", invalid])
+                .is_err(),
+            "{invalid:?}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), initial);
+        fs::write(&path, format!("APP_SPLIT_PACKAGES={invalid}\n")).unwrap();
+        assert!(
+            f.ctl(&["config", "get", "APP_SPLIT_PACKAGES"]).is_err(),
+            "{invalid:?}"
+        );
+    }
 }
 
 #[test]
