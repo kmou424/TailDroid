@@ -1,6 +1,5 @@
 package moe.kmou424.taildroid.ui.screen.runtime
 
-import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -8,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
@@ -25,6 +23,7 @@ import moe.kmou424.taildroid.ui.theme.HeroKind
 import moe.kmou424.taildroid.ui.theme.LocalUiMode
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.UiMode
+import moe.kmou424.taildroid.ui.trafficSummary
 
 data class RuntimeUiState(
     val runtime: RuntimeState,
@@ -68,12 +67,7 @@ data class RuntimeUiState(
     internal val saveLabel get() = if (running) R.string.save_and_restart else R.string.save
     internal val saveGuidance get() = if (running) R.string.runtime_save_restart_hint else R.string.runtime_save_hint
     internal val listenAddress get() = if (dialog == RuntimeDialog.Proxy) draftProxyListen else draftDnsListen
-    internal val magicDnsSuffix: String?
-        get() {
-            val status = runtime.tailscale ?: return null
-            val tailnetSuffix = status.tailnet?.magicDnsSuffix
-            return status.magicDnsSuffix?.takeIf(String::isNotBlank) ?: tailnetSuffix?.takeIf(String::isNotBlank)
-        }
+    internal val socketLabel: Int get() = if (socket) R.string.socket_ready else R.string.socket_unavailable
 
     internal fun listenError(address: String): Int? {
         if (!isValidLoopbackListen(address)) return R.string.proxy_invalid_listen
@@ -105,7 +99,7 @@ data class RuntimeUiState(
             return listOf(
                 CapabilityRow(R.string.kernel_tun, text("/dev/net/tun"), readiness(caps?.kernelTun)),
                 CapabilityRow(R.string.doctor_wireguard, text("CONFIG_WIREGUARD"), readiness(caps?.kernelWireGuard)),
-                CapabilityRow(R.string.split_tunnel_uid, text("ip rule uidrange · pref 18000"), split),
+                CapabilityRow(R.string.split_tunnel_uid, text("ip rule uidrange (pref 18000)"), split),
                 CapabilityRow(
                     R.string.capability_hot_reload,
                     text("/localapi/v0/taildroid"),
@@ -125,20 +119,20 @@ data class RuntimeUiState(
         }
 
     @Composable
-    internal fun daemonSubtitle(): String {
-        val socketLabel = stringResource(if (socket) R.string.socket_ready else R.string.socket_unavailable)
-        return listOfNotNull(version, pid?.let { stringResource(R.string.daemon_pid, it) }, socketLabel).joinToString(" · ")
+    internal fun daemonIdentity(): String? {
+        val versionLabel = version?.let { "v${it.removePrefix("v")}" }
+        val pidLabel = pid?.let { stringResource(R.string.daemon_pid, it) }
+        return if (versionLabel != null && pidLabel != null) {
+            stringResource(R.string.daemon_version_pid, versionLabel, pidLabel)
+        } else {
+            versionLabel ?: pidLabel
+        }
     }
 
     @Composable
     fun sessionTraffic(): String {
-        val context = LocalContext.current
         val self = runtime.tailscale?.self ?: return stringResource(R.string.unavailable)
-        return stringResource(
-            R.string.traffic_summary,
-            Formatter.formatShortFileSize(context, self.rxBytes),
-            Formatter.formatShortFileSize(context, self.txBytes),
-        )
+        return trafficSummary(self.rxBytes, self.txBytes)
     }
 
     fun behavior(actions: RuntimeActions): SettingSection =
@@ -177,13 +171,6 @@ data class RuntimeUiState(
                 }
                 listenRow(RuntimeDialog.Proxy, draftProxyListen)
                 listenRow(RuntimeDialog.Dns, draftDnsListen)
-                if (draftProxyListen.isNotBlank() || draftDnsListen.isNotBlank()) {
-                    add(
-                        SettingEntry.Link(text(R.string.copy_mihomo_config), null) {
-                            actions.copy(mihomoConfigSnippet(draftProxyListen, draftDnsListen, magicDnsSuffix))
-                        },
-                    )
-                }
             },
         )
 
@@ -281,39 +268,6 @@ private fun loopbackEndpoint(value: String): Pair<String, Int>? {
 
 internal fun isValidLoopbackListen(value: String): Boolean = value.isEmpty() || loopbackEndpoint(value) != null
 
-internal fun mihomoConfigSnippet(
-    proxyListen: String,
-    dnsListen: String,
-    magicDnsSuffix: String? = null,
-): String =
-    buildString {
-        val domain = magicDnsSuffix?.trim()?.trim('.').orEmpty()
-        val suffix = domain.ifBlank { "ts.net" }
-        val proxy = loopbackEndpoint(proxyListen)
-        if (proxy != null) {
-            val (host, port) = proxy
-            appendLine("proxies:")
-            appendLine("  - name: Tailscale")
-            appendLine("    type: socks5")
-            appendLine("    server: '$host'")
-            appendLine("    port: $port")
-            appendLine("    udp: true")
-        }
-        if (loopbackEndpoint(dnsListen) != null) {
-            appendLine("dns:")
-            appendLine("  enable: true")
-            appendLine("  nameserver-policy:")
-            appendLine("    '+.$suffix': ['$dnsListen']")
-        }
-        appendLine("rules:")
-        appendLine("  - PROCESS-NAME,tailscaled,DIRECT")
-        if (proxy != null) {
-            appendLine("  - IP-CIDR,100.64.0.0/10,Tailscale,no-resolve")
-            appendLine("  - IP-CIDR6,fd7a:115c:a1e0::/48,Tailscale,no-resolve")
-            appendLine("  - DOMAIN-SUFFIX,$suffix,Tailscale")
-        }
-    }
-
 internal data class CapabilityRow(
     val title: Int,
     val detail: UiText?,
@@ -338,7 +292,6 @@ data class RuntimeActions(
     val refresh: () -> Unit,
     val install: () -> Unit,
     val applyChanges: (changes: Map<ConfigKey, String>, restart: Boolean, onSuccess: () -> Unit) -> Unit,
-    val copy: (String) -> Unit,
     val toggleEnvironment: () -> Unit = {},
     val askInstall: () -> Unit = {},
     val dismissInstall: () -> Unit = {},

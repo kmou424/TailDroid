@@ -5,9 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Peer
@@ -37,6 +39,19 @@ fun UiText.resolve() =
         is UiText.Resource -> stringResource(id, *args.toTypedArray())
         is UiText.Literal -> value
     }
+
+@Composable
+internal fun trafficSummary(
+    rxBytes: Long,
+    txBytes: Long,
+): String {
+    val context = LocalContext.current
+    return stringResource(
+        R.string.traffic_summary,
+        Formatter.formatShortFileSize(context, rxBytes),
+        Formatter.formatShortFileSize(context, txBytes),
+    )
+}
 
 fun Context.copyText(value: String) {
     val clipboard = getSystemService(ClipboardManager::class.java)

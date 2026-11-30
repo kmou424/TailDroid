@@ -41,9 +41,11 @@ import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSegments
 import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
+import moe.kmou424.taildroid.ui.component.statustag.CompactPillMaterial
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -98,19 +100,9 @@ fun PeersMaterial(
                 supporting = {
                     Column {
                         peer.target?.let { Text(it, style = TaildroidDesignTokens.Numerals) }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (peer.exitNodeOption) {
-                                Text(
-                                    stringResource(R.string.exit_node),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                            if (!peer.primaryRoutes.isNullOrEmpty()) {
-                                Text(
-                                    stringResource(R.string.subnets),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            if (peer.exitNodeOption) CompactPillMaterial(stringResource(R.string.exit_node), StatusTone.POSITIVE)
+                            if (!peer.primaryRoutes.isNullOrEmpty()) CompactPillMaterial(stringResource(R.string.subnets), StatusTone.INFO)
                         }
                     }
                 },

@@ -85,7 +85,7 @@
     <string name="exit_node">Exit node</string>
     <string name="home_derp">Home DERP</string>
     <string name="traffic">Session traffic</string>
-    <string name="traffic_summary">RX %1$s · TX %2$s</string>
+    <string name="traffic_summary">"↓ %1$s  ↑ %2$s"</string>
     <string name="runtime">Daemon &amp; Runtime</string>
     <string name="local_proxy_magic_dns">Local Proxy &amp; MagicDNS</string>
     <string name="mixed_proxy">Mixed Proxy (SOCKS5 / HTTP)</string>
@@ -94,7 +94,6 @@
     <string name="proxy_disable_hint">Leave blank to disable.</string>
     <string name="proxy_invalid_listen">Enter 127.0.0.1:port or [::1]:port (1–65535), without spaces.</string>
     <string name="proxy_duplicate_listen">The proxy and DNS forwarder must use different listen addresses.</string>
-    <string name="copy_mihomo_config">Copy mihomo Config</string>
     <string name="runtime_unsaved">Unsaved runtime changes</string>
     <string name="runtime_save_restart_hint">Save these changes to apply them. tailscaled will restart.</string>
     <string name="runtime_save_hint">Save these changes. They take effect the next time tailscaled starts.</string>
@@ -103,6 +102,7 @@
     <string name="runtime_keep_editing">Keep editing</string>
     <string name="done">Done</string>
     <string name="daemon_pid">PID %1$d</string>
+    <string name="daemon_version_pid">%1$s (%2$s)</string>
     <string name="start_daemon">Start daemon</string>
     <string name="restart_daemon">Restart daemon</string>
     <string name="standby">Standby mode</string>
@@ -113,7 +113,7 @@
     <string name="exit_nodes">Exit nodes</string>
     <string name="subnets">Subnets</string>
     <string name="subnet_routes">Subnet routes</string>
-    <string name="subnet_summary">Accept: %1$s · Advertise: %2$s</string>
+    <string name="subnet_summary">Accept: %1$s, Advertise: %2$s</string>
     <string name="peer_details">Peer details</string>
     <string name="peer_gone">This peer is absent from the current tailnet.</string>
     <string name="identity">Identity</string>
@@ -237,12 +237,18 @@
     <string name="capability_keepalive">Hardware SocketKeepalive</string>
     <string name="capability_ready">Ready</string>
     <string name="capability_active">Active</string>
-    <string name="capability_slots">Wi-Fi %1$d · Cellular %2$d</string>
+    <string name="capability_slots">Wi-Fi %1$d, Cellular %2$d</string>
     <string name="unsupported">Unsupported</string>
     <string name="split_tunnel">Split Tunneling</string>
+    <string name="split_tunnel_mode">Split tunneling mode</string>
     <string name="split_tunnel_off">Off</string>
     <string name="split_tunnel_exclude">Exclude</string>
-    <string name="split_tunnel_include">Include Only</string>
+    <string name="split_tunnel_include">Include only</string>
+    <string name="split_tunnel_off_description">All apps follow exit node routing</string>
+    <string name="split_tunnel_exclude_description">Selected apps bypass the exit node</string>
+    <string name="split_tunnel_include_description">Only selected apps use the exit node</string>
+    <string name="split_tunnel_off_title">Split tunneling is off</string>
+    <string name="split_tunnel_off_hint">Choose Exclude or Include only to pick apps across primary, Dual App, and Work profiles.</string>
     <plurals name="split_tunnel_summary_exclude">
         <item quantity="one">Excluding %d app</item>
         <item quantity="other">Excluding %d apps</item>
@@ -251,17 +257,25 @@
         <item quantity="one">Only %d app</item>
         <item quantity="other">Only %d apps</item>
     </plurals>
-    <string name="split_tunnel_scope">Applies only to Exit Node traffic for the primary user (user 0); apps sharing a Linux UID are routed together. All apps keep Tailnet (100.x) and MagicDNS access. Changes take effect without restarting tailscaled.</string>
+    <string name="split_tunnel_scope">Applies only to exit node traffic; apps sharing a Linux UID are routed together. All apps keep Tailnet and MagicDNS access. Changes take effect without restarting tailscaled.</string>
+    <string name="split_tunnel_userspace">Userspace mode is active. Kernel UID split-tunnel rules take effect only in Kernel TUN mode.</string>
     <string name="split_tunnel_unsupported">This kernel or ip tool does not support uidrange policy rules. Split tunneling is unavailable.</string>
     <string name="split_tunnel_upgrade_required">Update the installed TailDroid Root module to enable Exit Node split tunneling.</string>
     <string name="split_tunnel_module_unavailable">The TailDroid module is unavailable. Connect to the module to change split tunneling.</string>
-    <string name="split_tunnel_search">Search app name or package</string>
-    <string name="split_tunnel_system">System apps</string>
+    <string name="split_tunnel_search">Search app name, package, or UID</string>
+    <string name="clear_search">Clear search</string>
+    <string name="split_tunnel_system">Show system apps</string>
+    <string name="split_tunnel_system_hint">Include preinstalled and system packages</string>
+    <string name="split_tunnel_system_included">System included</string>
+    <string name="split_tunnel_profile_dual">Dual App</string>
+    <string name="split_tunnel_profile_work">Work</string>
+    <string name="split_tunnel_system_badge">System</string>
+    <string name="split_tunnel_visible">%1$d shown</string>
     <plurals name="split_tunnel_selected">
         <item quantity="one">%d app selected</item>
         <item quantity="other">%d apps selected</item>
     </plurals>
-    <string name="split_tunnel_package_uid">%1$s · UID %2$d</string>
+    <string name="split_tunnel_uid_value">UID %1$d</string>
     <string name="split_tunnel_no_apps">No matching apps</string>
     <string name="split_tunnel_apps_unavailable">Could not load installed apps</string>
     <string name="taildrop_received_channel">Taildrop arrivals</string>
@@ -276,8 +290,8 @@
     <string name="socket_unavailable">Unix socket unavailable</string>
     <string name="daemon_running">Running</string>
     <string name="daemon_is_running">Daemon running</string>
-    <string name="daemon_summary">%1$s · %2$s</string>
-    <string name="file_size_date">%1$s · %2$s</string>
+    <string name="daemon_summary">%1$s (%2$s)</string>
+    <string name="appearance_summary">%1$s, %2$s</string>
     <string name="doctor_root">Root access</string>
     <string name="doctor_binary">Tailscale binary</string>
     <string name="doctor_routing">Routing tools</string>

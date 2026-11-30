@@ -59,7 +59,7 @@ data class SettingsUiState(
         when (page) {
             SettingsPage.Appearance ->
                 stringResource(
-                    R.string.daemon_summary,
+                    R.string.appearance_summary,
                     stringResource(if (appearance.uiMode == UiMode.Miuix) R.string.miuix else R.string.material),
                     stringResource(appearance.language.label),
                 )

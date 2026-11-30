@@ -7,8 +7,8 @@ import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
 import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.core.ModuleStatus
-import moe.kmou424.taildroid.core.Tailnet
-import moe.kmou424.taildroid.core.TailscaleStatus
+import moe.kmou424.taildroid.ui.component.SettingEntry
+import moe.kmou424.taildroid.ui.text
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -72,49 +72,24 @@ class RuntimeUiStateTest {
     }
 
     @Test
-    fun mihomoSnippetIncludesIpv6ProxyDnsAndTailnetRules() {
-        val expected =
-            """
-            proxies:
-              - name: Tailscale
-                type: socks5
-                server: '::1'
-                port: 1055
-                udp: true
-            dns:
-              enable: true
-              nameserver-policy:
-                '+.ts.net': ['127.0.0.1:1053']
-            rules:
-              - PROCESS-NAME,tailscaled,DIRECT
-              - IP-CIDR,100.64.0.0/10,Tailscale,no-resolve
-              - IP-CIDR6,fd7a:115c:a1e0::/48,Tailscale,no-resolve
-              - DOMAIN-SUFFIX,ts.net,Tailscale
-            """.trimIndent()
-        assertEquals("$expected\n", mihomoConfigSnippet("[::1]:1055", "127.0.0.1:1053"))
-    }
-
-    @Test
-    fun mihomoSnippetUsesCustomMagicDnsSuffixWithTailnetFallback() {
-        val status = TailscaleStatus("Running", tailnet = Tailnet("tailnet", "fallback.example."), magicDnsSuffix = ".private.example.")
-        for ((tailscale, suffix) in listOf(status to "private.example", status.copy(magicDnsSuffix = " ") to "fallback.example")) {
-            val state = RuntimeUiState(RuntimeState(tailscale = tailscale))
-            val snippet = mihomoConfigSnippet("127.0.0.1:1055", "127.0.0.1:1053", state.magicDnsSuffix)
-            assertTrue(snippet.contains("'+.$suffix': ['127.0.0.1:1053']"))
-            assertTrue(snippet.contains("DOMAIN-SUFFIX,$suffix,Tailscale"))
-            assertFalse(snippet.contains("ts.net"))
-        }
-    }
-
-    @Test
-    fun mihomoSnippetOmitsDisabledSectionsAndRulesWithNoProxyTarget() {
-        val dnsOnly = mihomoConfigSnippet("", "[::1]:1053")
-        assertTrue(dnsOnly.contains("'+.ts.net': ['[::1]:1053']"))
-        assertFalse(dnsOnly.contains("Tailscale"))
-        assertFalse(dnsOnly.contains("proxies:"))
-        val proxyOnly = mihomoConfigSnippet("127.0.0.1:1055", "")
-        assertTrue(proxyOnly.contains("server: '127.0.0.1'"))
-        assertFalse(proxyOnly.contains("dns:"))
+    fun localProxySectionContainsOnlyEditableProxyAndDnsListeners() {
+        val edited = mutableListOf<RuntimeDialog>()
+        val actions =
+            RuntimeActions(
+                back = {},
+                restart = {},
+                config = { _, _ -> },
+                check = {},
+                refresh = {},
+                install = {},
+                applyChanges = { _, _, _ -> },
+                editListen = { edited += it },
+            )
+        val state = RuntimeUiState(RuntimeState(), draft = RuntimeDraft(proxyListen = "127.0.0.1:1055", dnsListen = "127.0.0.1:1053"))
+        val rows = state.proxies(actions).entries.map { it as SettingEntry.Link }
+        assertEquals(listOf(text(R.string.mixed_proxy), text(R.string.magic_dns_forwarder)), rows.map { it.title })
+        rows.forEach { it.click() }
+        assertEquals(listOf(RuntimeDialog.Proxy, RuntimeDialog.Dns), edited)
     }
 
     @Test

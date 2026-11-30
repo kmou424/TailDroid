@@ -2,8 +2,12 @@ package moe.kmou424.taildroid.ui.screen.peers
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,6 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Peer
@@ -24,16 +31,19 @@ import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSegments
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
+import moe.kmou424.taildroid.ui.component.statustag.CompactPillMiuix
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InputField
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Phone
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.SearchBar as SuperSearchBar
 
@@ -82,23 +92,53 @@ fun PeersMiuix(
                         index == peers.lastIndex -> RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
                         else -> RoundedCornerShape(0.dp)
                     }
-                val path = peer.pathStatus()
                 Column(Modifier.fillMaxWidth().clip(shape).background(MiuixTheme.colorScheme.surfaceContainer)) {
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
-                    ArrowPreference(
-                        peer.name,
-                        summary =
-                            listOfNotNull(
-                                peer.target,
-                                stringResource(R.string.exit_node).takeIf { peer.exitNodeOption },
-                                stringResource(R.string.subnets).takeIf { !peer.primaryRoutes.isNullOrEmpty() },
-                            ).joinToString(" · "),
-                        startAction = { PeerIconMiuix(peer) },
-                        endActions = { StatusTagMiuix(path.label.resolve(), path.tone) },
-                        onClick = { actions.open(peer) },
-                    )
+                    PeerRowMiuix(peer) { actions.open(peer) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PeerRowMiuix(
+    peer: Peer,
+    open: () -> Unit,
+) {
+    val path = peer.pathStatus()
+    val color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PeerIconMiuix(peer)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                peer.name,
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            peer.target?.let {
+                Text(
+                    it,
+                    color = color,
+                    style = MiuixTheme.textStyles.footnote1.merge(TaildroidDesignTokens.Numerals),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (peer.exitNodeOption) CompactPillMiuix(stringResource(R.string.exit_node), StatusTone.POSITIVE)
+                if (!peer.primaryRoutes.isNullOrEmpty()) CompactPillMiuix(stringResource(R.string.subnets), StatusTone.INFO)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusTagMiuix(path.label.resolve(), path.tone)
+            Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp), tint = color)
         }
     }
 }

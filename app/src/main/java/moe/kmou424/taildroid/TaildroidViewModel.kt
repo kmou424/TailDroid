@@ -40,11 +40,14 @@ import moe.kmou424.taildroid.core.TailscaleOptions
 import moe.kmou424.taildroid.core.TailscalePreferences
 import moe.kmou424.taildroid.core.TailscaleStatus
 import moe.kmou424.taildroid.core.TailscaleStatusParser
+import moe.kmou424.taildroid.core.listAndroidPackages
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.transfer.ReceivedFiles
 import moe.kmou424.taildroid.transfer.TaildropTransferService
 import moe.kmou424.taildroid.ui.screen.splittunnel.InstalledApp
 import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelMode
+import moe.kmou424.taildroid.ui.screen.splittunnel.appProfileKind
+import moe.kmou424.taildroid.ui.screen.splittunnel.canonicalSplitPackage
 import moe.kmou424.taildroid.ui.screen.splittunnel.formatSplitPackages
 import moe.kmou424.taildroid.ui.screen.splittunnel.parseSplitPackages
 import moe.kmou424.taildroid.ui.screen.splittunnel.splitPackagePattern
@@ -70,6 +73,7 @@ data class RuntimeState(
     val ping: Map<String, String> = emptyMap(),
     val received: List<ReceivedFile> = emptyList(),
     val installedApps: List<InstalledApp>? = null,
+    val refreshingApps: Boolean = false,
 ) {
     val peers: List<Peer>
         get() =
@@ -208,26 +212,43 @@ class TaildroidViewModel(
         onSuccess()
     }
 
-    fun loadInstalledApps() =
-        action {
-            val apps =
-                withContext(Dispatchers.IO) {
-                    val pm = AppLanguage.wrap(app).packageManager
-                    @Suppress("DEPRECATION")
-                    pm
-                        .getInstalledApplications(0)
-                        .filter { splitPackagePattern.matches(it.packageName) }
-                        .map {
-                            InstalledApp(
-                                it.packageName,
-                                it.loadLabel(pm).toString().ifBlank { it.packageName },
-                                it.uid,
-                                it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
-                            )
-                        }
-                }
-            updates.update { it.copy(installedApps = apps) }
+    fun loadInstalledApps(refresh: Boolean = false) {
+        viewModelScope.launch {
+            val state = updates.value
+            if (state.refreshingApps || (!refresh && state.installedApps != null)) return@launch
+            updates.update { it.copy(refreshingApps = true) }
+            try {
+                val apps = recover { withContext(Dispatchers.IO) { installedApps() } }
+                if (apps != null) updates.update { it.copy(installedApps = apps) }
+            } finally {
+                updates.update { it.copy(refreshingApps = false) }
+            }
         }
+    }
+
+    private suspend fun installedApps(): List<InstalledApp> {
+        val pm = AppLanguage.wrap(app).packageManager
+
+        @Suppress("DEPRECATION")
+        val primary =
+            pm.getInstalledApplications(0).filter { splitPackagePattern.matches(it.packageName) }.associate { info ->
+                info.packageName to
+                    InstalledApp(
+                        info.packageName,
+                        info.loadLabel(pm).toString().ifBlank { info.packageName },
+                        info.uid,
+                        info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+                    )
+            }
+        val packagesByUser = recover { runner.listAndroidPackages() } ?: return primary.values.toList()
+        return packagesByUser.flatMap { (user, packages) ->
+            val profile = appProfileKind(user.id, user.name)
+            packages.filter { splitPackagePattern.matches(it.packageName) }.map { (packageName, uid) ->
+                val metadata = primary[packageName]
+                InstalledApp(packageName, metadata?.label ?: packageName, uid, metadata?.isSystem ?: false, user.id, profile)
+            }
+        }
+    }
 
     fun setSplitTunnelMode(mode: SplitTunnelMode) =
         action(refresh = true) {
@@ -240,14 +261,14 @@ class TaildroidViewModel(
         }
 
     fun setSplitTunnelPackage(
-        packageName: String,
+        storageKey: String,
         selected: Boolean,
     ) = action(refresh = true) {
         val config = splitTunnelConfig() ?: return@action
         if (SplitTunnelMode.fromConfig(config.appSplitMode) == SplitTunnelMode.Off) return@action
-        require(splitPackagePattern.matches(packageName))
+        val packageKey = requireNotNull(canonicalSplitPackage(storageKey))
         val packages = parseSplitPackages(config.appSplitPackages)
-        val next = if (selected) packages + packageName else packages - packageName
+        val next = if (selected) packages + packageKey else packages - packageKey
         if (next != packages) ctl.setConfig(ConfigKey.APP_SPLIT_PACKAGES, formatSplitPackages(next))
     }
 

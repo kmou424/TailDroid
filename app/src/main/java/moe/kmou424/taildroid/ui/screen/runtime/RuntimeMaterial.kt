@@ -124,12 +124,13 @@ fun RuntimeMaterial(
                 },
                 tag = { StatusTagMaterial(stringResource(state.daemonLabel), state.daemonTone) },
                 subtitle = {
-                    Text(
-                        state.daemonSubtitle(),
-                        color = palette.summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    val style = MaterialTheme.typography.bodySmall
+                    Column {
+                        state.daemonIdentity()?.let {
+                            Text(it, color = palette.summary, style = style.merge(TaildroidDesignTokens.Numerals))
+                        }
+                        Text(stringResource(state.socketLabel), color = palette.summary, style = style)
+                    }
                 },
             )
         }
@@ -171,8 +172,7 @@ fun RuntimeMaterial(
                             trailing = {
                                 Text(
                                     state.sessionTraffic(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall.merge(TaildroidDesignTokens.Numerals),
                                 )
                             },
                         ) { Text(stringResource(R.string.traffic)) }

@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.ui.component.EditRequest
@@ -42,10 +41,15 @@ internal val TaildropUiState.sendHint: Int
             else -> R.string.send_manual_receive_hint
         }
 
+internal data class ReceivedFileMetadata(
+    val size: String,
+    val timestamp: String,
+)
+
 @Composable
-internal fun ReceivedFile.displayMetadata(): String {
+internal fun ReceivedFile.displayMetadata(): ReceivedFileMetadata {
     val context = LocalContext.current
     val time = Date(modified * 1000L)
     val stamp = "${DateFormat.getMediumDateFormat(context).format(time)} ${DateFormat.getTimeFormat(context).format(time)}"
-    return stringResource(R.string.file_size_date, Formatter.formatShortFileSize(context, sizeBytes), stamp)
+    return ReceivedFileMetadata(Formatter.formatShortFileSize(context, sizeBytes), stamp)
 }

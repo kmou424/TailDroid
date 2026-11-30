@@ -171,10 +171,11 @@ private fun ReceivedFileMiuix(
     val openLabel = stringResource(R.string.open)
     val shareLabel = stringResource(R.string.share)
     val colors = MiuixTheme.colorScheme
+    val metadata = file.displayMetadata()
     Box {
         BasicComponent(
             title = file.name,
-            summary = file.displayMetadata(),
+            summary = "${metadata.size}  ${metadata.timestamp}",
             modifier =
                 Modifier.combinedClickable(
                     onClickLabel = openLabel,

@@ -22,9 +22,11 @@ internal fun MiuixEmptyState(
     icon: ImageVector,
     title: Int,
     helper: Int,
+    tone: StatusTone = StatusTone.INFO,
+    helperMaxLines: Int = 1,
 ) {
     val colors = MiuixTheme.colorScheme
-    val badge = TaildroidDesignTokens.colors(StatusTone.INFO, LocalTaildroidDarkTheme.current)
+    val badge = TaildroidDesignTokens.colors(tone, LocalTaildroidDarkTheme.current)
     EmptyState(
         colors.surfaceContainer,
         Color(badge.background),
@@ -44,7 +46,7 @@ internal fun MiuixEmptyState(
                 stringResource(helper),
                 color = colors.onSurfaceVariantSummary,
                 fontSize = 13.sp,
-                maxLines = 1,
+                maxLines = helperMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )

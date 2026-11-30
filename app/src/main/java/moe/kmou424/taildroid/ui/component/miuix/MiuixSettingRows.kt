@@ -70,6 +70,8 @@ fun MiuixChoice(
     items: List<String>,
     selected: Int,
     leading: @Composable (() -> Unit)? = null,
+    summary: String? = null,
+    enabled: Boolean = true,
     change: (Int) -> Unit,
 ) {
     if (supportsMiuixGlass()) {
@@ -78,6 +80,8 @@ fun MiuixChoice(
             items = items,
             selectedIndex = selected,
             title = title,
+            summary = summary,
+            enabled = enabled,
             startAction = leading,
             backdrop = LocalPageBackdrop.current,
         )
@@ -86,6 +90,8 @@ fun MiuixChoice(
             items = items,
             selectedIndex = selected,
             title = title,
+            summary = summary,
+            enabled = enabled,
             startAction = leading,
             onSelectedIndexChange = change,
         )

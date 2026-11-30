@@ -85,7 +85,7 @@
     <string name="exit_node">出口节点</string>
     <string name="home_derp">首选 DERP</string>
     <string name="traffic">会话流量</string>
-    <string name="traffic_summary">接收 %1$s · 发送 %2$s</string>
+    <string name="traffic_summary">"↓ %1$s  ↑ %2$s"</string>
     <string name="runtime">服务与运行状态</string>
     <string name="local_proxy_magic_dns">本地代理与 MagicDNS</string>
     <string name="mixed_proxy">混合代理 (SOCKS5 / HTTP)</string>
@@ -94,7 +94,6 @@
     <string name="proxy_disable_hint">留空表示关闭。</string>
     <string name="proxy_invalid_listen">请输入 127.0.0.1:端口或 [::1]:端口（1–65535），不要包含空格。</string>
     <string name="proxy_duplicate_listen">代理和 DNS 转发器必须使用不同的监听地址。</string>
-    <string name="copy_mihomo_config">复制 mihomo 配置</string>
     <string name="runtime_unsaved">有未保存的运行设置</string>
     <string name="runtime_save_restart_hint">保存这些设置后，tailscaled 将重启并应用更改。</string>
     <string name="runtime_save_hint">保存这些设置后，更改将在 tailscaled 下次启动时生效。</string>
@@ -102,7 +101,8 @@
     <string name="runtime_discard">放弃更改</string>
     <string name="runtime_keep_editing">继续编辑</string>
     <string name="done">完成</string>
-    <string name="daemon_pid">进程号 %1$d</string>
+    <string name="daemon_pid">PID %1$d</string>
+    <string name="daemon_version_pid">%1$s (%2$s)</string>
     <string name="start_daemon">启动守护进程</string>
     <string name="restart_daemon">重启守护进程</string>
     <string name="standby">待机模式</string>
@@ -113,7 +113,7 @@
     <string name="exit_nodes">出口节点</string>
     <string name="subnets">子网</string>
     <string name="subnet_routes">子网路由</string>
-    <string name="subnet_summary">接受：%1$s · 发布：%2$s</string>
+    <string name="subnet_summary">接受：%1$s，发布：%2$s</string>
     <string name="peer_details">节点详情</string>
     <string name="peer_gone">当前 Tailnet 中没有此节点。</string>
     <string name="identity">身份</string>
@@ -237,12 +237,18 @@
     <string name="capability_keepalive">硬件 SocketKeepalive 卸载</string>
     <string name="capability_ready">已就绪</string>
     <string name="capability_active">已启用</string>
-    <string name="capability_slots">Wi-Fi %1$d 槽 · 蜂窝 %2$d 槽</string>
+    <string name="capability_slots">Wi-Fi %1$d 槽，蜂窝 %2$d 槽</string>
     <string name="unsupported">不支持</string>
     <string name="split_tunnel">分应用代理</string>
+    <string name="split_tunnel_mode">分应用模式</string>
     <string name="split_tunnel_off">关闭</string>
-    <string name="split_tunnel_exclude">排除所选</string>
-    <string name="split_tunnel_include">仅限所选</string>
+    <string name="split_tunnel_exclude">排除模式</string>
+    <string name="split_tunnel_include">仅代理模式</string>
+    <string name="split_tunnel_off_description">所有应用均遵循出口节点路由</string>
+    <string name="split_tunnel_exclude_description">勾选的应用绕过出口节点直连</string>
+    <string name="split_tunnel_include_description">仅勾选的应用经由出口节点</string>
+    <string name="split_tunnel_off_title">分应用代理已关闭</string>
+    <string name="split_tunnel_off_hint">选择「排除模式」或「仅代理模式」后，可从所有用户空间（含应用分身与工作资料）选择应用。</string>
     <plurals name="split_tunnel_summary_exclude">
         <item quantity="one">排除 %d 个应用</item>
         <item quantity="other">排除 %d 个应用</item>
@@ -251,17 +257,25 @@
         <item quantity="one">仅限 %d 个应用</item>
         <item quantity="other">仅限 %d 个应用</item>
     </plurals>
-    <string name="split_tunnel_scope">分应用代理仅影响主用户（user 0）的出口节点流量，共享同一 Linux UID 的应用会一并生效。所有应用仍可访问 Tailnet（100.x）和 MagicDNS。修改立即生效，无需重启 tailscaled。</string>
+    <string name="split_tunnel_scope">分应用代理仅影响出口节点流量，共享同一 Linux UID 的应用会一并生效。所有应用仍可访问 Tailnet 和 MagicDNS。修改立即生效，无需重启 tailscaled。</string>
+    <string name="split_tunnel_userspace">当前运行在 Userspace 模式。内核 UID 分流规则仅在 Kernel TUN 模式下生效。</string>
     <string name="split_tunnel_unsupported">当前内核或 ip 工具不支持 uidrange 策略路由，无法使用分应用代理。</string>
     <string name="split_tunnel_upgrade_required">请更新已安装的 TailDroid Root 模块以启用出口节点分应用代理。</string>
     <string name="split_tunnel_module_unavailable">TailDroid 模块不可用。连接模块后才能修改分应用代理。</string>
-    <string name="split_tunnel_search">搜索应用名称或包名</string>
+    <string name="split_tunnel_search">搜索应用名、包名或 UID</string>
+    <string name="clear_search">清除搜索</string>
     <string name="split_tunnel_system">显示系统应用</string>
+    <string name="split_tunnel_system_hint">包含系统预装及核心服务组件</string>
+    <string name="split_tunnel_system_included">含系统应用</string>
+    <string name="split_tunnel_profile_dual">应用分身</string>
+    <string name="split_tunnel_profile_work">工作资料</string>
+    <string name="split_tunnel_system_badge">系统</string>
+    <string name="split_tunnel_visible">显示 %1$d 项</string>
     <plurals name="split_tunnel_selected">
         <item quantity="one">已选 %d 个应用</item>
         <item quantity="other">已选 %d 个应用</item>
     </plurals>
-    <string name="split_tunnel_package_uid">%1$s · UID %2$d</string>
+    <string name="split_tunnel_uid_value">UID %1$d</string>
     <string name="split_tunnel_no_apps">没有匹配的应用</string>
     <string name="split_tunnel_apps_unavailable">无法加载已安装的应用</string>
     <string name="taildrop_received_channel">Taildrop 文件接收</string>
@@ -276,8 +290,8 @@
     <string name="socket_unavailable">Unix 套接字不可用</string>
     <string name="daemon_running">运行中</string>
     <string name="daemon_is_running">守护进程运行中</string>
-    <string name="daemon_summary">%1$s · %2$s</string>
-    <string name="file_size_date">%1$s · %2$s</string>
+    <string name="daemon_summary">%1$s（%2$s）</string>
+    <string name="appearance_summary">%1$s，%2$s</string>
     <string name="doctor_root">Root 权限</string>
     <string name="doctor_binary">Tailscale 可执行文件</string>
     <string name="doctor_routing">路由工具</string>

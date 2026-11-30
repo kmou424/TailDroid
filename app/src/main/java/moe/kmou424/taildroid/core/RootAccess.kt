@@ -15,6 +15,45 @@ import kotlin.concurrent.thread
 
 class RootUnavailable : Exception()
 
+internal data class AndroidUser(
+    val id: Int,
+    val name: String,
+)
+
+internal data class AndroidPackageUid(
+    val packageName: String,
+    val uid: Int,
+)
+
+private val userInfoPattern = Regex("""UserInfo\{([0-9]+):([^}]*):[0-9a-fA-F]+}""")
+private val packageUidPattern = Regex("""package:(\S+)\s+uid:([0-9]+)""")
+
+internal fun parseAndroidUsers(output: String): List<AndroidUser> =
+    output
+        .lineSequence()
+        .mapNotNull { line ->
+            val (id, name) = userInfoPattern.find(line)?.destructured ?: return@mapNotNull null
+            id.toIntOrNull()?.let { AndroidUser(it, name) }
+        }.distinctBy { it.id }
+        .toList()
+
+internal fun parseAndroidPackageUids(output: String): List<AndroidPackageUid> =
+    output
+        .lineSequence()
+        .mapNotNull { line ->
+            val (packageName, uid) = packageUidPattern.matchEntire(line.trim())?.destructured ?: return@mapNotNull null
+            uid.toIntOrNull()?.let { AndroidPackageUid(packageName, it) }
+        }.distinctBy { it.packageName }
+        .toList()
+
+internal suspend fun CommandRunner.listAndroidPackages(): Map<AndroidUser, List<AndroidPackageUid>>? {
+    val users = parseAndroidUsers(run("/system/bin/pm", "list", "users"))
+    if (users.isEmpty()) return null
+    return users.associateWith {
+        parseAndroidPackageUids(run("/system/bin/pm", "list", "packages", "--user", it.id.toString(), "-U"))
+    }
+}
+
 class LibsuRunner : CommandRunner {
     override suspend fun execute(command: String): CommandResult =
         withContext(Dispatchers.IO) {

@@ -55,6 +55,8 @@ internal object MiuixTaildroidIcons {
     val File by icon("File", "M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5ZM14 3.5v5h5")
     val Lock by icon("Lock", roundedRect(5f, 11f, 14f, 10f, 2f) + "M8 11V7a4 4 0 0 1 8 0v4")
     val Info by icon("Info", circle(12f, 12f, 9f) + "M12 11v5", fill = circle(12f, 8f, 0.8f))
+    val Warning by icon("Warning", "M12 3.5 22 20H2L12 3.5ZM12 9v4", fill = circle(12f, 16f, 0.8f))
+    val Disabled by icon("Disabled", circle(12f, 12f, 9f) + "M5.6 5.6l12.8 12.8")
 
     private fun icon(
         name: String,

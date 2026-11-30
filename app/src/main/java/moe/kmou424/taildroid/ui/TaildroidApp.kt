@@ -271,7 +271,7 @@ private fun SettingsDestination(
         when (page) {
             SettingsPage.Accounts -> if (socket) model.accounts()
             SettingsPage.ExitNode, SettingsPage.Subnets, SettingsPage.NetworkAccess -> if (socket) model.fetchPreferences()
-            SettingsPage.SplitTunnel -> if (module) model.loadInstalledApps()
+            SettingsPage.SplitTunnel -> model.loadInstalledApps()
             SettingsPage.Netcheck -> if (socket) model.netcheck()
             SettingsPage.Logs -> if (module) model.logs(LogSource.Daemon)
             else -> Unit
@@ -314,7 +314,9 @@ private fun SettingsDestination(
         SettingsPage.SplitTunnel ->
             SplitTunnelScreen(
                 SplitTunnelUiState(state),
-                SplitTunnelActions(back, model::setSplitTunnelMode, model::setSplitTunnelPackage),
+                SplitTunnelActions(back, model::setSplitTunnelMode, model::setSplitTunnelPackage, refresh = {
+                    model.loadInstalledApps(refresh = true)
+                }),
             )
         SettingsPage.Subnets -> SubnetsScreen(SubnetsUiState(state.preferences, state.busy), SubnetsActions(back, model::setOptions))
         SettingsPage.Netcheck -> NetcheckScreen(NetcheckUiState(state.netcheck, state.busy, socket), NetcheckActions(back, model::netcheck))
@@ -331,7 +333,6 @@ private fun SettingsDestination(
                     applyChanges = { changes, restart, onSuccess ->
                         model.applyRuntimeChanges(changes, restart, onSuccess = onSuccess)
                     },
-                    copy = context::copyText,
                 ),
             )
         SettingsPage.NetworkAccess ->

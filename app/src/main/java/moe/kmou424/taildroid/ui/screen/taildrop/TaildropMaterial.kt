@@ -227,7 +227,14 @@ private fun ReceivedFileMaterial(
                     onLongClick = { expanded = true },
                 ),
             leading = { Icon(Icons.Rounded.Description, null) },
-            supporting = { Text(file.displayMetadata(), style = TaildroidDesignTokens.Numerals) },
+            supporting = {
+                val metadata = file.displayMetadata()
+                val style = MaterialTheme.typography.bodySmall.merge(TaildroidDesignTokens.Numerals)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(metadata.size, style = style, color = MaterialTheme.colorScheme.onSurface)
+                    Text(metadata.timestamp, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
             trailing = {
                 FilledTonalIconButton(onClick = share) { Icon(Icons.Rounded.Share, shareLabel, Modifier.size(20.dp)) }
             },

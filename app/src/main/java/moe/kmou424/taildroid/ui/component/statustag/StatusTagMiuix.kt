@@ -11,7 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
@@ -33,4 +35,21 @@ fun StatusTagMiuix(
         Box(Modifier.size(6.5.dp).background(foreground, CircleShape))
         Text(label, color = foreground, style = MiuixTheme.textStyles.footnote1)
     }
+}
+
+@Composable
+internal fun CompactPillMiuix(
+    label: String,
+    tone: StatusTone,
+) {
+    val pair = TaildroidDesignTokens.colors(tone, LocalTaildroidDarkTheme.current)
+    Text(
+        label,
+        modifier = Modifier.background(Color(pair.background), CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
+        color = Color(pair.foreground),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        softWrap = false,
+    )
 }

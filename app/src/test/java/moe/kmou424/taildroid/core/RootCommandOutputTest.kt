@@ -1,11 +1,78 @@
 package moe.kmou424.taildroid.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RootCommandOutputTest {
+    @Test
+    fun packageManagerUserOutputParsesIdsAndNamesWithoutStatusOrFlags() {
+        val output =
+            """
+            Users:
+                UserInfo{0:Owner:13} running
+                UserInfo{10:Company: Work:30} running
+                UserInfo{999:XSpace:800000}
+                UserInfo{2147483648:Overflow:10}
+                UserInfo{-1:Invalid:10}
+                UserInfo{11:BadFlags:xyz}
+            """.trimIndent()
+        val expected = listOf(AndroidUser(0, "Owner"), AndroidUser(10, "Company: Work"), AndroidUser(999, "XSpace"))
+        assertEquals(expected, parseAndroidUsers(output))
+    }
+
+    @Test
+    fun packageManagerPackageOutputPreservesExactNamesAndMultiUserUids() {
+        val output =
+            """
+            package:android uid:1000
+            package:com.Slack uid:1010402
+            package:com.tencent.mm uid:99910248
+            package:com.missing.uid
+            package:com.bad.uid uid:-1
+            package:com.overflow uid:2147483648
+            """.trimIndent()
+        assertEquals(
+            listOf(
+                AndroidPackageUid("android", 1000),
+                AndroidPackageUid("com.Slack", 1010402),
+                AndroidPackageUid("com.tencent.mm", 99910248),
+            ),
+            parseAndroidPackageUids(output),
+        )
+    }
+
+    @Test
+    fun packageManagerEnumeratesPackagesSeparatelyForEachUser() =
+        runBlocking {
+            val usersCommand = ShellEscaper.command("/system/bin/pm", "list", "users")
+            val user0Command = ShellEscaper.command("/system/bin/pm", "list", "packages", "--user", "0", "-U")
+            val user999Command = ShellEscaper.command("/system/bin/pm", "list", "packages", "--user", "999", "-U")
+            val commands = mutableListOf<String>()
+            val runner =
+                CommandRunner { command ->
+                    commands += command
+                    val output =
+                        when (command) {
+                            usersCommand -> "Users:\n\tUserInfo{0:Owner:13} running\n\tUserInfo{999:XSpace:10}"
+                            user0Command -> "package:com.tencent.mm uid:10248"
+                            user999Command -> "package:com.tencent.mm uid:99910248"
+                            else -> error("Unexpected command: $command")
+                        }
+                    CommandResult(output, "", 0)
+                }
+            assertEquals(
+                mapOf(
+                    AndroidUser(0, "Owner") to listOf(AndroidPackageUid("com.tencent.mm", 10248)),
+                    AndroidUser(999, "XSpace") to listOf(AndroidPackageUid("com.tencent.mm", 99910248)),
+                ),
+                runner.listAndroidPackages(),
+            )
+            assertEquals(listOf(usersCommand, user0Command, user999Command), commands)
+        }
+
     @Test(timeout = 5_000)
     fun stderrPromptClosesControlWhileStdoutIsStillOpen() {
         val url = "https://login.example/a/example"

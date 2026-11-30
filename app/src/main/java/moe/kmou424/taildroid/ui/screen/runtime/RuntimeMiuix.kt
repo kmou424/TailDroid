@@ -11,7 +11,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
@@ -117,12 +116,13 @@ fun RuntimeMiuix(
                 },
                 tag = { StatusTagMiuix(stringResource(state.daemonLabel), state.daemonTone) },
                 subtitle = {
-                    Text(
-                        state.daemonSubtitle(),
-                        color = palette.summary,
-                        style = MiuixTheme.textStyles.footnote1,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    val style = MiuixTheme.textStyles.footnote1
+                    Column {
+                        state.daemonIdentity()?.let {
+                            Text(it, color = palette.summary, style = style.merge(TaildroidDesignTokens.Numerals))
+                        }
+                        Text(stringResource(state.socketLabel), color = palette.summary, style = style)
+                    }
                 },
             )
         }
@@ -152,8 +152,7 @@ fun RuntimeMiuix(
                     endActions = {
                         Text(
                             state.sessionTraffic(),
-                            fontFamily = FontFamily.Monospace,
-                            style = MiuixTheme.textStyles.footnote1,
+                            style = MiuixTheme.textStyles.footnote1.merge(TaildroidDesignTokens.Numerals),
                         )
                     },
                 )
