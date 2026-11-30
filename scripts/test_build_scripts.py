@@ -584,18 +584,33 @@ class ControlTests(TempTest):
         })
         cache = self.run_dir / "capabilities.cache"
         self.assertTrue(cache.read_text().startswith("host\n"))
-        self.assertEqual(cache.read_text().splitlines()[-1], "none")
+        self.assertEqual(cache.read_text().splitlines()[-1], "unknown")
         with socket.socket(socket.AF_UNIX) as sock:
             sock.bind(str(self.run_dir / "tailscaled.sock"))
             self.assertTrue(json.loads(self.ctl("status", "--json").stdout)["socketReady"])
 
-        cache.write_text("host\nfalse\nfalse\n1,3\n")
+    def test_skip_dumpsys_keeps_unknown_retryable_and_preserves_confirmed_cache(self) -> None:
+        cache = self.run_dir / "capabilities.cache"
+
+        def keepalives() -> dict | None:
+            return json.loads(self.ctl("status", "--json").stdout)["capabilities"]["socketKeepaliveOffload"]
+
+        self.assertIsNone(keepalives())
+        self.assertEqual(cache.read_text().splitlines()[-1], "unknown")
         del self.env["TAILDROID_SKIP_DUMPSYS"]
-        capabilities = json.loads(self.ctl("status", "--json").stdout)["capabilities"]
-        self.assertEqual(capabilities["socketKeepaliveOffload"], {"wifiSlots": 3, "cellularSlots": 1})
-        self.env["TAILDROID_SKIP_DUMPSYS"] = "1"
-        capabilities = json.loads(self.ctl("status", "--json").stdout)["capabilities"]
-        self.assertIsNone(capabilities["socketKeepaliveOffload"])
+        if not Path("/system/bin/dumpsys").exists():
+            self.assertIsNone(keepalives())
+            self.assertEqual(cache.read_text().splitlines()[-1], "none")
+
+        for encoded, expected in (("1,3", {"wifiSlots": 3, "cellularSlots": 1}), ("none", None)):
+            with self.subTest(encoded=encoded):
+                saved = f"host\nfalse\nfalse\n{encoded}\n"
+                cache.write_text(saved)
+                self.env["TAILDROID_SKIP_DUMPSYS"] = "1"
+                self.assertIsNone(keepalives())
+                self.assertEqual(cache.read_text(), saved)
+                del self.env["TAILDROID_SKIP_DUMPSYS"]
+                self.assertEqual(keepalives(), expected)
 
     def test_capabilities_cache_is_per_boot_but_ipv6_is_live(self) -> None:
         boot = self.proc / "sys/kernel/random/boot_id"
@@ -606,9 +621,10 @@ class ControlTests(TempTest):
         inet6 = self.proc / "net/if_inet6"
         inet6.parent.mkdir()
         inet6.write_text("20010000000000000000000000000001 01 40 00 80 tailscale0\n")
-        self.stub("ip", '[ "$*" = "-4 rule show uidrange 0-0" ] || exit 1\n'
-                        'printf "%s\\n" "$*" >>"$0.calls"\n')
+        self.stub("ip", 'printf "%s\\n" "$*" >>"$0.calls"\n'
+                        '[ "$*" = "-4 rule show uidrange 0-0" ] || [ "$*" = "-6 rule show uidrange 0-0" ]\n')
         calls = (self.bin / "ip").with_suffix(".calls")
+        probes = ["-4 rule show uidrange 0-0", "-6 rule show uidrange 0-0"]
 
         def capabilities() -> dict:
             return json.loads(self.ctl("status", "--json").stdout)["capabilities"]
@@ -620,27 +636,40 @@ class ControlTests(TempTest):
         self.assertIsNone(first["socketKeepaliveOffload"])
 
         config.unlink()
-        self.stub("ip", 'printf "%s\\n" "$*" >>"$0.calls"\nexit 1\n')
+        self.stub("ip", 'printf "%s\\n" "$*" >>"$0.calls"\n[ "$1" = "-4" ]\n')
         inet6.write_text("20010000000000000000000000000001 01 40 00 80 wlan0\n")
         self.assertEqual(capabilities(), {**first, "ipv6Global": True})
-        self.assertEqual(calls.read_text().splitlines(), ["-4 rule show uidrange 0-0"])
+        self.assertEqual(calls.read_text().splitlines(), probes)
 
         boot.write_text("boot-2\n")
         self.assertEqual(capabilities(), {
             **first, "uidSplitTunnel": False, "ipv6Global": True,
             "kernelWireGuard": Path("/sys/module/wireguard").is_dir(),
         })
-        self.assertEqual(calls.read_text().splitlines(), ["-4 rule show uidrange 0-0"] * 2)
+        self.assertEqual(calls.read_text().splitlines(), probes * 2)
 
     def test_doctor_json_escapes_details(self) -> None:
         checks = json.loads(self.ctl("doctor", "--json").stdout)["checks"]
         self.assertEqual([check["id"] for check in checks],
-                         ["root", "module", "binary", "tun", "iptables", "socket", "wireguard"])
+                         ["root", "module", "binary", "tun", "iptables", "split_tunnel", "socket", "wireguard"])
         self.assertEqual(checks[1]["detail"], str(self.mod))
         self.assertEqual(checks[2]["status"], "fail")
+        self.assertEqual(checks[5], {
+            "id": "split_tunnel", "title": "Split tunneling", "status": "warn",
+            "detail": "Kernel or ip tool lacks IPv4/IPv6 uidrange policy rule support",
+        })
         for check in checks:
             self.assertEqual(set(check), {"id", "title", "status", "detail"})
             self.assertIn(check["status"], {"pass", "warn", "fail"})
+
+    def test_doctor_reports_dual_stack_rule_support(self) -> None:
+        self.stub("ip", 'case "$*" in "-4 rule show uidrange 0-0"|"-6 rule show uidrange 0-0") exit 0 ;; esac\nexit 1\n')
+        checks = json.loads(self.ctl("doctor", "--json").stdout)["checks"]
+        self.assertIn({
+            "id": "split_tunnel", "title": "Split tunneling", "status": "pass",
+            "detail": "IPv4 and IPv6 uidrange policy rules supported",
+        }, checks)
+        self.assertEqual((self.run_dir / "capabilities.cache").read_text(), "host\nfalse\ntrue\nunknown\n")
 
     def test_stop_ignores_non_daemon_pid_and_updates_description(self) -> None:
         pid_file = self.run_dir / "tailscaled.pid"
@@ -854,6 +883,7 @@ while True:
         self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}", f"stop {pid}"])
         self.assertEqual(requests.read_text().splitlines(), [
             "GET /localapi/v0/taildroid/runtime ",
+            "GET /localapi/v0/taildroid/runtime ",
             'POST /localapi/v0/taildroid/taildrop {"directFileRoot":""}',
             "GET /localapi/v0/taildroid/runtime ",
             'POST /localapi/v0/taildroid/taildrop {"directFileRoot":"/sdcard/Download/Taildrop"}',
@@ -862,6 +892,9 @@ while True:
 
     def test_live_taildrop_rejection_does_not_restart_daemon(self) -> None:
         lifecycle, _ = self.fake_daemon("reject")
+        self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "true")
+        config = self.data / "runtime.conf"
+        before = config.read_bytes()
         self.ctl("start")
         first = json.loads(self.ctl("status", "--json").stdout)
         result = self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "false", ok=False)
@@ -870,14 +903,51 @@ while True:
         pid = first["daemonPid"]
         self.assertEqual(after["daemonPid"], pid)
         self.assertTrue(after["taildropAutoReceiveRunning"])
+        self.assertEqual(config.read_bytes(), before)
         self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}"])
         self.ctl("stop")
 
-    def test_split_tunnel_syncs_both_families_without_restarts(self) -> None:
-        lifecycle, _ = self.fake_daemon("legacy")
+    def test_taildrop_connect_failure_rolls_back_without_restarting_daemon(self) -> None:
+        lifecycle, _ = self.fake_daemon("live")
+        self.ctl("start")
+        self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "false")
+        pid_file = self.run_dir / "tailscaled.pid"
+        pid = int(pid_file.read_text())
+        self.assertIn(b"TAILDROID_TAILDROP_DIR=", (self.proc / str(pid) / "environ").read_bytes())
+        config = self.data / "runtime.conf"
+        before = config.read_bytes()
+        (self.run_dir / "tailscaled.sock").unlink()
+
+        result = self.ctl("config", "set", "TAILDROP_AUTO_RECEIVE", "true", ok=False)
+        self.assertIn("Cannot reach LocalAPI:", result.stderr)
+        self.assertEqual(config.read_bytes(), before)
+        self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}"])
+        status = json.loads(self.ctl("status", "--json").stdout)
+        self.assertEqual(status["daemonPid"], pid)
+        self.assertFalse(status["socketReady"])
+        self.assertFalse(status["capabilities"]["liveHotReload"])
+        self.assertFalse(status["taildropAutoReceiveRunning"])
+        self.ctl("stop")
+
+    def test_start_preserves_go_description_when_runtime_api_is_live(self) -> None:
+        lifecycle, _ = self.fake_daemon("live")
+        starting = self.prop.read_bytes().replace(b"description=", b"description=[Starting] ")
+        self.prop.write_bytes(starting)
+        self.ctl("start")
+        self.assertEqual(self.prop.read_bytes(), starting)
+        active = starting.replace(b"[Starting]", b"[Active | 100.64.0.1]")
+        self.prop.write_bytes(active)
+        self.ctl("start")
+        self.assertEqual(self.prop.read_bytes(), active)
+        pid = int((self.run_dir / "tailscaled.pid").read_text())
+        self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}"])
+        self.ctl("stop")
+        self.assertIn(b"description=[Stopped] Tailscale root module", self.prop.read_bytes())
+
+    def fake_ip(self) -> tuple[Path, Path]:
         packages = self.root / "packages.list"
         packages.write_text("com.first\t10001 extra\ncom.shared 10001\ncom.next 10002\n"
-                            "com.other 10004\ncom.invalid 1000000000\n")
+                            "com.other 10004\ncom.invalid 100000\ncom.first 1010001\n")
         self.env["TAILDROID_PACKAGES_LIST"] = str(packages)
         helper = self.root / "fake-ip.py"
         helper.write_text(r"""
@@ -898,24 +968,51 @@ if args == ["list"]:
     print("22000: from all lookup rmnet0")
     if family == "-4":
         print("31000: from all lookup wlan0")
-    print("\n".join(rules))
-elif args == ["del", "pref", "18000"]:
-    rules.pop(0)
-    state.write_text("\n".join(rules))
-else:
-    assert args[:4] == ["add", "pref", "18000", "uidrange"]
-    if (os.getenv("FAIL_IPV6") and family == "-6") or (os.getenv("NO_GOTO") and args[5] == "goto"):
+    for line in rules:
+        if family == "-6" and line.startswith(os.getenv("UNRESOLVED_IPV6", "missing") + ":") and " goto " in line:
+            line += " [unresolved]"
+        print(line.replace("0x06000000/", "0x6000000/"))
+    sys.exit(0)
+
+action, pref, slot, selector, value, verb, target = args
+assert pref == "pref"
+assert (selector, verb) in {("uidrange", "goto"), ("fwmark", "lookup")}
+line = f"{slot}: from all {selector} {value} {verb} {target}"
+if action == "add":
+    if family == "-6" and os.getenv("FAIL_IPV6") == slot:
         sys.exit("unsupported rule")
-    rules.append(f"18000: from all uidrange {' '.join(args[4:])}")
-    state.write_text("\n".join(rules))
+    rules.append(line)
+elif action == "del":
+    if family == "-4" and os.getenv("FAIL_DELETE_IPV4") == slot:
+        sys.exit("RTNETLINK answers: Operation not permitted")
+    if line not in rules:
+        sys.exit("RTNETLINK answers: No such file or directory")
+    rules.remove(line)
+else:
+    sys.exit("unknown action")
+state.write_text("\n".join(rules))
 """, encoding="utf-8")
         self.stub("ip", f'exec {shlex.quote(sys.executable)} {shlex.quote(str(helper))} "$@"\n')
+        return helper, packages
+
+    def ip_rules(self, family: str) -> list[str]:
+        state = (self.root / "fake-ip.py").with_suffix(f".{family}")
+        return state.read_text().splitlines() if state.exists() else []
+
+    def assert_split_rules(self, slot: int, anchor: int, *spans: str, foreign: dict | None = None) -> None:
+        for family in ("-4", "-6"):
+            self.assertCountEqual(self.ip_rules(family), [
+                *(foreign or {}).get(family, []),
+                f"{anchor}: from all fwmark 0x06000000/0x1e000000 lookup local",
+                *(f"{slot}: from all uidrange {span} goto {anchor}" for span in spans),
+            ])
+
+    def test_split_tunnel_syncs_both_families_without_restarts(self) -> None:
+        lifecycle, _ = self.fake_daemon("legacy")
+        helper, _ = self.fake_ip()
         calls = helper.with_suffix(".calls")
         marker = self.run_dir / "split-tunnel.active"
-
-        def rules(family: str) -> list[str]:
-            state = helper.with_suffix(f".{family}")
-            return state.read_text().splitlines() if state.exists() else []
+        recorded = self.run_dir / "split-tunnel.rules"
 
         def status() -> dict:
             return json.loads(self.ctl("status", "--json").stdout)
@@ -928,44 +1025,158 @@ else:
         pid = first["daemonPid"]
         self.assertTrue(first["splitTunnelActive"])
         self.assertEqual(marker.read_text(), "1\n")
-        for family in ("-4", "-6"):
-            self.assertEqual(rules(family), ["18000: from all uidrange 10001-10002 goto 19000"])
+        self.assert_split_rules(18000, 18600, "10001-10002")
+        self.assertEqual(recorded.read_text(), "slot=18000\nanchor=18600\nrange=10001-10002\n")
+        self.assertEqual(recorded.stat().st_mode & 0o777, 0o600)
         before = calls.read_text()
         self.assertTrue(status()["splitTunnelActive"])
         self.assertEqual(calls.read_text(), before)
 
-        self.env["NO_GOTO"] = "1"
         self.ctl("config", "set", "APP_SPLIT_MODE", "include")
-        for family, table in (("-4", "wlan0"), ("-6", "rmnet0")):
-            self.assertEqual(rules(family), [
-                f"18000: from all uidrange {span} lookup {table}"
-                for span in ("0-10000", "10003-999999999")
-            ])
+        self.assert_split_rules(18001, 18600, "0-10000", "10003-99999")
+        switch = calls.read_text()[len(before):].splitlines()
+        self.assertEqual(switch, [
+            "-4 rule list", "-6 rule list",
+            "-4 rule add pref 18001 uidrange 0-10000 goto 18600",
+            "-4 rule add pref 18001 uidrange 10003-99999 goto 18600",
+            "-6 rule add pref 18001 uidrange 0-10000 goto 18600",
+            "-6 rule add pref 18001 uidrange 10003-99999 goto 18600",
+            "-4 rule list", "-6 rule list",
+            "-6 rule del pref 18000 uidrange 10001-10002 goto 18600",
+            "-4 rule del pref 18000 uidrange 10001-10002 goto 18600",
+        ])
         self.ctl("split-tunnel", "sync")
-        self.assertEqual(len(rules("-4")), 2)
-        self.assertEqual(len(rules("-6")), 2)
-
-        self.env["FAIL_IPV6"] = "1"
-        result = self.ctl("config", "set", "APP_SPLIT_PACKAGES", "com.other", ok=False)
-        self.assertIn("unsupported rule", result.stderr)
-        self.assertFalse(status()["splitTunnelActive"])
-        self.assertEqual(rules("-4") + rules("-6"), [])
-        del self.env["FAIL_IPV6"]
-        self.ctl("split-tunnel", "sync")
-        self.assertTrue(status()["splitTunnelActive"])
+        self.assert_split_rules(18000, 18600, "0-10000", "10003-99999")
         self.assertEqual(status()["daemonPid"], pid)
 
         self.ctl("config", "set", "APP_SPLIT_MODE", "off")
         self.assertFalse(marker.exists())
-        self.assertEqual(rules("-4") + rules("-6"), [])
+        self.assertFalse(recorded.exists())
+        self.assertEqual(self.ip_rules("-4") + self.ip_rules("-6"), [])
         self.ctl("config", "set", "APP_SPLIT_MODE", "include")
         self.assertTrue(marker.exists())
         self.ctl("stop")
         self.assertFalse(marker.exists())
-        self.assertEqual(rules("-4") + rules("-6"), [])
+        self.assertFalse(recorded.exists())
+        self.assertEqual(self.ip_rules("-4") + self.ip_rules("-6"), [])
         marker.write_text("1\n")
         self.assertFalse(status()["splitTunnelActive"])
         self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}", f"stop {pid}"])
+
+    def test_split_tunnel_preserves_foreign_rules_on_start_switch_off_and_stop(self) -> None:
+        self.fake_daemon("legacy")
+        helper, _ = self.fake_ip()
+        foreign = {
+            "-4": ["18000: from all uidrange 11000-11000 lookup 123"],
+            "-6": ["18600: from all fwmark 0x90000/0xff0000 lookup 124"],
+        }
+        for family, rules in foreign.items():
+            helper.with_suffix(f".{family}").write_text("\n".join(rules))
+        self.ctl("start")
+        self.ctl("split-tunnel", "sync")
+        self.ctl("stop")
+        self.assertFalse(helper.with_suffix(".calls").exists())
+        for family, rules in foreign.items():
+            self.assertEqual(self.ip_rules(family), rules)
+
+        self.ctl("config", "set", "APP_SPLIT_PACKAGES", "com.first")
+        self.ctl("config", "set", "APP_SPLIT_MODE", "exclude")
+        self.ctl("start")
+        self.assert_split_rules(18001, 18601, "10001-10001", foreign=foreign)
+        self.ctl("config", "set", "APP_SPLIT_MODE", "include")
+        self.assert_split_rules(18002, 18601, "0-10000", "10002-99999", foreign=foreign)
+        self.ctl("config", "set", "APP_SPLIT_MODE", "off")
+        for family, rules in foreign.items():
+            self.assertEqual(self.ip_rules(family), rules)
+        self.ctl("config", "set", "APP_SPLIT_MODE", "exclude")
+        self.ctl("stop")
+        for family, rules in foreign.items():
+            self.assertEqual(self.ip_rules(family), rules)
+
+    def test_split_tunnel_failed_update_preserves_active_policy_and_config(self) -> None:
+        self.fake_daemon("legacy")
+        self.fake_ip()
+        self.ctl("config", "set", "APP_SPLIT_MODE", "exclude")
+        self.ctl("config", "set", "APP_SPLIT_PACKAGES", "com.first")
+        self.ctl("start")
+        self.assert_split_rules(18000, 18600, "10001-10001")
+        tracked = [self.data / "runtime.conf", self.run_dir / "split-tunnel.rules",
+                   self.run_dir / "split-tunnel.active"]
+        before = [path.read_bytes() for path in tracked]
+        self.assertEqual(before[-1], b"1\n")
+        for key, value, changed_key, changed_value, error in (
+            ("FAIL_IPV6", "18001", "APP_SPLIT_PACKAGES", "com.other", "unsupported rule"),
+            ("UNRESOLVED_IPV6", "18001", "APP_SPLIT_PACKAGES", "com.other", "unresolved goto"),
+            ("FAIL_DELETE_IPV4", "18000", "APP_SPLIT_PACKAGES", "com.other", "Operation not permitted"),
+            ("FAIL_DELETE_IPV4", "18000", "APP_SPLIT_MODE", "off", "Operation not permitted"),
+        ):
+            with self.subTest(failure=key, changed_key=changed_key):
+                self.env[key] = value
+                try:
+                    result = self.ctl("config", "set", changed_key, changed_value, ok=False)
+                finally:
+                    del self.env[key]
+                self.assertIn(error, result.stderr)
+                self.assertEqual([path.read_bytes() for path in tracked], before)
+                self.assert_split_rules(18000, 18600, "10001-10001")
+                self.assertTrue(json.loads(self.ctl("status", "--json").stdout)["splitTunnelActive"])
+        self.ctl("stop")
+
+    def test_split_tunnel_replaces_missing_anchor_and_preserves_foreign_rule_at_old_slot(self) -> None:
+        self.fake_daemon("legacy")
+        helper, _ = self.fake_ip()
+        self.ctl("config", "set", "APP_SPLIT_PACKAGES", "com.first")
+        self.ctl("config", "set", "APP_SPLIT_MODE", "exclude")
+        self.ctl("start")
+        self.assert_split_rules(18000, 18600, "10001-10001")
+        foreign = {"-6": ["18000: from all uidrange 10001-10001 goto 20000"]}
+        helper.with_suffix(".-6").write_text("\n".join(foreign["-6"]))
+
+        self.ctl("split-tunnel", "sync")
+        self.assert_split_rules(18001, 18601, "10001-10001", foreign=foreign)
+        self.ctl("stop")
+        self.assertEqual(self.ip_rules("-4"), [])
+        self.assertEqual(self.ip_rules("-6"), foreign["-6"])
+        self.assertFalse((self.run_dir / "split-tunnel.rules").exists())
+
+    def test_split_tunnel_unresolved_initial_install_removes_new_anchor(self) -> None:
+        self.fake_daemon("legacy")
+        self.fake_ip()
+        self.ctl("config", "set", "APP_SPLIT_PACKAGES", "com.first")
+        self.ctl("start")
+        self.env["UNRESOLVED_IPV6"] = "18000"
+        result = self.ctl("config", "set", "APP_SPLIT_MODE", "exclude", ok=False)
+        self.assertIn("unresolved goto", result.stderr)
+        self.assertEqual(self.ctl("config", "get", "APP_SPLIT_MODE").stdout, "off\n")
+        self.assertEqual(self.ip_rules("-4") + self.ip_rules("-6"), [])
+        self.assertFalse((self.run_dir / "split-tunnel.rules").exists())
+        self.assertFalse((self.run_dir / "split-tunnel.active").exists())
+        self.ctl("stop")
+
+    def test_split_tunnel_userspace_clears_owned_rules_and_never_installs(self) -> None:
+        self.fake_daemon("legacy")
+        helper, packages = self.fake_ip()
+        self.ctl("config", "set", "APP_SPLIT_PACKAGES", "com.first")
+        self.ctl("config", "set", "APP_SPLIT_MODE", "exclude")
+        self.ctl("start")
+        self.assert_split_rules(18000, 18600, "10001-10001")
+        self.ctl("config", "set", "TUN_MODE", "userspace")
+        packages.unlink()
+        self.assertFalse(json.loads(self.ctl("status", "--json").stdout)["splitTunnelActive"])
+        self.ctl("split-tunnel", "sync")
+        self.assertEqual(self.ip_rules("-4") + self.ip_rules("-6"), [])
+        self.assertFalse((self.run_dir / "split-tunnel.rules").exists())
+        self.assertFalse((self.run_dir / "split-tunnel.active").exists())
+
+        self.ctl("stop")
+        calls = helper.with_suffix(".calls")
+        before = calls.read_bytes()
+        self.ctl("start")
+        self.ctl("config", "set", "APP_SPLIT_MODE", "include")
+        self.assertFalse(json.loads(self.ctl("status", "--json").stdout)["splitTunnelActive"])
+        self.assertEqual(calls.read_bytes(), before)
+        self.assertFalse((self.run_dir / "split-tunnel.active").exists())
+        self.ctl("stop")
 
 
 class ServiceTests(TempTest):

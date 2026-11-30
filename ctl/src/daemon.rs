@@ -8,8 +8,8 @@ use std::{
 };
 
 use crate::{
-    Config, DIRECT_TAILDROP_ENV, Result, Runtime, atomic_write, command, decimal, path_arg,
-    remove_file, sys,
+    Config, DIRECT_TAILDROP_ENV, Result, Runtime, atomic_write, command, decimal, localapi,
+    path_arg, remove_file, sys,
 };
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(50);
@@ -115,12 +115,13 @@ impl Runtime {
         let config = self.config()?;
         self.set_wanted(b"running\n")?;
         if self.read_daemon_pid().is_some() {
-            self.set_description("Running")?;
+            self.set_running_description()?;
             self.sync_split_tunnel_on_start(&config);
             return Ok(None);
         }
         let binary = self.daemon_bin();
         if !sys::executable(&binary) {
+            self.set_description("Stopped")?;
             return Err("tailscaled is missing or not executable".into());
         }
         fs::create_dir_all(self.data.join("state"))?;
@@ -198,7 +199,7 @@ impl Runtime {
             stop_result?;
             return Ok(None);
         }
-        if let Err(error) = self.set_description("Running") {
+        if let Err(error) = self.set_running_description() {
             let _ = self.stop_daemon();
             let _ = child.wait();
             return Err(error.into());
@@ -207,10 +208,18 @@ impl Runtime {
         Ok(Some(child))
     }
 
+    fn set_running_description(&self) -> io::Result<()> {
+        if !matches!(
+            localapi::get_runtime(&self.socket()),
+            localapi::RuntimeProbe::Supported(_)
+        ) {
+            self.set_description("Running")?;
+        }
+        Ok(())
+    }
+
     fn sync_split_tunnel_on_start(&self, config: &Config) {
-        if let Err(error) =
-            self.reconcile_split_tunnel(&config["APP_SPLIT_MODE"], &config["APP_SPLIT_PACKAGES"])
-        {
+        if let Err(error) = self.reconcile_split_tunnel(Some(config)) {
             eprintln!("Warning: {error}");
         }
     }
@@ -230,7 +239,7 @@ impl Runtime {
                 }
             }
         }
-        if let Err(error) = self.reconcile_split_tunnel("off", "") {
+        if let Err(error) = self.reconcile_split_tunnel(None) {
             eprintln!("Warning: {error}");
         }
         let binary = self.daemon_bin();

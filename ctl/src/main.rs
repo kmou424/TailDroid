@@ -99,38 +99,48 @@ impl Runtime {
     }
 
     fn config_set(&self, key: &str, value: &str) -> Result<()> {
-        let mut config = self.config()?;
+        let previous = self.config()?;
+        let previous_value = previous.get(key).map(str::to_owned);
+        let mut config = previous;
         config.set(key, value)?;
         if key == "TAILDROP_DIR" {
             create_taildrop_dir(&config["TAILDROP_DIR"])?;
         }
-        config.write(&self.config_path())?;
-        match key {
+        let path = self.config_path();
+        config.write(&path)?;
+        let applied = match key {
             "TAILDROP_AUTO_RECEIVE" | "TAILDROP_DIR" => {
-                if let Some(pid) = self.read_daemon_pid() {
-                    let target = config.direct_taildrop();
-                    match localapi::set_taildrop(&self.socket(), target.unwrap_or("")) {
-                        localapi::TaildropReloadResult::Reloaded => return Ok(()),
-                        localapi::TaildropReloadResult::Unsupported => {
-                            if target.map(str::as_bytes) != self.daemon_taildrop_dir(pid).as_deref()
-                            {
-                                self.stop_daemon()?;
-                                self.start_daemon()?;
-                            }
+                let Some(pid) = self.read_daemon_pid() else {
+                    return Ok(());
+                };
+                let target = config.direct_taildrop();
+                match localapi::set_taildrop(&self.socket(), target.unwrap_or("")) {
+                    localapi::TaildropReloadResult::Reloaded => Ok(()),
+                    localapi::TaildropReloadResult::Unsupported => {
+                        if target.map(str::as_bytes) != self.daemon_taildrop_dir(pid).as_deref() {
+                            self.stop_daemon()?;
+                            self.start_daemon()?;
                         }
-                        localapi::TaildropReloadResult::Rejected(message) => {
-                            return Err(format!("Taildrop live reload failed: {message}").into());
-                        }
+                        Ok(())
+                    }
+                    localapi::TaildropReloadResult::Rejected(message) => {
+                        Err(format!("Taildrop live reload failed: {message}").into())
                     }
                 }
             }
             "APP_SPLIT_MODE" | "APP_SPLIT_PACKAGES" if self.read_daemon_pid().is_some() => {
-                self.reconcile_split_tunnel(
-                    &config["APP_SPLIT_MODE"],
-                    &config["APP_SPLIT_PACKAGES"],
-                )?;
+                self.reconcile_split_tunnel(Some(&config))
             }
-            _ => {}
+            _ => Ok(()),
+        };
+        if let Err(error) = applied {
+            config.set(key, &previous_value.expect("validated config key"))?;
+            if let Err(restore) = config.write(&path) {
+                return Err(
+                    format!("{error}; failed to restore previous config: {restore}").into(),
+                );
+            }
+            return Err(error);
         }
         Ok(())
     }
@@ -312,10 +322,10 @@ fn run(rt: &Runtime, args: &[&str], out: &mut impl Write) -> Result<u8> {
         }
         ["split-tunnel", "sync"] => rt.with_control_lock(|| {
             if rt.read_daemon_pid().is_none() {
-                return rt.reconcile_split_tunnel("off", "");
+                return rt.reconcile_split_tunnel(None);
             }
             let config = rt.config()?;
-            rt.reconcile_split_tunnel(&config["APP_SPLIT_MODE"], &config["APP_SPLIT_PACKAGES"])
+            rt.reconcile_split_tunnel(Some(&config))
         })?,
         ["supervise"] => supervise::run(rt)?,
         _ => return Err(USAGE.into()),

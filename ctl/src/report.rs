@@ -28,17 +28,25 @@ impl Runtime {
         let pid = self.read_daemon_pid();
         let socket = self.socket();
         let ready = socket_ready(&socket);
-        let api = if pid.is_some() && ready {
+        let probe = if pid.is_some() && ready {
             localapi::get_runtime(&socket)
         } else {
-            None
+            localapi::RuntimeProbe::Unavailable
         };
-        let receiving = api.as_ref().map_or_else(
-            || pid.and_then(|pid| self.daemon_taildrop_dir(pid)).is_some(),
-            |api| api.direct_file_mode_active,
-        );
-        let split_active =
-            pid.is_some() && &config["APP_SPLIT_MODE"] != "off" && self.split_tunnel_active();
+        let (live_hot_reload, receiving) = match probe {
+            localapi::RuntimeProbe::Supported(api) => (true, api.direct_file_mode_active),
+            localapi::RuntimeProbe::Unsupported => (
+                false,
+                pid.and_then(|pid| self.daemon_taildrop_dir(pid)).is_some(),
+            ),
+            localapi::RuntimeProbe::Unavailable => {
+                (false, pid.is_some() && config.direct_taildrop().is_some())
+            }
+        };
+        let split_active = pid.is_some()
+            && config.tun() != "userspace-networking"
+            && &config["APP_SPLIT_MODE"] != "off"
+            && self.split_tunnel_active();
         let wanted = fs::read_to_string(self.run.join("daemon.wanted")).unwrap_or_default();
         let wanted = wanted
             .split_once('\n')
@@ -60,7 +68,7 @@ impl Runtime {
             out,
             r#","splitTunnelActive":{split_active},"capabilities":"#
         );
-        self.write_capabilities(&mut out, api.is_some());
+        self.write_capabilities(&mut out, live_hot_reload);
         out.push_str(r#","config":{"#);
         for (i, (key, value)) in config.iter().enumerate() {
             if i > 0 {
@@ -86,7 +94,7 @@ impl Runtime {
             r#"{{"kernelTun":{tun},"kernelWireGuard":{wireguard},"uidSplitTunnel":{},"liveHotReload":{live_hot_reload},"ipv6Global":{ipv6},"socketKeepaliveOffload":"#,
             cached.uid_split_tunnel,
         );
-        if let Some((cellular, wifi)) = cached.keepalives.filter(|_| !skip_dumpsys) {
+        if !skip_dumpsys && let KeepaliveCache::Slots(cellular, wifi) = cached.keepalives {
             let _ = write!(out, r#"{{"wifiSlots":{wifi},"cellularSlots":{cellular}}}"#);
         } else {
             out.push_str("null");
@@ -108,23 +116,27 @@ impl Runtime {
             (header == boot).then_some(())?;
             BootCapabilities::decode(values)
         };
-        if let Some(cache) = load() {
+        let ready =
+            |cache: &BootCapabilities| skip_dumpsys || cache.keepalives != KeepaliveCache::Unknown;
+        if let Some(cache) = load().filter(ready) {
             return cache;
         }
-        let _lock = self.lock("capabilities.lock", false).ok();
-        if let Some(cache) = load() {
-            return cache;
-        }
-        let cache = BootCapabilities {
-            wireguard_config: wireguard_config(&self.proc.join("config.gz")),
-            uid_split_tunnel: self.uid_rule_supported(),
-            keepalives: if skip_dumpsys {
-                None
-            } else {
-                probe_keepalives()
+        let lock = self.lock("capabilities.lock", false);
+        let mut cache = match load() {
+            Some(cache) if ready(&cache) => return cache,
+            Some(cache) => cache,
+            None => BootCapabilities {
+                wireguard_config: wireguard_config(&self.proc.join("config.gz")),
+                uid_split_tunnel: self.uid_rule_supported(),
+                keepalives: KeepaliveCache::Unknown,
             },
         };
-        let _ = atomic_write(&path, cache.encode(boot).as_bytes(), 0o600);
+        if let Ok(_lock) = lock {
+            if !skip_dumpsys {
+                cache.keepalives = probe_keepalives();
+            }
+            let _ = atomic_write(&path, cache.encode(boot).as_bytes(), 0o600);
+        }
         cache
     }
 
@@ -281,6 +293,15 @@ impl Runtime {
                 &format!("Missing: {}", missing.join(" ")),
             );
         }
+        let (status, detail) = if self.boot_capabilities(true).uid_split_tunnel {
+            ("pass", "IPv4 and IPv6 uidrange policy rules supported")
+        } else {
+            (
+                "warn",
+                "Kernel or ip tool lacks IPv4/IPv6 uidrange policy rule support",
+            )
+        };
+        check("split_tunnel", "Split tunneling", status, detail);
         let socket = self.socket();
         if socket_ready(&socket) {
             check(
@@ -322,7 +343,14 @@ impl Runtime {
 struct BootCapabilities {
     wireguard_config: bool,
     uid_split_tunnel: bool,
-    keepalives: Option<(u32, u32)>,
+    keepalives: KeepaliveCache,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeepaliveCache {
+    Unknown,
+    ConfirmedNone,
+    Slots(u32, u32),
 }
 
 impl BootCapabilities {
@@ -331,10 +359,11 @@ impl BootCapabilities {
         let wireguard_config = lines.next()?.parse().ok()?;
         let uid_split_tunnel = lines.next()?.parse().ok()?;
         let keepalives = match lines.next()? {
-            "none" => None,
+            "unknown" => KeepaliveCache::Unknown,
+            "none" => KeepaliveCache::ConfirmedNone,
             counts => {
                 let (cellular, wifi) = counts.split_once(',')?;
-                Some((cellular.parse().ok()?, wifi.parse().ok()?))
+                KeepaliveCache::Slots(cellular.parse().ok()?, wifi.parse().ok()?)
             }
         };
         lines.next().is_none().then_some(Self {
@@ -345,10 +374,11 @@ impl BootCapabilities {
     }
 
     fn encode(&self, boot: &str) -> String {
-        let slots = self.keepalives.map_or_else(
-            || "none".into(),
-            |(cellular, wifi)| format!("{cellular},{wifi}"),
-        );
+        let slots = match self.keepalives {
+            KeepaliveCache::Unknown => "unknown".into(),
+            KeepaliveCache::ConfirmedNone => "none".into(),
+            KeepaliveCache::Slots(cellular, wifi) => format!("{cellular},{wifi}"),
+        };
         format!(
             "{boot}\n{}\n{}\n{slots}\n",
             self.wireguard_config, self.uid_split_tunnel
@@ -361,6 +391,9 @@ fn kernel_tun() -> bool {
 }
 
 fn ipv6_global(text: &str) -> bool {
+    const IFA_F_TENTATIVE: u8 = 0x40;
+    const IFA_F_DADFAILED: u8 = 0x08;
+
     text.lines().any(|line| {
         let mut fields = line.split_ascii_whitespace();
         let address = fields.next().unwrap_or_default();
@@ -369,38 +402,47 @@ fn ipv6_global(text: &str) -> bool {
             && u8::from_str_radix(&address[..2], 16).is_ok_and(|byte| (0x20..=0x3f).contains(&byte))
             && fields.nth(2) == Some("00")
             && fields
-                .nth(1)
+                .next()
+                .and_then(|flags| u8::from_str_radix(flags, 16).ok())
+                .is_some_and(|flags| flags & (IFA_F_TENTATIVE | IFA_F_DADFAILED) == 0)
+            && fields
+                .next()
                 .is_some_and(|interface| interface != "lo" && !interface.starts_with("tailscale"))
     })
 }
 
-fn probe_keepalives() -> Option<(u32, u32)> {
+fn probe_keepalives() -> KeepaliveCache {
     let path = Path::new("/system/bin/dumpsys");
-    if !path.is_file() {
-        return None;
+    if matches!(path.try_exists(), Ok(false)) {
+        return KeepaliveCache::ConfirmedNone;
     }
-    let output = command(path)
+    match command(path)
         .args(["-t", "1", "connectivity"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .ok()?;
-    output.status.success().then_some(())?;
-    parse_keepalives(&String::from_utf8_lossy(&output.stdout))
+    {
+        Ok(output) if output.status.success() => {
+            parse_keepalives(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => KeepaliveCache::Unknown,
+    }
 }
 
-fn parse_keepalives(text: &str) -> Option<(u32, u32)> {
-    text.lines().find_map(|line| {
-        let counts = line.trim().strip_prefix("Supported Socket keepalives:")?;
-        let mut counts = counts
-            .trim()
-            .strip_prefix('[')?
-            .strip_suffix(']')?
-            .split(',');
-        let cellular = counts.next()?.trim().parse().ok()?;
-        let wifi = counts.next()?.trim().parse().ok()?;
-        (cellular != 0 || wifi != 0).then_some((cellular, wifi))
-    })
+fn parse_keepalives(text: &str) -> KeepaliveCache {
+    text.lines()
+        .find_map(|line| {
+            let counts = line.trim().strip_prefix("Supported Socket keepalives:")?;
+            let mut counts = counts
+                .trim()
+                .strip_prefix('[')?
+                .strip_suffix(']')?
+                .split(',');
+            let cellular = counts.next()?.trim().parse().ok()?;
+            let wifi = counts.next()?.trim().parse().ok()?;
+            (cellular != 0 || wifi != 0).then_some(KeepaliveCache::Slots(cellular, wifi))
+        })
+        .unwrap_or(KeepaliveCache::ConfirmedNone)
 }
 
 pub(crate) fn socket_ready(socket: &Path) -> bool {
@@ -431,13 +473,16 @@ mod tests {
     fn parses_keepalive_slots_in_android_transport_order() {
         assert_eq!(
             parse_keepalives("other\n  Supported Socket keepalives: [1, 3, 0]"),
-            Some((1, 3))
+            KeepaliveCache::Slots(1, 3)
         );
         assert_eq!(
             parse_keepalives("Supported Socket keepalives: [0, 0, 2]"),
-            None
+            KeepaliveCache::ConfirmedNone
         );
-        assert_eq!(parse_keepalives("Supported Socket keepalives: [2]"), None);
+        assert_eq!(
+            parse_keepalives("Supported Socket keepalives: [2]"),
+            KeepaliveCache::ConfirmedNone
+        );
     }
 
     #[test]
@@ -453,5 +498,18 @@ fe800000000000000000000000000001 03 40 20 80 wlan0
         assert!(ipv6_global(&format!(
             "{excluded}\n3fff0000000000000000000000000001 04 40 00 80 rmnet0"
         )));
+    }
+
+    #[test]
+    fn excludes_tentative_and_dad_failed_ipv6_addresses() {
+        for (flags, global) in [("40", false), ("08", false), ("c8", false), ("80", true)] {
+            assert_eq!(
+                ipv6_global(&format!(
+                    "20010db8000000000000000000000001 03 40 00 {flags} wlan0"
+                )),
+                global,
+                "flags {flags}"
+            );
+        }
     }
 }

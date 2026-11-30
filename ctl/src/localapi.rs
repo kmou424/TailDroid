@@ -25,18 +25,38 @@ pub(crate) enum TaildropReloadResult {
     Rejected(String),
 }
 
-pub(crate) fn get_runtime(socket: &Path) -> Option<RuntimeApiStatus> {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RuntimeProbe {
+    Supported(RuntimeApiStatus),
+    Unsupported,
+    Unavailable,
+}
+
+pub(crate) fn get_runtime(socket: &Path) -> RuntimeProbe {
+    use RuntimeProbe::*;
+
     let deadline = Instant::now() + GET_TIMEOUT;
-    let stream = connect(socket, GET_TIMEOUT).ok()?;
-    let response = request(stream, deadline, "GET", "runtime", None).ok()?;
-    if response.status != 200 {
-        return None;
+    let Ok(response) = connect(socket, GET_TIMEOUT)
+        .and_then(|stream| request(stream, deadline, "GET", "runtime", None))
+    else {
+        return Unavailable;
+    };
+    match response.status {
+        200 => response
+            .body()
+            .ok()
+            .and_then(|body| parse_runtime(&body))
+            .map_or(Unavailable, Supported),
+        404 | 405 => Unsupported,
+        _ => Unavailable,
     }
-    let body = response.body().ok()?;
+}
+
+fn parse_runtime(body: &[u8]) -> Option<RuntimeApiStatus> {
     let mut version = None;
     let mut root = None;
     let mut active = None;
-    json::read_object(std::str::from_utf8(&body).ok()?, |field, value| {
+    json::read_object(std::str::from_utf8(body).ok()?, |field, value| {
         match (field, value) {
             ("extensionVersion", Value::Number(text)) if version.is_none() => {
                 version = Some(text.parse().ok()?);
@@ -64,8 +84,9 @@ pub(crate) fn set_taildrop(socket: &Path, root: &str) -> TaildropReloadResult {
     json::string(&mut body, root);
     body.push('}');
     let deadline = Instant::now() + POST_TIMEOUT;
-    let Ok(stream) = connect(socket, POST_TIMEOUT) else {
-        return Unsupported;
+    let stream = match connect(socket, POST_TIMEOUT) {
+        Ok(stream) => stream,
+        Err(error) => return Rejected(format!("Cannot reach LocalAPI: {error}")),
     };
     match request(stream, deadline, "POST", "taildrop", Some(&body)) {
         Ok(response) => match response.status {

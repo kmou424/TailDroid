@@ -349,6 +349,8 @@ fn status_exact_schema_and_socket_presence() {
 
 #[test]
 fn localapi_reads_chunked_runtime_json_and_rejects_invalid_status() {
+    use localapi::RuntimeProbe::*;
+
     let f = Fixture::new();
     let chunks = [
         r#"{"tailscaleIPs":["100.64.0.1"],"directFileRoot":"/Taildrop/"#,
@@ -364,12 +366,12 @@ fn localapi_reads_chunked_runtime_json_and_rejects_invalid_status() {
     );
     let (headers, body) = f.with_localapi(response.into_bytes(), |socket| {
         assert_eq!(
-            localapi::get_runtime(socket).unwrap(),
-            localapi::RuntimeApiStatus {
+            localapi::get_runtime(socket),
+            Supported(localapi::RuntimeApiStatus {
                 extension_version: 1,
                 direct_file_root: "/Taildrop/🚀".into(),
                 direct_file_mode_active: true,
-            }
+            })
         );
     });
     assert!(headers.starts_with("GET /localapi/v0/taildroid/runtime HTTP/1.1\r\n"));
@@ -380,23 +382,33 @@ fn localapi_reads_chunked_runtime_json_and_rejects_invalid_status() {
           \"directFileModeActive\":false}"
             .to_vec(),
         |socket| {
-            assert!(
-                !localapi::get_runtime(socket)
-                    .unwrap()
-                    .direct_file_mode_active
-            )
+            assert!(matches!(
+                localapi::get_runtime(socket),
+                Supported(localapi::RuntimeApiStatus {
+                    direct_file_mode_active: false,
+                    ..
+                })
+            ));
         },
     );
 
+    for status in ["404 Not Found", "405 Method Not Allowed"] {
+        f.with_localapi(
+            format!("HTTP/1.1 {status}\r\n\r\n").into_bytes(),
+            |socket| {
+                assert_eq!(localapi::get_runtime(socket), Unsupported);
+            },
+        );
+    }
     for response in [
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
         "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{}",
         "HTTP/1.1 200 OK\r\n\r\n{\"extensionVersion\":1,\"directFileModeActive\":true}",
         "HTTP/1.1 200 OK\r\n\r\n{\"extensionVersion\":1,\"directFileRoot\":\"\",\
          \"directFileModeActive\":false,\"extra\":01}",
     ] {
         f.with_localapi(response.as_bytes().to_vec(), |socket| {
-            assert!(localapi::get_runtime(socket).is_none());
+            assert_eq!(localapi::get_runtime(socket), Unavailable);
         });
     }
 }
@@ -411,7 +423,10 @@ fn localapi_runtime_read_times_out_when_listener_does_not_respond() {
     let path = path.strip_prefix(&cwd).unwrap_or(&path);
     let _listener = UnixListener::bind(path).unwrap();
     let start = Instant::now();
-    assert!(localapi::get_runtime(path).is_none());
+    assert_eq!(
+        localapi::get_runtime(path),
+        localapi::RuntimeProbe::Unavailable
+    );
     assert!((Duration::from_millis(400)..Duration::from_secs(2)).contains(&start.elapsed()));
 }
 
@@ -420,7 +435,10 @@ fn localapi_posts_escaped_root_and_distinguishes_unsupported_from_rejected() {
     use localapi::TaildropReloadResult::*;
 
     let f = Fixture::new();
-    assert_eq!(localapi::set_taildrop(&f.rt.socket(), ""), Unsupported);
+    assert!(matches!(
+        localapi::set_taildrop(&f.rt.socket(), ""),
+        Rejected(message) if message.starts_with("Cannot reach LocalAPI: ")
+    ));
     for (status, response_body, expected) in [
         ("200 OK", "", Reloaded),
         ("404 Not Found", "", Unsupported),
@@ -467,6 +485,7 @@ fn doctor_exact_schema_titles_and_escaping() {
         ("binary", "Tailscale binary"),
         ("tun", "Kernel TUN"),
         ("iptables", "Routing tools"),
+        ("split_tunnel", "Split tunneling"),
         ("socket", "LocalAPI socket"),
         ("wireguard", "Kernel WireGuard"),
     ] {
@@ -480,6 +499,12 @@ fn doctor_exact_schema_titles_and_escaping() {
             assert!(detail.ends_with(r#"/mod \"q\"\\dir""#));
         } else if id == "binary" {
             assert_eq!(status, "fail");
+        } else if id == "split_tunnel" {
+            assert_eq!(status, "warn");
+            assert_eq!(
+                detail,
+                "Kernel or ip tool lacks IPv4/IPv6 uidrange policy rule support\""
+            );
         }
     }
     assert!(checks.next().is_none());
@@ -570,11 +595,17 @@ fn daemon_detection_requires_exact_identity_and_reads_proc_environ() {
                 r#""daemonRunning":true,"daemonPid":12345,"daemonWanted":"wake-standby""#
             )
         );
-        assert!(status.contains(&format!(
-            r#""taildropAutoReceiveRunning":{}"#,
-            expected.is_some()
-        )));
+        assert!(status.contains(r#""taildropAutoReceiveRunning":true"#));
+        assert!(status.contains(r#""liveHotReload":false"#));
     }
+    let mut config = f.rt.config().unwrap();
+    config.set("TAILDROP_AUTO_RECEIVE", "false").unwrap();
+    config.write(&f.rt.config_path()).unwrap();
+    assert!(
+        f.rt.status_json()
+            .unwrap()
+            .contains(r#""taildropAutoReceiveRunning":false"#)
+    );
     for state in ['X', 'Z'] {
         fs::write(proc.join("stat"), format!("12345 (tailscaled) {state} 0\n")).unwrap();
         assert_eq!(f.rt.read_daemon_pid(), None);
@@ -630,6 +661,11 @@ fn blocked_start_leaves_intent_and_failed_start_records_running() {
         fs::remove_file(marker).unwrap();
     }
     assert!(f.ctl(&["start"]).is_err());
+    assert!(
+        fs::read_to_string(f.rt.prop())
+            .unwrap()
+            .ends_with("description=[Stopped] TailDroid\n")
+    );
     assert_eq!(
         fs::read_to_string(f.rt.run.join("daemon.wanted")).unwrap(),
         "running\n"
