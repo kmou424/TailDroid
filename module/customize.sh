@@ -13,14 +13,11 @@ for entry in service.sh uninstall.sh bin/tailscaled bin/taildroid-ctl; do
   set_perm "$MODPATH/$entry" 0 0 0755 || abort "Unable to set permissions on $entry"
 done
 ln -sf tailscaled "$MODPATH/bin/tailscale" || abort "Unable to link tailscale"
-rm -f "$MODPATH/scripts/inotify-handler.sh"
-rmdir "$MODPATH/scripts" 2>/dev/null || :
 
 init_runtime() (
   umask 077
   DATA_DIR=/data/adb/taildroid
   mkdir -p "$DATA_DIR/state" "$DATA_DIR/run" "$DATA_DIR/taildrop" || exit 1
-  rm -f "$DATA_DIR/run/taildrop-receiver.pid"
   [ -e "$DATA_DIR/runtime.conf" ] && exit 0
   defaults=$(mktemp "$DATA_DIR/.runtime.conf.XXXXXX") || exit 1
   trap 'rm -f "$defaults"' EXIT
