@@ -44,6 +44,12 @@ class TailscaleStatusParserTest {
     }
 
     @Test
+    fun statusReadsHaveNodeKeyEvenWithoutCachedIdentity() {
+        assertTrue(TailscaleStatusParser.status("""{"BackendState":"Stopped","HaveNodeKey":true}""").haveNodeKey)
+        assertFalse(TailscaleStatusParser.status("""{"BackendState":"Stopped"}""").haveNodeKey)
+    }
+
+    @Test
     fun exitNodeContainsStableIdAndPrefixes() {
         val exit = requireNotNull(fixture("exitnode").exitNode)
         assertEquals("peer-1", exit.id)
@@ -84,7 +90,43 @@ class TailscaleStatusParserTest {
         val headscale = "To authenticate, visit (http://headscale.example:8080/register/key?x=1). \n"
         assertEquals("https://login.tailscale.com/a/example", TailscaleStatusParser.extractAuthUrl(tailscale))
         assertEquals("http://headscale.example:8080/register/key?x=1", TailscaleStatusParser.extractAuthUrl(headscale))
-        assertEquals("http://[::1]:8080/register/key", TailscaleStatusParser.extractAuthUrl("http://[::1]:8080/register/key"))
+        assertEquals(
+            "http://[::1]:8080/register/key",
+            TailscaleStatusParser.extractAuthUrl("Log in at: http://[::1]:8080/register/key"),
+        )
+    }
+
+    @Test
+    fun acceptsMachineApprovalPrompts() {
+        val url = "https://headscale.example/admin/machines"
+        val prompts =
+            listOf(
+                "To approve your machine, visit (as admin):\n\n\t",
+                "Machine approval required:\n",
+                "Open the admin console: ",
+            )
+        for (prompt in prompts) {
+            assertEquals(url, TailscaleStatusParser.extractAuthUrl("$prompt$url"))
+        }
+        assertEquals(url, TailscaleStatusParser.extractAuthUrl("Visit $url"))
+    }
+
+    @Test
+    fun ignoresDiagnosticUrlsAndDoesNotSkipInterveningOutput() {
+        val docsUrl = "https://tailscale.com/kb/1234"
+        val authUrl = "https://login.example/a/token"
+        for (payload in listOf(
+            docsUrl,
+            "Warning: visit $docsUrl",
+            "Health check failed:\n$docsUrl",
+            "Read about machine approval: $docsUrl",
+            "Warning: cannot open admin console: https://headscale.example/admin/machines",
+            "To authenticate, visit:\nWarning: backend unavailable\n$docsUrl",
+            "To authenticate, visit:\n{\"Health\":\"warning\"}\n$docsUrl",
+        )) {
+            assertNull(payload, TailscaleStatusParser.extractAuthUrl(payload))
+        }
+        assertEquals(authUrl, TailscaleStatusParser.extractAuthUrl("Learn more at $docsUrl\nTo authenticate, visit:\n\n$authUrl"))
     }
 
     @Test
@@ -96,10 +138,10 @@ class TailscaleStatusParserTest {
                 """{"AuthURL":"https:///register"}""",
                 """{"Error":"See https://example.com/docs"}""",
                 "{\n\"AuthURL\":\"https://example.com/register\"\n",
-                "http://",
-                "ftp://headscale.example/register",
-                "https://name@headscale.example/register",
-                "http://headscale.example:65536/register",
+                "Log in at: http://",
+                "Log in at: ftp://headscale.example/register",
+                "Log in at: https://name@headscale.example/register",
+                "Log in at: http://headscale.example:65536/register",
             )
         invalid.forEach { assertNull(it, TailscaleStatusParser.extractAuthUrl(it)) }
     }

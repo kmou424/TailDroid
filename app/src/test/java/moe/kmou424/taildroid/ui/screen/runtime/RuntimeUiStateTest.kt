@@ -6,6 +6,9 @@ import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
 import moe.kmou424.taildroid.core.ModuleConfig
+import moe.kmou424.taildroid.core.ModuleStatus
+import moe.kmou424.taildroid.core.Tailnet
+import moe.kmou424.taildroid.core.TailscaleStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,6 +39,22 @@ class RuntimeUiStateTest {
                 "[::1]:1055\n",
             )
         invalid.forEach { assertFalse(it, isValidLoopbackListen(it)) }
+    }
+
+    @Test
+    fun bothListenDialogsRejectOverlappingNormalizedEndpoints() {
+        val config = ModuleConfig(proxyListen = "127.0.0.1:1055", dnsListen = "[::1]:1053")
+        val module = ModuleStatus("v1", 1, true, 42, "running", true, "1.104.7", "off", config)
+        val proxyDialog = RuntimeUiState(RuntimeState(module = module), dialog = RuntimeDialog.Proxy)
+        assertEquals(R.string.proxy_duplicate_listen, proxyDialog.listenError("[::1]:01053"))
+        assertNull(proxyDialog.listenError("127.0.0.1:1053"))
+        assertNull(proxyDialog.listenError(""))
+        assertEquals(R.string.proxy_invalid_listen, proxyDialog.listenError("localhost:1053"))
+
+        val dnsDialog = proxyDialog.copy(dialog = RuntimeDialog.Dns, draft = RuntimeDraft(proxyListen = "127.0.0.1:1054"))
+        assertEquals(R.string.proxy_duplicate_listen, dnsDialog.listenError("127.0.0.1:01054"))
+        assertNull(dnsDialog.listenError("127.0.0.1:1055"))
+        assertNull(dnsDialog.copy(draft = RuntimeDraft(proxyListen = "")).listenError(""))
     }
 
     @Test
@@ -73,6 +92,18 @@ class RuntimeUiStateTest {
               - DOMAIN-SUFFIX,ts.net,Tailscale
             """.trimIndent()
         assertEquals("$expected\n", mihomoConfigSnippet("[::1]:1055", "127.0.0.1:1053"))
+    }
+
+    @Test
+    fun mihomoSnippetUsesCustomMagicDnsSuffixWithTailnetFallback() {
+        val status = TailscaleStatus("Running", tailnet = Tailnet("tailnet", "fallback.example."), magicDnsSuffix = ".private.example.")
+        for ((tailscale, suffix) in listOf(status to "private.example", status.copy(magicDnsSuffix = " ") to "fallback.example")) {
+            val state = RuntimeUiState(RuntimeState(tailscale = tailscale))
+            val snippet = mihomoConfigSnippet("127.0.0.1:1055", "127.0.0.1:1053", state.magicDnsSuffix)
+            assertTrue(snippet.contains("'+.$suffix': ['127.0.0.1:1053']"))
+            assertTrue(snippet.contains("DOMAIN-SUFFIX,$suffix,Tailscale"))
+            assertFalse(snippet.contains("ts.net"))
+        }
     }
 
     @Test

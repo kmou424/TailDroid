@@ -328,7 +328,9 @@ private fun SettingsDestination(
                     check = model::doctor,
                     refresh = model::refresh,
                     install = model::installModule,
-                    applyChanges = model::applyRuntimeChanges,
+                    applyChanges = { changes, restart, onSuccess ->
+                        model.applyRuntimeChanges(changes, restart, onSuccess = onSuccess)
+                    },
                     copy = context::copyText,
                 ),
             )

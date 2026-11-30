@@ -43,7 +43,7 @@ class OverviewUiStateTest {
 
     @Test
     fun unauthenticatedDaemonsWithoutALinkOfferSignInWithoutAnAlert() {
-        for (backend in listOf("NeedsLogin", "NeedsMachineAuth", "NoState", "Stopped")) {
+        for (backend in listOf("NeedsLogin", "NeedsMachineAuth", "Stopped")) {
             val runtime = RuntimeState(ModuleHealth.Ready, module, TailscaleStatus(backend, Peer(ips = emptyList())))
             val state = OverviewUiState(runtime)
             assertEquals(backend, ConnectionState.NeedsLogin, state.connection)
@@ -55,6 +55,27 @@ class OverviewUiStateTest {
             assertNull(state.authUrl)
             assertNull(state.alert)
         }
+    }
+
+    @Test
+    fun stoppedWithoutCachedTailnetUsesNodeKeyToDistinguishSignInFromConnect() {
+        val stopped = TailscaleStatus("Stopped", haveNodeKey = true)
+        val runtime = RuntimeState(ModuleHealth.Ready, module, stopped)
+        val connectedAccount = OverviewUiState(runtime)
+        assertEquals(ConnectionState.Stopped, connectedAccount.connection)
+        assertEquals(R.string.connect, connectedAccount.heroActionLabel)
+        assertEquals(ConnectionState.NeedsLogin, OverviewUiState(runtime.copy(tailscale = stopped.copy(haveNodeKey = false))).connection)
+        val starting = runtime.copy(tailscale = stopped.copy(backendState = "NoState"))
+        assertEquals(ConnectionState.Connecting, OverviewUiState(starting).connection)
+    }
+
+    @Test
+    fun machineApprovalDoesNotOpenAnOldLoginLink() {
+        val state = OverviewUiState(running("NeedsMachineAuth", "https://login.example/a/old"))
+        assertEquals(ConnectionState.NeedsLogin, state.connection)
+        assertEquals(R.string.needs_machine_auth, state.title)
+        assertEquals(HeroAction.SignIn, state.heroAction)
+        assertNull(state.authUrl)
     }
 
     @Test

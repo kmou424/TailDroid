@@ -100,7 +100,7 @@ class TailscaleClientTest {
                             out.append(line)
                             if (stopOnStdout(out.toString())) {
                                 matched = true
-                                return CommandResult(out.toString(), "", 0)
+                                return CommandResult(out.toString(), "", 143)
                             }
                         }
                         return CommandResult(out.toString(), "timeout", 1)
@@ -136,12 +136,35 @@ class TailscaleClientTest {
         }
 
     @Test
-    fun upReturnsAuthUrlFromStderrEvenWhenTheCliTimesOut() =
+    fun upDoesNotMaskFailuresWhenTheRunnerDidNotStopEarly() =
         runBlocking {
             val url = "https://login.example/a/abc123"
-            val runner = CommandRunner { CommandResult("Waiting for login", "To authenticate, visit:\n$url", 1) }
+            for (output in listOf("Warning: visit $url", "To authenticate, visit:\n$url")) {
+                val result = CommandResult("", output, 1)
+                val client = TailscaleClient(CommandRunner { error("Expected cancellable runner") }, CommandRunner { result })
+                assertEquals(result, (runCatching { client.up() }.exceptionOrNull() as CommandFailure).result)
+            }
+        }
+
+    @Test
+    fun machineApprovalRequestsTextFromCli() =
+        runBlocking {
+            val url = "https://headscale.example/admin/machines"
+            val runner =
+                CommandRunner { command ->
+                    assertEquals(ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "up"), command)
+                    CommandResult("", "To approve your machine, visit (as admin):\n\n\t$url", 0)
+                }
             val client = TailscaleClient(CommandRunner { error("Expected cancellable runner") }, runner)
-            assertEquals(url, TailscaleStatusParser.extractAuthUrl(client.up()))
+            assertEquals(url, TailscaleStatusParser.extractAuthUrl(client.upForApproval()))
+        }
+
+    @Test
+    fun successfulOutputDoesNotFormAPromptAcrossStreams() =
+        runBlocking {
+            val runner = CommandRunner { CommandResult("To authenticate, visit:", "https://example.com/docs", 0) }
+            val client = TailscaleClient(CommandRunner { error("Expected cancellable runner") }, runner)
+            assertEquals(null, TailscaleStatusParser.extractAuthUrl(client.up()))
         }
 
     @Test

@@ -224,7 +224,7 @@ private fun RuntimeChangesDialogMaterial(
     val listenKey = dialog.listenKey
     if (listenKey != null) {
         val field = rememberTextFieldState(state.listenAddress)
-        val valid = isValidLoopbackListen(field.text.toString())
+        val error = state.listenError(field.text.toString())
         AlertDialog(
             onDismissRequest = actions.dismissDialog,
             title = { Text(stringResource(runtimeSettingLabel(listenKey))) },
@@ -233,14 +233,14 @@ private fun RuntimeChangesDialogMaterial(
                     state = field,
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(dialog.placeholder) },
-                    supportingText = { Text(stringResource(if (valid) R.string.proxy_disable_hint else R.string.proxy_invalid_listen)) },
-                    isError = !valid,
+                    supportingText = { Text(stringResource(error ?: R.string.proxy_disable_hint)) },
+                    isError = error != null,
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
             },
             dismissButton = { TextButton(onClick = actions.dismissDialog) { Text(stringResource(R.string.cancel)) } },
             confirmButton = {
-                TextButton(onClick = { actions.stageListen(field.text.toString()) }, enabled = valid) {
+                TextButton(onClick = { actions.stageListen(field.text.toString()) }, enabled = error == null) {
                     Text(stringResource(R.string.done))
                 }
             },

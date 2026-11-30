@@ -194,7 +194,7 @@ private fun RuntimeChangesDialogMiuix(
     val listenKey = dialog.listenKey
     if (listenKey != null) {
         val field = rememberTextFieldState(state.listenAddress)
-        val valid = isValidLoopbackListen(field.text.toString())
+        val error = state.listenError(field.text.toString())
         MiuixDialog(
             title = stringResource(runtimeSettingLabel(listenKey)),
             dismiss = actions.dismissDialog,
@@ -208,9 +208,9 @@ private fun RuntimeChangesDialogMiuix(
                     useLabelAsPlaceholder = true,
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
-                if (!valid) {
+                if (error != null) {
                     Text(
-                        stringResource(R.string.proxy_invalid_listen),
+                        stringResource(error),
                         color = MiuixTheme.colorScheme.error,
                         style = MiuixTheme.textStyles.footnote1,
                     )
@@ -221,7 +221,7 @@ private fun RuntimeChangesDialogMiuix(
                         stringResource(R.string.done),
                         { actions.stageListen(field.text.toString()) },
                         Modifier.weight(1f),
-                        enabled = valid,
+                        enabled = error == null,
                     )
                 }
             }

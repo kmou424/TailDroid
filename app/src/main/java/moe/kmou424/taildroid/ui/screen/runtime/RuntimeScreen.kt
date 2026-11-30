@@ -68,6 +68,19 @@ data class RuntimeUiState(
     internal val saveLabel get() = if (running) R.string.save_and_restart else R.string.save
     internal val saveGuidance get() = if (running) R.string.runtime_save_restart_hint else R.string.runtime_save_hint
     internal val listenAddress get() = if (dialog == RuntimeDialog.Proxy) draftProxyListen else draftDnsListen
+    internal val magicDnsSuffix: String?
+        get() {
+            val status = runtime.tailscale ?: return null
+            val tailnetSuffix = status.tailnet?.magicDnsSuffix
+            return status.magicDnsSuffix?.takeIf(String::isNotBlank) ?: tailnetSuffix?.takeIf(String::isNotBlank)
+        }
+
+    internal fun listenError(address: String): Int? {
+        if (!isValidLoopbackListen(address)) return R.string.proxy_invalid_listen
+        val other = if (dialog == RuntimeDialog.Proxy) draftDnsListen else draftProxyListen
+        val endpoint = loopbackEndpoint(address)
+        return R.string.proxy_duplicate_listen.takeIf { endpoint != null && endpoint == loopbackEndpoint(other) }
+    }
 
     @Composable
     internal fun pendingSummary(): String {
@@ -167,7 +180,7 @@ data class RuntimeUiState(
                 if (draftProxyListen.isNotBlank() || draftDnsListen.isNotBlank()) {
                     add(
                         SettingEntry.Link(text(R.string.copy_mihomo_config), null) {
-                            actions.copy(mihomoConfigSnippet(draftProxyListen, draftDnsListen))
+                            actions.copy(mihomoConfigSnippet(draftProxyListen, draftDnsListen, magicDnsSuffix))
                         },
                     )
                 }
@@ -271,8 +284,11 @@ internal fun isValidLoopbackListen(value: String): Boolean = value.isEmpty() || 
 internal fun mihomoConfigSnippet(
     proxyListen: String,
     dnsListen: String,
+    magicDnsSuffix: String? = null,
 ): String =
     buildString {
+        val domain = magicDnsSuffix?.trim()?.trim('.').orEmpty()
+        val suffix = domain.ifBlank { "ts.net" }
         val proxy = loopbackEndpoint(proxyListen)
         if (proxy != null) {
             val (host, port) = proxy
@@ -287,14 +303,14 @@ internal fun mihomoConfigSnippet(
             appendLine("dns:")
             appendLine("  enable: true")
             appendLine("  nameserver-policy:")
-            appendLine("    '+.ts.net': ['$dnsListen']")
+            appendLine("    '+.$suffix': ['$dnsListen']")
         }
         appendLine("rules:")
         appendLine("  - PROCESS-NAME,tailscaled,DIRECT")
         if (proxy != null) {
             appendLine("  - IP-CIDR,100.64.0.0/10,Tailscale,no-resolve")
             appendLine("  - IP-CIDR6,fd7a:115c:a1e0::/48,Tailscale,no-resolve")
-            appendLine("  - DOMAIN-SUFFIX,ts.net,Tailscale")
+            appendLine("  - DOMAIN-SUFFIX,$suffix,Tailscale")
         }
     }
 
@@ -321,7 +337,7 @@ data class RuntimeActions(
     val check: () -> Unit,
     val refresh: () -> Unit,
     val install: () -> Unit,
-    val applyChanges: (Map<ConfigKey, String>, Boolean) -> Unit,
+    val applyChanges: (changes: Map<ConfigKey, String>, restart: Boolean, onSuccess: () -> Unit) -> Unit,
     val copy: (String) -> Unit,
     val toggleEnvironment: () -> Unit = {},
     val askInstall: () -> Unit = {},
@@ -368,7 +384,11 @@ fun RuntimeScreen(
         }
     }
     val goBack: () -> Unit = {
-        if (renderState.hasUnsavedChanges) dialog = RuntimeDialog.Unsaved else actions.back()
+        if (!renderState.hasUnsavedChanges) {
+            actions.back()
+        } else if (!state.runtime.busy) {
+            dialog = RuntimeDialog.Unsaved
+        }
     }
     BackHandler(enabled = renderState.hasUnsavedChanges, onBack = goBack)
     val callbacks =
@@ -377,7 +397,7 @@ fun RuntimeScreen(
             setDraftTun = { draftTun = it },
             editListen = { dialog = it },
             stageListen = { address ->
-                if (isValidLoopbackListen(address)) {
+                if (renderState.listenError(address) == null) {
                     when (dialog) {
                         RuntimeDialog.Proxy -> draftProxy = address
                         RuntimeDialog.Dns -> draftDns = address
@@ -399,8 +419,8 @@ fun RuntimeScreen(
                 if (renderState.canManageDaemon && pending.isNotEmpty()) {
                     val leaving = dialog == RuntimeDialog.Unsaved
                     dialog = null
-                    actions.applyChanges(pending, renderState.running)
-                    if (leaving) actions.back()
+                    val onSuccess = if (leaving) actions.back else ({})
+                    actions.applyChanges(pending, renderState.running, onSuccess)
                 }
             },
             toggleEnvironment = {

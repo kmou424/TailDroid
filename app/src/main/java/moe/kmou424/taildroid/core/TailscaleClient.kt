@@ -5,6 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Serializable
 data class TailscaleStatus(
@@ -16,6 +17,7 @@ data class TailscaleStatus(
     @SerialName("AuthURL") val authUrl: String = "",
     @SerialName("Health") val health: List<String>? = null,
     @SerialName("ExitNodeStatus") val exitNode: ExitNode? = null,
+    @SerialName("HaveNodeKey") val haveNodeKey: Boolean = false,
 ) {
     val peers: Collection<Peer> get() = peerMap?.values.orEmpty()
 }
@@ -96,14 +98,19 @@ internal data class UpOutput(
 )
 
 object TailscaleStatusParser {
-    private val webUrl = Regex("""\bhttps?://[^\s<>"'`]+""")
+    private val webUrl = Regex("""https?://[^\s<>"'`]+""")
+    private val authPrompt = Regex("""^(?:To authenticate, visit\b|Log in at:|To approve your machine, visit\b)""", RegexOption.IGNORE_CASE)
+    private val approvalHeading =
+        Regex("""^(?:machine approval(?: (?:is )?required)?|admin console|/admin/machines)[:.]?$""", RegexOption.IGNORE_CASE)
+    private val approvalAction =
+        Regex("""^(?:(?:for machine approval, )?(?:visit|open|go to)(?: the)?)(?: admin console)?[: ]*$""", RegexOption.IGNORE_CASE)
 
     fun status(payload: String): TailscaleStatus = WireJson.decodeFromString(payload)
 
     fun netcheck(payload: String): Netcheck = WireJson.decodeFromString(payload)
 
     fun extractAuthUrl(payload: String): String? {
-        val plain = StringBuilder()
+        val plain = mutableListOf<String>()
         var plainStart = 0
         var depth = 0
         var start = -1
@@ -125,7 +132,7 @@ object TailscaleStatusParser {
                 '"' -> if (depth > 0) inString = true
                 '{' -> {
                     if (depth == 0) {
-                        plain.append(payload, plainStart, i).append('\n')
+                        plain += payload.substring(plainStart, i)
                         start = i
                     }
                     depth++
@@ -145,15 +152,52 @@ object TailscaleStatusParser {
                 }
             }
         }
-        if (depth == 0) plain.append(payload, plainStart, payload.length)
-        return webUrl
-            .findAll(plain)
-            .map { match ->
-                var url = match.value.trimEnd('.', ',', ';', '!', '?', ':', ')', '}')
-                if (url.endsWith(']') && url.count { it == ']' } > url.count { it == '[' }) url = url.dropLast(1)
-                url
-            }.firstOrNull(::isValidWebUrl)
+        if (depth == 0) plain += payload.substring(plainStart)
+        return plain.firstNotNullOfOrNull(::extractPromptUrl)
     }
+
+    private fun extractPromptUrl(text: String): String? {
+        val lines =
+            text
+                .lineSequence()
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+        var awaitingUrl = false
+        for (line in lines) {
+            if (awaitingUrl) leadingWebUrl(line)?.let { return it }
+            val prompt = authPrompt.find(line)
+            val inlineUrl = webUrl.find(line)
+            val heading = line.substring(0, inlineUrl?.range?.first ?: line.length).trimEnd(' ', '\t', '(')
+            val approval =
+                approvalHeading.matches(heading) ||
+                    approvalAction.matches(heading) &&
+                    (
+                        heading.contains("admin console", ignoreCase = true) ||
+                            heading.startsWith("for machine approval", ignoreCase = true) ||
+                            inlineUrl?.value?.let(::isMachineAdminUrl) == true
+                    )
+            awaitingUrl = false
+            if (prompt != null) {
+                val rest = line.substring(prompt.range.last + 1).removePrefix(" (as admin)").trimStart(':', ' ', '\t')
+                leadingWebUrl(rest)?.let { return it }
+                awaitingUrl = rest.isEmpty()
+            } else if (approval) {
+                inlineUrl?.value?.let(::leadingWebUrl)?.let { return it }
+                awaitingUrl = inlineUrl == null
+            }
+        }
+        return null
+    }
+
+    private fun leadingWebUrl(text: String): String? {
+        val match = webUrl.matchAt(text.removePrefix("("), 0) ?: return null
+        var url = match.value.trimEnd('.', ',', ';', '!', '?', ':', ')', '}')
+        if (url.endsWith(']') && url.count { it == ']' } > url.count { it == '[' }) url = url.dropLast(1)
+        return url.takeIf(::isValidWebUrl)
+    }
+
+    private fun isMachineAdminUrl(value: String): Boolean =
+        runCatching { URI(value).path?.trimEnd('/') == "/admin/machines" }.getOrDefault(false)
 
     private fun isValidWebUrl(value: String): Boolean {
         val uri = runCatching { URI(value) }.getOrNull() ?: return false
@@ -193,6 +237,9 @@ class TailscaleClient(
 
     suspend fun up(flags: List<String> = emptyList()): String = interactiveCommand("up", "--json", "--timeout=15s", *flags.toTypedArray())
 
+    // Only a bare up prints the approval URL for a machine already awaiting approval.
+    suspend fun upForApproval(): String = interactiveCommand("up")
+
     suspend fun down(): String = boundedCommand("down")
 
     suspend fun logout(): String = boundedCommand("logout")
@@ -227,16 +274,18 @@ class TailscaleClient(
     private suspend fun interactiveCommand(vararg args: String): String =
         withTimeout(20_000) {
             val fullCommand = ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
+            val stoppedEarly = AtomicBoolean()
             val result =
                 when (cancellableRunner) {
                     is StreamingCommandRunner ->
-                        cancellableRunner.executeUntil(fullCommand) { TailscaleStatusParser.extractAuthUrl(it) != null }
+                        cancellableRunner.executeUntil(fullCommand) {
+                            (TailscaleStatusParser.extractAuthUrl(it) != null).also { matched -> if (matched) stoppedEarly.set(true) }
+                        }
                     else -> cancellableRunner.execute(fullCommand)
                 }
             val output = listOf(result.output, result.error)
-            output.firstOrNull { TailscaleStatusParser.extractAuthUrl(it) != null } ?: run {
-                if (result.code != 0) throw CommandFailure(result)
-                output.filter(String::isNotBlank).joinToString("\n")
-            }
+            val authOutput = output.firstOrNull { TailscaleStatusParser.extractAuthUrl(it) != null }
+            if (result.code != 0 && !(stoppedEarly.get() && authOutput != null)) throw CommandFailure(result)
+            authOutput ?: result.output.ifBlank { result.error }
         }
 }

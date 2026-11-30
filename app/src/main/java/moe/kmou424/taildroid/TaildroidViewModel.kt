@@ -167,11 +167,18 @@ class TaildroidViewModel(
     fun restartDaemon() = action(refresh = true) { ctl.restartDaemon() }
 
     fun signIn() {
-        val url = updates.value.tailscale?.authUrl
+        val status = updates.value.tailscale
+        val url = status?.authUrl?.takeUnless { status.backendState == "NeedsMachineAuth" }
         if (!url.isNullOrBlank()) {
             authLinks.trySend(url)
         } else {
-            action(refresh = true) { publishAuthUrl(tailscale.up()) }
+            action(refresh = true) {
+                if (updates.value.tailscale?.backendState == "NeedsMachineAuth") {
+                    TailscaleStatusParser.extractAuthUrl(tailscale.upForApproval())?.let { authLinks.trySend(it) }
+                } else {
+                    publishAuthUrl(tailscale.up())
+                }
+            }
         }
     }
 
@@ -193,9 +200,12 @@ class TaildroidViewModel(
     fun applyRuntimeChanges(
         changes: Map<ConfigKey, String>,
         restart: Boolean,
-    ) = action(refresh = true) {
+        onSuccess: () -> Unit = {},
+    ) = action {
         for ((key, value) in changes) ctl.setConfig(key, value)
-        if (restart && updates.value.module?.daemonRunning == true) ctl.restartDaemon()
+        if (restart) ctl.restartDaemon()
+        refreshSnapshot()
+        onSuccess()
     }
 
     fun loadInstalledApps() =

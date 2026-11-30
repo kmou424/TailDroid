@@ -30,15 +30,16 @@ data class OverviewUiState(
             (
                 module?.daemonRunning == true &&
                     module.socketReady &&
-                    backend in setOf("Stopped", "NoState") &&
-                    runtime.tailscale?.tailnet == null &&
+                    backend == "Stopped" &&
+                    runtime.tailscale?.haveNodeKey == false &&
+                    runtime.tailscale.tailnet == null &&
                     self?.ips.isNullOrEmpty()
             )
     val authUrl =
         runtime.tailscale
             ?.authUrl
             .orEmpty()
-            .takeIf { unauthenticated && it.isNotBlank() }
+            .takeIf { unauthenticated && backend != "NeedsMachineAuth" && it.isNotBlank() }
     val powerEnabled = !runtime.busy && (module?.socketReady == true || module?.daemonRunning == false)
     val powerLabel =
         when {

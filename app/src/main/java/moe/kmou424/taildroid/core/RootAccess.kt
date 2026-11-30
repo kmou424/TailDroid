@@ -8,6 +8,8 @@ import kotlinx.coroutines.withContext
 import moe.kmou424.taildroid.BuildConfig
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
@@ -51,8 +53,9 @@ class CancellableRootRunner : StreamingCommandRunner {
                                 "-c",
                                 ShellEscaper.command("/system/bin/sh", "-c", WRAPPER, "taildrop", "/system/bin/sh", "-c", "exec $command"),
                             ).start()
-                        continuation.invokeOnCancellation { runCatching { process.outputStream.close() } }
-                        awaitCommandOutput(process, stopOnStdout)
+                        val signal = CommandOutputSignal()
+                        continuation.invokeOnCancellation { signal.cancel() }
+                        awaitCommandOutput(process, signal, stopOnStdout)
                     }
                 continuation.resumeWith(result)
             }
@@ -62,20 +65,31 @@ class CancellableRootRunner : StreamingCommandRunner {
         // EOF on the private control pipe interrupts the CLI without signaling the daemon.
         const val WRAPPER = """exec 3<&0; "${'$'}@" </dev/null & child=${'$'}!;
             (read -r cancel <&3; if kill -TERM "${'$'}child" 2>/dev/null; then
-                sleep 1; kill -KILL "${'$'}child" 2>/dev/null; fi) & watcher=${'$'}!;
+            sleep 0.2; kill -KILL "${'$'}child" 2>/dev/null; fi) >/dev/null 2>&1 & watcher=${'$'}!;
             wait "${'$'}child"; status=${'$'}?; kill "${'$'}watcher" 2>/dev/null; exit "${'$'}status" """
+    }
+}
+
+internal class CommandOutputSignal {
+    val ready = CountDownLatch(1)
+    private val cancellation = AtomicBoolean()
+    val cancelled get() = cancellation.get()
+
+    fun cancel() {
+        cancellation.set(true)
+        ready.countDown()
     }
 }
 
 internal fun awaitCommandOutput(
     process: Process,
+    signal: CommandOutputSignal = CommandOutputSignal(),
     stopOnOutput: (String) -> Boolean,
 ): CommandResult {
-    val ready = CountDownLatch(1)
+    val readersDone = CountDownLatch(2)
     val lock = Any()
     val out = StringBuilder()
     val err = StringBuilder()
-    var openStreams = 2
     var stoppedEarly = false
     var failure: Throwable? = null
 
@@ -90,13 +104,13 @@ internal fun awaitCommandOutput(
                     val line = reader.readLine() ?: break
                     val stop =
                         synchronized(lock) {
-                            if (stoppedEarly || failure != null) {
+                            if (signal.cancelled || stoppedEarly || failure != null) {
                                 true
                             } else {
                                 buffer.appendLine(line)
                                 // Keep stdout and stderr separate so stderr cannot split a JSON object on stdout.
                                 stoppedEarly = stopOnOutput(buffer.toString())
-                                if (stoppedEarly) ready.countDown()
+                                if (stoppedEarly) signal.ready.countDown()
                                 stoppedEarly
                             }
                         }
@@ -106,26 +120,44 @@ internal fun awaitCommandOutput(
         } catch (error: Throwable) {
             synchronized(lock) {
                 if (!stoppedEarly && failure == null) failure = error
-                ready.countDown()
+                signal.ready.countDown()
             }
         } finally {
-            synchronized(lock) {
-                if (--openStreams == 0) ready.countDown()
-            }
+            readersDone.countDown()
+            if (readersDone.count == 0L) signal.ready.countDown()
         }
     }
 
-    process.outputStream.use {
-        watch("stdout", process.inputStream, out)
-        watch("stderr", process.errorStream, err)
-        ready.await()
-    }
     val capture =
-        synchronized(lock) {
-            failure?.let { throw it }
-            CommandResult(out.toString().trimEnd('\r', '\n'), err.toString().trimEnd('\r', '\n'), 0)
+        try {
+            watch("stdout", process.inputStream, out)
+            watch("stderr", process.errorStream, err)
+            signal.ready.await()
+            runCatching { process.outputStream.close() }
+            val result =
+                synchronized(lock) {
+                    failure?.let { throw it }
+                    CommandResult(out.toString().trimEnd('\r', '\n'), err.toString().trimEnd('\r', '\n'), 1)
+                }
+            if (!stoppedEarly) {
+                while (!signal.cancelled) {
+                    if (process.waitFor(100, TimeUnit.MILLISECONDS)) return result.copy(code = process.exitValue())
+                }
+            }
+            result
+        } finally {
+            if (process.isAlive) stopCommandProcess(process)
+            readersDone.await(500, TimeUnit.MILLISECONDS)
         }
-    return if (stoppedEarly) capture else capture.copy(code = process.waitFor())
+    return if (process.isAlive) capture else capture.copy(code = process.exitValue())
+}
+
+private fun stopCommandProcess(process: Process) {
+    runCatching { process.outputStream.close() }
+    if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+        process.destroyForcibly()
+        process.waitFor(500, TimeUnit.MILLISECONDS)
+    }
 }
 
 class ModuleSelfInstaller(

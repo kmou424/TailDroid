@@ -93,6 +93,7 @@
     <string name="proxy_off">Off</string>
     <string name="proxy_disable_hint">Leave blank to disable.</string>
     <string name="proxy_invalid_listen">Enter 127.0.0.1:port or [::1]:port (1–65535), without spaces.</string>
+    <string name="proxy_duplicate_listen">The proxy and DNS forwarder must use different listen addresses.</string>
     <string name="copy_mihomo_config">Copy mihomo Config</string>
     <string name="runtime_unsaved">Unsaved runtime changes</string>
     <string name="runtime_save_restart_hint">Save these changes to apply them. tailscaled will restart.</string>

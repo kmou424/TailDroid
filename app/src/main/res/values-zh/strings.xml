@@ -93,6 +93,7 @@
     <string name="proxy_off">关闭</string>
     <string name="proxy_disable_hint">留空表示关闭。</string>
     <string name="proxy_invalid_listen">请输入 127.0.0.1:端口或 [::1]:端口（1–65535），不要包含空格。</string>
+    <string name="proxy_duplicate_listen">代理和 DNS 转发器必须使用不同的监听地址。</string>
     <string name="copy_mihomo_config">复制 mihomo 配置</string>
     <string name="runtime_unsaved">有未保存的运行设置</string>
     <string name="runtime_save_restart_hint">保存这些设置后，tailscaled 将重启并应用更改。</string>
