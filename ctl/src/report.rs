@@ -10,7 +10,7 @@ use std::{
 
 use flate2::read::GzDecoder;
 
-use crate::{Result, Runtime, atomic_write, command, decimal, json, sys};
+use crate::{Result, Runtime, atomic_write, command, decimal, json, localapi, split_tunnel, sys};
 
 impl Runtime {
     pub(crate) fn status_json(&self) -> Result<String> {
@@ -26,7 +26,19 @@ impl Runtime {
             }
         }
         let pid = self.read_daemon_pid();
-        let receiving = pid.and_then(|pid| self.daemon_taildrop_dir(pid)).is_some();
+        let socket = self.socket();
+        let ready = socket_ready(&socket);
+        let api = if pid.is_some() && ready {
+            localapi::get_runtime(&socket)
+        } else {
+            None
+        };
+        let receiving = api.as_ref().map_or_else(
+            || pid.and_then(|pid| self.daemon_taildrop_dir(pid)).is_some(),
+            |api| api.direct_file_mode_active,
+        );
+        let split_active =
+            pid.is_some() && &config["APP_SPLIT_MODE"] != "off" && self.split_tunnel_active();
         let wanted = fs::read_to_string(self.run.join("daemon.wanted")).unwrap_or_default();
         let wanted = wanted
             .split_once('\n')
@@ -37,14 +49,18 @@ impl Runtime {
         json::string(&mut out, version);
         let _ = write!(
             out,
-            r#","moduleVersionCode":{version_code},"daemonRunning":{},"daemonPid":{},"daemonWanted":"{wanted}","socketReady":{},"taildropAutoReceiveRunning":{receiving},"tailscaleVersion":"#,
+            r#","moduleVersionCode":{version_code},"daemonRunning":{},"daemonPid":{},"daemonWanted":"{wanted}","socketReady":{ready},"taildropAutoReceiveRunning":{receiving},"tailscaleVersion":"#,
             pid.is_some(),
             pid.map_or_else(|| "null".into(), |pid| pid.to_string()),
-            socket_ready(&self.socket()),
         );
         json::string(&mut out, &self.tailscale_version());
         out.push_str(r#","wakeMode":"#);
         json::string(&mut out, &config["WAKE_MODE"]);
+        let _ = write!(
+            out,
+            r#","splitTunnelActive":{split_active},"capabilities":"#
+        );
+        self.write_capabilities(&mut out, api.is_some());
         out.push_str(r#","config":{"#);
         for (i, (key, value)) in config.iter().enumerate() {
             if i > 0 {
@@ -56,6 +72,60 @@ impl Runtime {
         }
         out.push_str("}}");
         Ok(out)
+    }
+
+    fn write_capabilities(&self, out: &mut String, live_hot_reload: bool) {
+        let skip_dumpsys = env::var_os("TAILDROID_SKIP_DUMPSYS").is_some_and(|s| s == "1");
+        let cached = self.boot_capabilities(skip_dumpsys);
+        let tun = kernel_tun();
+        let wireguard = Path::new("/sys/module/wireguard").is_dir() || cached.wireguard_config;
+        let ipv6 =
+            fs::read_to_string(self.proc.join("net/if_inet6")).is_ok_and(|text| ipv6_global(&text));
+        let _ = write!(
+            out,
+            r#"{{"kernelTun":{tun},"kernelWireGuard":{wireguard},"uidSplitTunnel":{},"liveHotReload":{live_hot_reload},"ipv6Global":{ipv6},"socketKeepaliveOffload":"#,
+            cached.uid_split_tunnel,
+        );
+        if let Some((cellular, wifi)) = cached.keepalives.filter(|_| !skip_dumpsys) {
+            let _ = write!(out, r#"{{"wifiSlots":{wifi},"cellularSlots":{cellular}}}"#);
+        } else {
+            out.push_str("null");
+        }
+        out.push('}');
+    }
+
+    fn boot_capabilities(&self, skip_dumpsys: bool) -> BootCapabilities {
+        let boot =
+            fs::read_to_string(self.proc.join("sys/kernel/random/boot_id")).unwrap_or_default();
+        let boot = match boot.trim() {
+            "" => "host",
+            id => id,
+        };
+        let path = self.run.join("capabilities.cache");
+        let load = || {
+            let text = fs::read_to_string(&path).ok()?;
+            let (header, values) = text.split_once('\n')?;
+            (header == boot).then_some(())?;
+            BootCapabilities::decode(values)
+        };
+        if let Some(cache) = load() {
+            return cache;
+        }
+        let _lock = self.lock("capabilities.lock", false).ok();
+        if let Some(cache) = load() {
+            return cache;
+        }
+        let cache = BootCapabilities {
+            wireguard_config: wireguard_config(&self.proc.join("config.gz")),
+            uid_split_tunnel: self.uid_rule_supported(),
+            keepalives: if skip_dumpsys {
+                None
+            } else {
+                probe_keepalives()
+            },
+        };
+        let _ = atomic_write(&path, cache.encode(boot).as_bytes(), 0o600);
+        cache
     }
 
     pub(crate) fn tailscale_version(&self) -> String {
@@ -182,7 +252,7 @@ impl Runtime {
                 ),
             );
         }
-        if fs::metadata("/dev/net/tun").is_ok_and(|m| m.file_type().is_char_device()) {
+        if kernel_tun() {
             check("tun", "Kernel TUN", "pass", "/dev/net/tun");
         } else {
             check(
@@ -194,7 +264,7 @@ impl Runtime {
         }
         let missing: Vec<_> = ["ip", "iptables", "ip6tables"]
             .into_iter()
-            .filter(|name| !on_path(name))
+            .filter(|name| split_tunnel::find_on_path(name).is_none())
             .collect();
         if missing.is_empty() {
             check(
@@ -249,12 +319,87 @@ impl Runtime {
     }
 }
 
-fn on_path(name: &str) -> bool {
-    env::var_os("PATH").is_some_and(|path| {
-        env::split_paths(&path).any(|dir| {
-            let path = dir.join(name);
-            path.is_file() && sys::executable(&path)
+struct BootCapabilities {
+    wireguard_config: bool,
+    uid_split_tunnel: bool,
+    keepalives: Option<(u32, u32)>,
+}
+
+impl BootCapabilities {
+    fn decode(values: &str) -> Option<Self> {
+        let mut lines = values.lines();
+        let wireguard_config = lines.next()?.parse().ok()?;
+        let uid_split_tunnel = lines.next()?.parse().ok()?;
+        let keepalives = match lines.next()? {
+            "none" => None,
+            counts => {
+                let (cellular, wifi) = counts.split_once(',')?;
+                Some((cellular.parse().ok()?, wifi.parse().ok()?))
+            }
+        };
+        lines.next().is_none().then_some(Self {
+            wireguard_config,
+            uid_split_tunnel,
+            keepalives,
         })
+    }
+
+    fn encode(&self, boot: &str) -> String {
+        let slots = self.keepalives.map_or_else(
+            || "none".into(),
+            |(cellular, wifi)| format!("{cellular},{wifi}"),
+        );
+        format!(
+            "{boot}\n{}\n{}\n{slots}\n",
+            self.wireguard_config, self.uid_split_tunnel
+        )
+    }
+}
+
+fn kernel_tun() -> bool {
+    fs::metadata("/dev/net/tun").is_ok_and(|m| m.file_type().is_char_device())
+}
+
+fn ipv6_global(text: &str) -> bool {
+    text.lines().any(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        let address = fields.next().unwrap_or_default();
+        address.len() == 32
+            && address.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && u8::from_str_radix(&address[..2], 16).is_ok_and(|byte| (0x20..=0x3f).contains(&byte))
+            && fields.nth(2) == Some("00")
+            && fields
+                .nth(1)
+                .is_some_and(|interface| interface != "lo" && !interface.starts_with("tailscale"))
+    })
+}
+
+fn probe_keepalives() -> Option<(u32, u32)> {
+    let path = Path::new("/system/bin/dumpsys");
+    if !path.is_file() {
+        return None;
+    }
+    let output = command(path)
+        .args(["-t", "1", "connectivity"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output.status.success().then_some(())?;
+    parse_keepalives(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_keepalives(text: &str) -> Option<(u32, u32)> {
+    text.lines().find_map(|line| {
+        let counts = line.trim().strip_prefix("Supported Socket keepalives:")?;
+        let mut counts = counts
+            .trim()
+            .strip_prefix('[')?
+            .strip_suffix(']')?
+            .split(',');
+        let cellular = counts.next()?.trim().parse().ok()?;
+        let wifi = counts.next()?.trim().parse().ok()?;
+        (cellular != 0 || wifi != 0).then_some((cellular, wifi))
     })
 }
 
@@ -276,4 +421,37 @@ pub(crate) fn wireguard_config(path: &Path) -> bool {
         line.clear();
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_keepalive_slots_in_android_transport_order() {
+        assert_eq!(
+            parse_keepalives("other\n  Supported Socket keepalives: [1, 3, 0]"),
+            Some((1, 3))
+        );
+        assert_eq!(
+            parse_keepalives("Supported Socket keepalives: [0, 0, 2]"),
+            None
+        );
+        assert_eq!(parse_keepalives("Supported Socket keepalives: [2]"), None);
+    }
+
+    #[test]
+    fn excludes_loopback_tailnet_non_global_and_non_internet_addresses() {
+        let excluded = "\
+20010db8000000000000000000000001 01 40 00 80 lo
+30010db8000000000000000000000001 02 40 00 80 tailscaleX
+20010db8000000000000000000000001 03 40 20 80 wlan0
+fc000000000000000000000000000001 03 40 00 80 wlan0
+fe800000000000000000000000000001 03 40 20 80 wlan0
+40000000000000000000000000000001 03 40 00 80 wlan0";
+        assert!(!ipv6_global(excluded));
+        assert!(ipv6_global(&format!(
+            "{excluded}\n3fff0000000000000000000000000001 04 40 00 80 rmnet0"
+        )));
+    }
 }

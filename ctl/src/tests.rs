@@ -1,8 +1,8 @@
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     os::unix::{
-        fs::{MetadataExt, PermissionsExt},
+        fs::{FileTypeExt, MetadataExt, PermissionsExt},
         net::UnixListener,
     },
     path::PathBuf,
@@ -39,6 +39,7 @@ impl Fixture {
             root.join("mod \"q\"\\dir"),
             root.join("data"),
             root.join("proc"),
+            Some(root.join("missing-ip").into_os_string()),
         );
         fs::create_dir_all(rt.module.join("bin")).unwrap();
         fs::create_dir_all(&rt.run).unwrap();
@@ -63,6 +64,47 @@ impl Fixture {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
+
+    fn with_localapi(&self, response: Vec<u8>, client: impl FnOnce(&Path)) -> (String, String) {
+        use std::{thread, time::Duration};
+
+        let path = self.rt.socket();
+        let cwd = std::env::current_dir().unwrap();
+        let path = path.strip_prefix(&cwd).unwrap_or(&path);
+        let listener = UnixListener::bind(path).unwrap();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut headers = String::new();
+            let mut length = 0;
+            loop {
+                let start = headers.len();
+                assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+                let header = &headers[start..];
+                if let Some(size) = header.strip_prefix("Content-Length: ") {
+                    length = size.trim_end().parse().unwrap();
+                }
+                if header == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            stream.write_all(&response).unwrap();
+            (headers, String::from_utf8(body).unwrap())
+        });
+        client(path);
+        let request = worker.join().unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(request.0.contains("\r\nHost: local-tailscaled.sock\r\n"));
+        assert!(request.0.contains("\r\nConnection: close\r\n"));
+        assert!(!request.0.contains("Origin:"));
+        assert!(!request.0.contains("Referer:"));
+        request
+    }
 }
 
 impl Drop for Fixture {
@@ -75,6 +117,7 @@ const DEFAULT_CONF: &str = concat!(
     "AUTO_START=true\nTUN_MODE=kernel\nTUN_NAME=tailscale0\nPORT=41641\n",
     "TAILDROP_DIR=/sdcard/Download/Taildrop\nTAILDROP_AUTO_RECEIVE=true\n",
     "VERBOSE=0\nEXTRA_DAEMON_FLAGS=\nWAKE_MODE=off\n",
+    "APP_SPLIT_MODE=off\nAPP_SPLIT_PACKAGES=\n",
 );
 
 #[test]
@@ -98,6 +141,8 @@ fn config_defaults_and_normalized_updates() {
             "--no-logs-no-support --debug=127.0.0.1:4000",
         ),
         ("WAKE_MODE", "off", "off"),
+        ("APP_SPLIT_MODE", "include", "include"),
+        ("APP_SPLIT_PACKAGES", "A_b.0,com._test", "A_b.0,com._test"),
     ] {
         assert_eq!(f.ctl(&["config", "set", key, value]).unwrap().0, 0);
         assert_eq!(
@@ -149,6 +194,11 @@ fn config_rejects_invalid_or_injected_values_without_writing() {
         ("VERBOSE", "3"),
         ("VERBOSE", "01"),
         ("WAKE_MODE", "on"),
+        ("APP_SPLIT_MODE", "on"),
+        ("APP_SPLIT_PACKAGES", ",com.example"),
+        ("APP_SPLIT_PACKAGES", "com..example"),
+        ("APP_SPLIT_PACKAGES", "0com.example"),
+        ("APP_SPLIT_PACKAGES", "com.例"),
         ("TAILDROP_DIR", "relative"),
         ("TAILDROP_DIR", "/data/local/Download"),
         ("TAILDROP_DIR", "/storage/emulated/10/Download"),
@@ -244,6 +294,12 @@ fn module_description_is_atomically_replaced_without_double_tags() {
             .ends_with("description=[Running] TailDroid\n")
     );
     f.rt.set_description("Stopped").unwrap();
+    fs::write(
+        &path,
+        "id=taildroid\nversion=1.2.3\nversionCode=00042\n\
+         description=[Starting] [Running] [Needs Login] [Active | fd7a:115c:a1e0::10] TailDroid\n",
+    )
+    .unwrap();
     f.rt.set_description("Stopped").unwrap();
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
@@ -262,12 +318,25 @@ fn status_exact_schema_and_socket_presence() {
     let expected = concat!(
         r#"{"moduleVersion":"1.2.3","moduleVersionCode":42,"daemonRunning":false,"daemonPid":null,"#,
         r#""daemonWanted":"stopped","socketReady":false,"taildropAutoReceiveRunning":false,"#,
-        r#""tailscaleVersion":"1.2.3 \"nightly\"\\dev\tbuild","wakeMode":"off","config":{"#,
+        r#""tailscaleVersion":"1.2.3 \"nightly\"\\dev\tbuild","wakeMode":"off","splitTunnelActive":false,"#,
+        r#""capabilities":{"kernelTun":<tun>,"kernelWireGuard":<wg>,"uidSplitTunnel":false,"liveHotReload":false,"ipv6Global":false,"socketKeepaliveOffload":null},"config":{"#,
         r#""AUTO_START":"true","TUN_MODE":"kernel","TUN_NAME":"tailscale0","PORT":"41641","#,
         r#""TAILDROP_DIR":"/sdcard/Download/Taildrop","TAILDROP_AUTO_RECEIVE":"true","VERBOSE":"0","#,
-        r#""EXTRA_DAEMON_FLAGS":"","WAKE_MODE":"off"}}"#,
+        r#""EXTRA_DAEMON_FLAGS":"","WAKE_MODE":"off","APP_SPLIT_MODE":"off","APP_SPLIT_PACKAGES":""}}"#,
         "\n",
-    );
+    )
+    .replace(
+        "<tun>",
+        &fs::metadata("/dev/net/tun")
+            .is_ok_and(|meta| meta.file_type().is_char_device())
+            .to_string(),
+    )
+    .replace("<wg>", &Path::new("/sys/module/wireguard").is_dir().to_string());
+    fs::write(
+        f.rt.run.join("capabilities.cache"),
+        "host\nfalse\nfalse\nnone\n",
+    )
+    .unwrap();
     assert_eq!(f.ctl(&["status", "--json"]).unwrap().1, expected);
     let path = f.rt.socket();
     let cwd = std::env::current_dir().unwrap();
@@ -276,6 +345,105 @@ fn status_exact_schema_and_socket_presence() {
         f.ctl(&["status", "--json"]).unwrap().1,
         expected.replace(r#""socketReady":false"#, r#""socketReady":true"#)
     );
+}
+
+#[test]
+fn localapi_reads_chunked_runtime_json_and_rejects_invalid_status() {
+    let f = Fixture::new();
+    let chunks = [
+        r#"{"tailscaleIPs":["100.64.0.1"],"directFileRoot":"/Taildrop/"#,
+        r#"\uD83D\uDE80","directFileModeActive":true,"extensionVersion":1}"#,
+    ];
+    let chunks: String = chunks
+        .iter()
+        .map(|chunk| format!("{:x};test=1\r\n{chunk}\r\n", chunk.len()))
+        .collect();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ntRaNsFeR-EnCoDiNg: Chunked\r\n\r\n\
+         {chunks}0\r\nX-Trailer: example\r\n\r\n"
+    );
+    let (headers, body) = f.with_localapi(response.into_bytes(), |socket| {
+        assert_eq!(
+            localapi::get_runtime(socket).unwrap(),
+            localapi::RuntimeApiStatus {
+                extension_version: 1,
+                direct_file_root: "/Taildrop/🚀".into(),
+                direct_file_mode_active: true,
+            }
+        );
+    });
+    assert!(headers.starts_with("GET /localapi/v0/taildroid/runtime HTTP/1.1\r\n"));
+    assert!(body.is_empty());
+
+    f.with_localapi(
+        b"HTTP/1.1 200 OK\r\n\r\n{\"extensionVersion\":1,\"directFileRoot\":\"\",\
+          \"directFileModeActive\":false}"
+            .to_vec(),
+        |socket| {
+            assert!(
+                !localapi::get_runtime(socket)
+                    .unwrap()
+                    .direct_file_mode_active
+            )
+        },
+    );
+
+    for response in [
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{}",
+        "HTTP/1.1 200 OK\r\n\r\n{\"extensionVersion\":1,\"directFileModeActive\":true}",
+        "HTTP/1.1 200 OK\r\n\r\n{\"extensionVersion\":1,\"directFileRoot\":\"\",\
+         \"directFileModeActive\":false,\"extra\":01}",
+    ] {
+        f.with_localapi(response.as_bytes().to_vec(), |socket| {
+            assert!(localapi::get_runtime(socket).is_none());
+        });
+    }
+}
+
+#[test]
+fn localapi_runtime_read_times_out_when_listener_does_not_respond() {
+    use std::time::{Duration, Instant};
+
+    let f = Fixture::new();
+    let path = f.rt.socket();
+    let cwd = std::env::current_dir().unwrap();
+    let path = path.strip_prefix(&cwd).unwrap_or(&path);
+    let _listener = UnixListener::bind(path).unwrap();
+    let start = Instant::now();
+    assert!(localapi::get_runtime(path).is_none());
+    assert!((Duration::from_millis(400)..Duration::from_secs(2)).contains(&start.elapsed()));
+}
+
+#[test]
+fn localapi_posts_escaped_root_and_distinguishes_unsupported_from_rejected() {
+    use localapi::TaildropReloadResult::*;
+
+    let f = Fixture::new();
+    assert_eq!(localapi::set_taildrop(&f.rt.socket(), ""), Unsupported);
+    for (status, response_body, expected) in [
+        ("200 OK", "", Reloaded),
+        ("404 Not Found", "", Unsupported),
+        ("405 Method Not Allowed", "", Unsupported),
+        (
+            "400 Bad Request",
+            r#"{"error":"bad \"root\""}"#,
+            Rejected("bad \"root\"".into()),
+        ),
+        (
+            "503 Service Unavailable",
+            "not json",
+            Rejected("LocalAPI returned HTTP 503".into()),
+        ),
+    ] {
+        let response = format!("HTTP/1.1 {status}\r\nConnection: close\r\n\r\n{response_body}");
+        let (headers, body) = f.with_localapi(response.into_bytes(), |socket| {
+            assert_eq!(localapi::set_taildrop(socket, "/quoted\"\\\n"), expected);
+        });
+        assert!(headers.starts_with("POST /localapi/v0/taildroid/taildrop HTTP/1.1\r\n"));
+        assert!(headers.contains("\r\nContent-Type: application/json\r\n"));
+        assert_eq!(body, r#"{"directFileRoot":"/quoted\"\\\n"}"#);
+    }
 }
 
 #[test]
@@ -565,6 +733,8 @@ fn invalid_command_shapes_report_usage_without_side_effects() {
         &["logs", "other"],
         &["logs", "daemon", "5"],
         &["taildrop"],
+        &["split-tunnel"],
+        &["split-tunnel", "sync", "extra"],
         &["doctor"],
         &["supervise", "extra"],
     ] {

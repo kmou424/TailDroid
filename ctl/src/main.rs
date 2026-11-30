@@ -1,7 +1,9 @@
 mod config;
 mod daemon;
 mod json;
+mod localapi;
 mod report;
+mod split_tunnel;
 mod supervise;
 mod sys;
 
@@ -23,7 +25,7 @@ use config::Config;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "Usage: taildroid-ctl {start|stop|restart|status --json|config get [KEY]|config set KEY VALUE|logs daemon|service [--lines N]|taildrop receive [--once]|doctor --json|supervise}";
+const USAGE: &str = "Usage: taildroid-ctl {start|stop|restart|status --json|config get [KEY]|config set KEY VALUE|logs daemon|service [--lines N]|taildrop receive [--once]|split-tunnel sync|doctor --json|supervise}";
 const DIRECT_TAILDROP_ENV: &str = "TAILDROID_TAILDROP_DIR";
 
 struct Runtime {
@@ -31,16 +33,18 @@ struct Runtime {
     data: PathBuf,
     run: PathBuf,
     proc: PathBuf,
+    ip_override: Option<OsString>,
 }
 
 impl Runtime {
-    fn new(module: PathBuf, data: PathBuf, proc: PathBuf) -> Self {
+    fn new(module: PathBuf, data: PathBuf, proc: PathBuf, ip_override: Option<OsString>) -> Self {
         let run = data.join("run");
         Self {
             module,
             data,
             run,
             proc,
+            ip_override,
         }
     }
 
@@ -54,6 +58,7 @@ impl Runtime {
             path("TAILDROID_MODDIR", "/data/adb/modules/taildroid"),
             path("TAILDROID_DATA_DIR", "/data/adb/taildroid"),
             path("TAILDROID_PROC_DIR", "/proc"),
+            env::var_os("TAILDROID_IP_BIN").filter(|value| !value.is_empty()),
         )
     }
 
@@ -100,13 +105,32 @@ impl Runtime {
             create_taildrop_dir(&config["TAILDROP_DIR"])?;
         }
         config.write(&self.config_path())?;
-        if matches!(key, "TAILDROP_AUTO_RECEIVE" | "TAILDROP_DIR")
-            && let Some(pid) = self.read_daemon_pid()
-            && config.direct_taildrop().map(str::as_bytes)
-                != self.daemon_taildrop_dir(pid).as_deref()
-        {
-            self.stop_daemon()?;
-            self.start_daemon()?;
+        match key {
+            "TAILDROP_AUTO_RECEIVE" | "TAILDROP_DIR" => {
+                if let Some(pid) = self.read_daemon_pid() {
+                    let target = config.direct_taildrop();
+                    match localapi::set_taildrop(&self.socket(), target.unwrap_or("")) {
+                        localapi::TaildropReloadResult::Reloaded => return Ok(()),
+                        localapi::TaildropReloadResult::Unsupported => {
+                            if target.map(str::as_bytes) != self.daemon_taildrop_dir(pid).as_deref()
+                            {
+                                self.stop_daemon()?;
+                                self.start_daemon()?;
+                            }
+                        }
+                        localapi::TaildropReloadResult::Rejected(message) => {
+                            return Err(format!("Taildrop live reload failed: {message}").into());
+                        }
+                    }
+                }
+            }
+            "APP_SPLIT_MODE" | "APP_SPLIT_PACKAGES" if self.read_daemon_pid().is_some() => {
+                self.reconcile_split_tunnel(
+                    &config["APP_SPLIT_MODE"],
+                    &config["APP_SPLIT_PACKAGES"],
+                )?;
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -286,6 +310,13 @@ fn run(rt: &Runtime, args: &[&str], out: &mut impl Write) -> Result<u8> {
         ["taildrop", "receive"] | ["taildrop", "receive", "--once"] => {
             return rt.receive(Path::new(&rt.config()?["TAILDROP_DIR"]));
         }
+        ["split-tunnel", "sync"] => rt.with_control_lock(|| {
+            if rt.read_daemon_pid().is_none() {
+                return rt.reconcile_split_tunnel("off", "");
+            }
+            let config = rt.config()?;
+            rt.reconcile_split_tunnel(&config["APP_SPLIT_MODE"], &config["APP_SPLIT_PACKAGES"])
+        })?,
         ["supervise"] => supervise::run(rt)?,
         _ => return Err(USAGE.into()),
     }

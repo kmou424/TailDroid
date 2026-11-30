@@ -2,7 +2,7 @@ use std::{fs, io, path::Path};
 
 use crate::{Result, atomic_write, decimal};
 
-const DEFAULTS: [(&str, &str); 9] = [
+const DEFAULTS: [(&str, &str); 11] = [
     ("AUTO_START", "true"),
     ("TUN_MODE", "kernel"),
     ("TUN_NAME", "tailscale0"),
@@ -12,6 +12,8 @@ const DEFAULTS: [(&str, &str); 9] = [
     ("VERBOSE", "0"),
     ("EXTRA_DAEMON_FLAGS", ""),
     ("WAKE_MODE", "off"),
+    ("APP_SPLIT_MODE", "off"),
+    ("APP_SPLIT_PACKAGES", ""),
 ];
 
 pub(crate) struct Config([String; DEFAULTS.len()]);
@@ -163,6 +165,21 @@ fn validate<'a>(key: &str, value: &'a str) -> Option<&'a str> {
                 })
         }
         "WAKE_MODE" => value == "off",
+        "APP_SPLIT_MODE" => matches!(value, "off" | "exclude" | "include"),
+        "APP_SPLIT_PACKAGES" => {
+            value.is_empty()
+                || (value.len() <= 8192
+                    && value.split(',').all(|package| {
+                        package
+                            .as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_alphabetic)
+                            && package.contains('.')
+                            && package
+                                .split('.')
+                                .all(|part| !part.is_empty() && allowed(part, b"_"))
+                    }))
+        }
         _ => false,
     };
     valid.then_some(value)

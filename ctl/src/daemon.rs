@@ -92,12 +92,7 @@ impl Runtime {
                 output.extend_from_slice(b"description=[");
                 output.extend_from_slice(tag.as_bytes());
                 output.extend_from_slice(b"] ");
-                output.extend_from_slice(
-                    description
-                        .strip_prefix(b"[Running] ")
-                        .or_else(|| description.strip_prefix(b"[Stopped] "))
-                        .unwrap_or(description),
-                );
+                output.extend_from_slice(strip_status_tags(description));
             } else {
                 output.extend_from_slice(line);
             }
@@ -121,6 +116,7 @@ impl Runtime {
         self.set_wanted(b"running\n")?;
         if self.read_daemon_pid().is_some() {
             self.set_description("Running")?;
+            self.sync_split_tunnel_on_start(&config);
             return Ok(None);
         }
         let binary = self.daemon_bin();
@@ -207,7 +203,16 @@ impl Runtime {
             let _ = child.wait();
             return Err(error.into());
         }
+        self.sync_split_tunnel_on_start(&config);
         Ok(Some(child))
+    }
+
+    fn sync_split_tunnel_on_start(&self, config: &Config) {
+        if let Err(error) =
+            self.reconcile_split_tunnel(&config["APP_SPLIT_MODE"], &config["APP_SPLIT_PACKAGES"])
+        {
+            eprintln!("Warning: {error}");
+        }
     }
 
     pub(crate) fn stop_daemon(&self) -> Result<()> {
@@ -224,6 +229,9 @@ impl Runtime {
                     return Err("tailscaled did not stop".into());
                 }
             }
+        }
+        if let Err(error) = self.reconcile_split_tunnel("off", "") {
+            eprintln!("Warning: {error}");
         }
         let binary = self.daemon_bin();
         if had_pidfile && sys::executable(&binary) {
@@ -251,6 +259,24 @@ impl Runtime {
     fn wait_until_stopped(&self, pid: i32, timeout: Duration) -> io::Result<bool> {
         Ok(wait_for(timeout, || Ok((!self.is_daemon(pid)).then_some(())))?.is_some())
     }
+}
+
+fn strip_status_tags(mut description: &[u8]) -> &[u8] {
+    while let Some(end) = description.windows(2).position(|pair| pair == b"] ") {
+        let tag = &description[..end];
+        if !matches!(
+            tag,
+            b"[Running" | b"[Stopped" | b"[Starting" | b"[Needs Login"
+        ) && !tag
+            .strip_prefix(b"[Active | ")
+            .and_then(|ip| std::str::from_utf8(ip).ok())
+            .is_some_and(|ip| ip.parse::<std::net::IpAddr>().is_ok())
+        {
+            break;
+        }
+        description = &description[end + 2..];
+    }
+    description
 }
 
 fn wait_for<T>(
