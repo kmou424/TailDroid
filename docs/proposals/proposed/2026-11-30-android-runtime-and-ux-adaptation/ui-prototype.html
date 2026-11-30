@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TailDroid — Wave 3 Android UX &amp; Split Tunneling Prototype (Miuix &amp; Material 3)</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Roboto", "Noto Sans CJK SC", sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", "Roboto Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: var(--font-sans);
+    background: #0d111a;
+    color: #e6ebf5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 16px 48px;
+    gap: 16px;
+  }
+  .toolbar {
+    width: 100%;
+    max-width: 1180px;
+    background: rgba(22, 27, 38, 0.94);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px;
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .toolbar h1 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; margin-right: auto; }
+  .toolbar h1 span { color: #8ab4f8; font-weight: 500; font-size: 12px; margin-left: 8px; }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #94a3b8; }
+  .seg {
+    display: inline-flex; flex-wrap: wrap;
+    background: rgba(255,255,255,0.05);
+    padding: 3px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+  .seg button {
+    border: none; background: transparent; color: #94a3b8;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 9px; border-radius: 7px; cursor: pointer;
+    transition: all .15s ease;
+  }
+  .seg button.active { background: #2c71e8; color: #fff; }
+  .action-chip {
+    border: 1px solid rgba(138,180,248,0.28);
+    background: rgba(44,113,232,0.16);
+    color: #dbeafe;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 6px 10px; border-radius: 9px; cursor: pointer;
+  }
+  .action-chip:hover { background: rgba(44,113,232,0.28); }
+
+  .workspace {
+    width: 100%;
+    max-width: 1180px;
+    display: grid;
+    grid-template-columns: 392px 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 900px) {
+    .workspace { grid-template-columns: 1fr; justify-items: center; }
+  }
+
+  /* Theme tokens matching TaildroidDesignTokens.kt */
+  .phone[data-mode="miuix"][data-theme="light"] {
+    --bg: #f4f5f7; --card: #ffffff; --surface-alt: #eef0f4;
+    --fg: #111827; --muted: #64748b; --divider: rgba(15,23,42,0.08);
+    --accent: #3482ff; --accent-fg: #ffffff; --icon-btn: rgba(15,23,42,0.06);
+    --hero-bg: linear-gradient(135deg, #1b7f4c 0%, #15623b 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.84); --hero-badge: rgba(255,255,255,0.18);
+    --hero-cta-bg: #ffffff; --hero-cta-fg: #0e4f28;
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2;
+    --info-fg: #174ea6; --info-bg: #dce8ff;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6;
+    --err-fg: #93000a; --err-bg: #ffdad6;
+    --neu-fg: #334155; --neu-bg: #eceff4;
+  }
+  .phone[data-mode="miuix"][data-theme="dark"] {
+    --bg: #111318; --card: #1c1f26; --surface-alt: #252932;
+    --fg: #f1f5f9; --muted: #94a3b8; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --icon-btn: rgba(255,255,255,0.08);
+    --hero-bg: linear-gradient(135deg, #144d31 0%, #0f3824 100%);
+    --hero-fg: #ecfdf5; --hero-sub: rgba(236,253,245,0.78); --hero-badge: rgba(255,255,255,0.12);
+    --hero-cta-bg: #a6f4c5; --hero-cta-fg: #09321b;
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #23262c;
+  }
+  .phone[data-mode="miuix"][data-theme="amoled"] {
+    --bg: #000000; --card: #15171c; --surface-alt: #1f2229;
+    --fg: #f8fafc; --muted: #94a3b8; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --icon-btn: rgba(255,255,255,0.09);
+    --hero-bg: linear-gradient(135deg, #12442b 0%, #0b2d1c 100%);
+    --hero-fg: #ecfdf5; --hero-sub: rgba(236,253,245,0.78); --hero-badge: rgba(255,255,255,0.12);
+    --hero-cta-bg: #a6f4c5; --hero-cta-fg: #09321b;
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #23262c;
+  }
+  .phone[data-mode="material"][data-theme="light"] {
+    --bg: #f8f9ff; --card: #edf1fa; --surface-alt: #e3e8f5;
+    --fg: #191c22; --muted: #565e71; --divider: rgba(25,28,34,0.07);
+    --accent: #3859a8; --accent-fg: #ffffff; --icon-btn: #dce2f9;
+    --hero-bg: linear-gradient(135deg, #2d4d99 0%, #233b7a 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.84); --hero-badge: rgba(255,255,255,0.16);
+    --hero-cta-bg: #dbe1ff; --hero-cta-fg: #142a63;
+    --gutter: 16px; --gap: 16px; --radius: 20px; --hero-radius: 28px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2;
+    --info-fg: #174ea6; --info-bg: #dce8ff;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6;
+    --err-fg: #93000a; --err-bg: #ffdad6;
+    --neu-fg: #334155; --neu-bg: #eceff4;
+  }
+  .phone[data-mode="material"][data-theme="dark"] {
+    --bg: #11131a; --card: #1d2029; --surface-alt: #272b36;
+    --fg: #e2e5f0; --muted: #9aa2b6; --divider: rgba(255,255,255,0.07);
+    --accent: #b3c5ff; --accent-fg: #0f265d; --icon-btn: #2b3248;
+    --hero-bg: linear-gradient(135deg, #22356b 0%, #192751 100%);
+    --hero-fg: #eef2ff; --hero-sub: rgba(238,242,255,0.78); --hero-badge: rgba(255,255,255,0.12);
+    --hero-cta-bg: #b3c5ff; --hero-cta-fg: #0f265d;
+    --gutter: 16px; --gap: 16px; --radius: 20px; --hero-radius: 28px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #23262c;
+  }
+  .phone[data-mode="material"][data-theme="amoled"] {
+    --bg: #000000; --card: #161820; --surface-alt: #21242f;
+    --fg: #edf0fa; --muted: #9aa2b6; --divider: rgba(255,255,255,0.07);
+    --accent: #b3c5ff; --accent-fg: #0f265d; --icon-btn: #252c40;
+    --hero-bg: linear-gradient(135deg, #1d2e5c 0%, #142146 100%);
+    --hero-fg: #eef2ff; --hero-sub: rgba(238,242,255,0.78); --hero-badge: rgba(255,255,255,0.12);
+    --hero-cta-bg: #b3c5ff; --hero-cta-fg: #0f265d;
+    --gutter: 16px; --gap: 16px; --radius: 20px; --hero-radius: 28px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510;
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #23262c;
+  }
+
+  .phone {
+    width: 392px; height: 836px;
+    border-radius: 44px;
+    border: 8px solid #222733;
+    box-shadow: 0 28px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
+    overflow: hidden; position: relative;
+    display: flex; flex-direction: column;
+    background: var(--bg); color: var(--fg);
+    transition: background .18s ease, color .18s ease;
+  }
+  .status-bar {
+    height: 34px; padding: 10px 24px 0;
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; font-weight: 600; flex-shrink: 0;
+  }
+  .notif-banner {
+    position: absolute; top: 38px; left: 12px; right: 12px; z-index: 60;
+    background: var(--card); color: var(--fg);
+    border: 1px solid var(--divider);
+    border-radius: 20px; padding: 12px 14px;
+    box-shadow: 0 16px 36px rgba(0,0,0,0.34);
+    display: none; flex-direction: column; gap: 8px;
+  }
+  .notif-banner.show { display: flex; }
+  .notif-top { display: flex; align-items: center; gap: 10px; }
+  .notif-icon { width: 32px; height: 32px; border-radius: 10px; background: var(--info-bg); color: var(--info-fg); display: grid; place-items: center; font-weight: 700; font-size: 13px; flex-shrink: 0; }
+  .notif-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .notif-actions button {
+    border: none; background: var(--surface-alt); color: var(--accent);
+    font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  }
+
+  .topbar {
+    padding: 8px var(--gutter) 8px;
+    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .topbar-btn {
+    width: 38px; height: 38px; border-radius: 999px; border: none; cursor: pointer;
+    display: grid; place-items: center;
+    background: var(--icon-btn); color: var(--fg); flex-shrink: 0;
+    font-size: 16px; font-weight: 600;
+  }
+  .topbar-title { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; flex: 1; padding-left: 4px; }
+  .topbar-title.sub { font-size: 19px; font-weight: 650; }
+
+  .scroll-area {
+    flex: 1; overflow-y: auto;
+    padding: 4px var(--gutter) 118px;
+    display: flex; flex-direction: column; gap: var(--gap);
+  }
+  .section-title {
+    font-size: 12.5px; font-weight: 600;
+    color: var(--muted);
+    padding: 2px 6px 6px;
+  }
+  .phone[data-mode="material"] .section-title { color: var(--accent); }
+
+  /* Hero */
+  .hero {
+    background: var(--hero-bg); color: var(--hero-fg);
+    border-radius: var(--hero-radius); padding: 18px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .hero-head { display: flex; align-items: center; gap: 12px; }
+  .medallion {
+    width: 44px; height: 44px; border-radius: 999px;
+    background: var(--hero-badge); display: grid; place-items: center;
+    font-size: 18px; font-weight: 700; flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .medallion { border-radius: 14px; width: 46px; height: 46px; }
+  .hero-title { font-size: 20px; font-weight: 700; }
+  .hero-sub { font-family: var(--font-mono); font-size: 12px; color: var(--hero-sub); margin-top: 2px; }
+  .hero-cta {
+    width: 100%; height: 46px; border: none; cursor: pointer;
+    background: var(--hero-cta-bg); color: var(--hero-cta-fg);
+    font: inherit; font-size: 14px; font-weight: 700;
+    border-radius: 15px;
+  }
+  .phone[data-mode="material"] .hero-cta { border-radius: 999px; }
+
+  /* Tag */
+  .tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  }
+  .tag .dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+  .tag.pos { color: var(--pos-fg); background: var(--pos-bg); }
+  .tag.info { color: var(--info-fg); background: var(--info-bg); }
+  .tag.warn { color: var(--warn-fg); background: var(--warn-bg); }
+  .tag.err { color: var(--err-fg); background: var(--err-bg); }
+  .tag.neu { color: var(--neu-fg); background: var(--neu-bg); }
+
+  /* Card / Segmented List */
+  .group { display: flex; flex-direction: column; }
+  .phone[data-mode="miuix"] .group-body {
+    background: var(--card); border-radius: var(--radius); overflow: hidden;
+  }
+  .phone[data-mode="material"] .group-body {
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .row {
+    min-height: 56px; padding: 11px 14px;
+    display: flex; align-items: center; gap: 12px;
+    background: var(--card);
+    border: none; width: 100%; text-align: left; color: inherit; font: inherit;
+  }
+  .row.clickable { cursor: pointer; }
+  .row.clickable:active { filter: brightness(0.95); }
+  .phone[data-mode="miuix"] .row + .row { border-top: 1px solid var(--divider); }
+  .phone[data-mode="material"] .row { border-radius: 6px; }
+  .phone[data-mode="material"] .row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  .phone[data-mode="material"] .row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+  .row-icon {
+    width: 32px; height: 32px; border-radius: 10px;
+    background: var(--surface-alt); color: var(--fg);
+    display: grid; place-items: center; font-size: 13px; font-weight: 700; flex-shrink: 0;
+  }
+  .phone[data-mode="miuix"] .row-icon { border-radius: 999px; }
+  .row-text { flex: 1; min-width: 0; }
+  .row-title { font-size: 14.5px; font-weight: 600; }
+  .row-sub { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-sub.mono { font-family: var(--font-mono); font-size: 11.5px; }
+  .chev { color: var(--muted); font-size: 15px; }
+
+  /* Mode selector: Miuix TabRowWithContour vs M3 Connected Button Group */
+  .mode-selector { display: flex; gap: 4px; padding: 4px; background: var(--card); border-radius: 16px; border: 1px solid var(--divider); }
+  .phone[data-mode="material"] .mode-selector { background: transparent; border: none; padding: 0; gap: 2px; }
+  .mode-btn {
+    flex: 1; min-height: 40px; border: none; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 650;
+    background: transparent; color: var(--muted); border-radius: 12px; transition: all .15s ease;
+  }
+  .mode-btn.active { background: var(--accent); color: var(--accent-fg); }
+  .phone[data-mode="material"] .mode-btn { background: var(--card); border-radius: 6px; }
+  .phone[data-mode="material"] .mode-btn:first-child { border-top-left-radius: 20px; border-bottom-left-radius: 20px; }
+  .phone[data-mode="material"] .mode-btn:last-child { border-top-right-radius: 20px; border-bottom-right-radius: 20px; }
+  .phone[data-mode="material"] .mode-btn.active { background: var(--accent); color: var(--accent-fg); border-radius: 20px; }
+
+  /* Search & Filter */
+  .search-box {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--card); border-radius: 999px; padding: 8px 14px;
+    border: 1px solid var(--divider);
+  }
+  .search-box input {
+    border: none; outline: none; background: transparent; color: var(--fg);
+    font: inherit; font-size: 13.5px; flex: 1;
+  }
+  .filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; font-size: 12px; color: var(--muted); }
+  .pill-toggle {
+    border: 1px solid var(--divider); background: var(--card); color: var(--fg);
+    border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .pill-toggle.active { background: var(--info-bg); color: var(--info-fg); border-color: transparent; }
+
+  /* Switch */
+  .switch {
+    width: 44px; height: 26px; border-radius: 999px; position: relative;
+    background: var(--surface-alt); border: 1.5px solid var(--divider);
+    cursor: pointer; flex-shrink: 0; transition: all .16s ease;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px;
+    border-radius: 999px; background: var(--muted); transition: transform .16s ease, background .16s ease;
+  }
+  .switch.on { background: var(--accent); border-color: var(--accent); }
+  .switch.on::after { transform: translateX(18px); background: var(--accent-fg); }
+
+  .info-banner {
+    padding: 11px 13px; border-radius: 16px; font-size: 12px; line-height: 1.48;
+    background: var(--info-bg); color: var(--info-fg);
+  }
+  .warn-banner {
+    padding: 11px 13px; border-radius: 16px; font-size: 12px; line-height: 1.48;
+    background: var(--warn-bg); color: var(--warn-fg);
+  }
+
+  /* Floating Bottom Bar */
+  .bottom-bar {
+    position: absolute; bottom: 34px; left: 26px; right: 26px; z-index: 30;
+    height: 56px; border-radius: 999px;
+    background: color-mix(in srgb, var(--card) 88%, transparent);
+    backdrop-filter: blur(18px);
+    border: 1px solid var(--divider);
+    box-shadow: 0 12px 30px rgba(0,0,0,0.22);
+    display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px;
+  }
+  .bottom-bar button {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    border-radius: 999px; font: inherit; font-size: 10.5px; font-weight: 650;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  }
+  .bottom-bar button.active { color: var(--accent); }
+  .phone[data-mode="material"] .bottom-bar button.active { background: var(--info-bg); color: var(--info-fg); }
+
+  /* Simulated Android Nav Bar (for testing Back button) */
+  .sys-nav {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 28px;
+    display: flex; align-items: center; justify-content: space-around;
+    background: var(--bg); border-top: 1px solid var(--divider);
+    font-size: 11px; color: var(--muted); z-index: 35;
+  }
+  .sys-nav button {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    font: inherit; font-weight: 600; padding: 3px 14px; border-radius: 6px;
+  }
+  .sys-nav button:hover { color: var(--fg); background: var(--surface-alt); }
+
+  /* Side Spec Panel */
+  .spec-panel {
+    background: rgba(22, 27, 38, 0.9);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px;
+    padding: 18px 20px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .spec-panel h2 { font-size: 15px; font-weight: 700; color: #f8fafc; }
+  .spec-card {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .spec-card h3 { font-size: 13px; color: #93c5fd; }
+  .spec-card p, .spec-card li { font-size: 12.5px; color: #cbd5e1; line-height: 1.55; }
+  .spec-card ul { padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+  .toast-log {
+    font-family: var(--font-mono); font-size: 11.5px;
+    background: #0a0e16; border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 10px; padding: 10px 12px; color: #a6f4c5;
+    min-height: 54px; line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>TailDroid Wave 3 UI Prototype <span>Miuix &amp; Material 3 Expressive</span></h1>
+    <div class="ctrl-group">
+      UI:
+      <div class="seg" id="seg-mode">
+        <button data-val="miuix" class="active">Miuix</button>
+        <button data-val="material">Material 3</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      Theme:
+      <div class="seg" id="seg-theme">
+        <button data-val="light">Light</button>
+        <button data-val="dark" class="active">Dark</button>
+        <button data-val="amoled">AMOLED</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      Lang:
+      <div class="seg" id="seg-lang">
+        <button data-val="zh" class="active">简体中文</button>
+        <button data-val="en">English</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      uidrange:
+      <div class="seg" id="seg-cap">
+        <button data-val="supported" class="active">Supported</button>
+        <button data-val="unsupported">Unsupported</button>
+      </div>
+    </div>
+    <button class="action-chip" id="btn-qs">Simulate QS Tile Long-Press</button>
+    <button class="action-chip" id="btn-taildrop">Simulate Taildrop Arrival</button>
+  </div>
+
+  <div class="workspace">
+    <div class="phone" id="phone" data-mode="miuix" data-theme="dark">
+      <div class="status-bar">
+        <span>00:20</span>
+        <span>5G · Tailscale</span>
+      </div>
+      <div class="notif-banner" id="notif">
+        <div class="notif-top">
+          <div class="notif-icon">TD</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:13px;font-weight:700" id="notif-title"></div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px" id="notif-body"></div>
+          </div>
+        </div>
+        <div class="notif-actions">
+          <button id="notif-share"></button>
+          <button id="notif-open"></button>
+        </div>
+      </div>
+      <div class="topbar" id="topbar"></div>
+      <div class="scroll-area" id="screen"></div>
+      <div class="bottom-bar" id="bottom-bar"></div>
+      <div class="sys-nav">
+        <button id="sys-back">◀ Back</button>
+        <span id="nav-hint" style="font-family:var(--font-mono);font-size:10.5px">Home / Overview</span>
+        <button id="sys-home">●</button>
+      </div>
+    </div>
+
+    <div class="spec-panel">
+      <h2>Wave 3 Design Gate Checklist (Interactive Verification)</h2>
+      <div class="spec-card">
+        <h3>1. Overview De-duplication &amp; Predictable Back Navigation</h3>
+        <ul>
+          <li>Bottom <code>Service &amp; Network</code> (Netcheck + Daemon &amp; Runtime) removed from Overview — single canonical home remains in <code>Settings → Service &amp; Diagnostics</code>.</li>
+          <li>Try clicking <strong>Online Peers</strong> on Overview → lands on <code>Peers</code> tab → click <strong>◀ Back</strong> at bottom of phone frame → returns to <code>Overview</code> instead of exiting. Clicking <strong>◀ Back</strong> on Overview exits.</li>
+          <li>Click <strong>Simulate QS Tile Long-Press</strong> from any tab or sub-screen → clears stack and opens <code>Overview</code>.</li>
+        </ul>
+      </div>
+      <div class="spec-card">
+        <h3>2. Runtime &amp; Hardware Capability Probing</h3>
+        <ul>
+          <li>Navigate to <code>Settings → Daemon &amp; Runtime</code> to inspect the new <strong>Device Capabilities</strong> section alongside <code>Session &amp; Standby</code>.</li>
+          <li>Shows live probed status for <code>Kernel TUN</code>, <code>Kernel WireGuard</code>, <code>UID Split Tunnel</code>, <code>Live Hot-Reload</code>, <code>Global IPv6</code>, and <code>SocketKeepalive Offload</code> slots (ready for Wake Enhancer).</li>
+        </ul>
+      </div>
+      <div class="spec-card">
+        <h3>3. Per-App Exit Node Split Tunneling (Zero-Restart Live Sync)</h3>
+        <ul>
+          <li>Navigate to <code>Settings → Split Tunneling</code> (right under <code>Exit Node</code>).</li>
+          <li>Switch between <code>Off</code> / <code>Exclude</code> / <code>Include Only</code> and toggle apps — notice the live sync trace preserves <code>tailscaled PID 25052</code> without restarting the daemon, and Tailnet <code>100.x</code> + MagicDNS stay reachable for all apps.</li>
+          <li>Toggle <code>uidrange: Unsupported</code> in the top toolbar to preview graceful capability gating.</li>
+        </ul>
+      </div>
+      <div class="spec-card">
+        <h3>Live Interaction / Control Trace</h3>
+        <div class="toast-log" id="trace">Ready · tailscaled PID 25052 · DirectFileMode active · module.prop=[Active | 100.120.140.98]</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const I18N = {
+  zh: {
+    overview: "概览", peers: "节点", taildrop: "文件传输", settings: "设置",
+    connected: "已连接", disconnect: "断开连接", direct: "直连",
+    ip: "Tailscale IP", onlinePeers: "在线节点", exitNode: "出口节点",
+    exitVal: "hk-exit-01（直连）",
+    settingsTailscale: "Tailscale", settingsService: "服务与诊断",
+    accounts: "账号", subnets: "子网路由", netAccess: "网络与访问",
+    splitTunnel: "分应用代理", splitSummaryOff: "关闭（全部应用走出口节点）",
+    splitSummaryEx: n => `排除 ${n} 个应用（不走出口节点）`,
+    splitSummaryIn: n => `仅 ${n} 个应用走出口节点`,
+    runtime: "守护进程与运行环境", netcheck: "网络检测", logs: "日志",
+    runtimeHero: "tailscaled 运行中", runtimeSub: "PID 25052 · v1.104.7 · 零重启热同步",
+    sessionStandby: "会话与待机", traffic: "会话流量", standby: "待机模式", standbyVal: "标准常驻（待 Wake Enhancer）",
+    capabilities: "设备能力探测",
+    capTun: "内核 TUN 设备", capWg: "内核 WireGuard", capSplit: "UID 分应用路由",
+    capReload: "LocalAPI 零重启热同步", capV6: "公网 IPv6", capOffload: "硬件 SocketKeepalive 卸载",
+    ready: "已就绪", active: "已启用", unsupported: "不支持", notDetected: "未检测到",
+    offloadVal: "Wi-Fi 3 槽 · 蜂窝 1 槽",
+    modeOff: "关闭", modeEx: "排除所选", modeIn: "仅限所选",
+    splitNotice: "分应用策略仅影响出口节点（Exit Node）流量；所有应用始终可正常访问 Tailnet 100.x 内网与 MagicDNS。修改后立即热生效，不重启 tailscaled。",
+    splitUnsupported: "当前内核或 ip 工具不支持 uidrange 策略路由，分应用代理已自动禁用。",
+    searchApps: "搜索应用名称或包名…", showSystem: "显示系统应用",
+    selectedCount: n => `已选 ${n} 个应用`,
+    notifTitle: "Taildrop 已收到文件", notifBody: "photo_01.jpg · 已直存至 /sdcard/Download/Taildrop 并通知相册扫描",
+    open: "打开", share: "分享",
+    peersHint: "点击底栏 ◀ Back 会先回到概览页，而不会直接退出应用。",
+    taildropHint: "DirectFileMode 已启用，切开关或改目录走 LocalAPI 热同步，不重启守护进程。",
+  },
+  en: {
+    overview: "Overview", peers: "Peers", taildrop: "Taildrop", settings: "Settings",
+    connected: "Connected", disconnect: "Disconnect", direct: "Direct",
+    ip: "Tailscale IP", onlinePeers: "Online Peers", exitNode: "Exit Node",
+    exitVal: "hk-exit-01 (Direct)",
+    settingsTailscale: "Tailscale", settingsService: "Service & Diagnostics",
+    accounts: "Accounts", subnets: "Subnet Routes", netAccess: "Network & Access",
+    splitTunnel: "Split Tunneling", splitSummaryOff: "Off (all apps use Exit Node)",
+    splitSummaryEx: n => `Excluding ${n} apps from Exit Node`,
+    splitSummaryIn: n => `Only ${n} apps use Exit Node`,
+    runtime: "Daemon & Runtime", netcheck: "Netcheck", logs: "Logs",
+    runtimeHero: "tailscaled Running", runtimeSub: "PID 25052 · v1.104.7 · Live Hot-Reload",
+    sessionStandby: "Session & Standby", traffic: "Session Traffic", standby: "Standby Mode", standbyVal: "Standard (Always-On)",
+    capabilities: "Device Capabilities",
+    capTun: "Kernel TUN", capWg: "Kernel WireGuard", capSplit: "UID Split Tunnel",
+    capReload: "Live Hot-Reload", capV6: "Global IPv6", capOffload: "Hardware SocketKeepalive",
+    ready: "Ready", active: "Active", unsupported: "Unsupported", notDetected: "None",
+    offloadVal: "3 Wi-Fi · 1 Cellular",
+    modeOff: "Off", modeEx: "Exclude", modeIn: "Include Only",
+    splitNotice: "Split tunneling applies only to Exit Node traffic. All apps keep full Tailnet (100.x) and MagicDNS access. Changes sync live without restarting tailscaled.",
+    splitUnsupported: "This kernel or ip tool does not support uidrange policy rules; split tunneling is unavailable.",
+    searchApps: "Search app name or package…", showSystem: "System apps",
+    selectedCount: n => `${n} apps selected`,
+    notifTitle: "File received via Taildrop", notifBody: "photo_01.jpg · Saved to /sdcard/Download/Taildrop & indexed",
+    open: "Open", share: "Share",
+    peersHint: "Press ◀ Back on the phone bar below to return to Overview first instead of exiting.",
+    taildropHint: "DirectFileMode active; toggling auto-receive or folder hot-syncs over LocalAPI without restarting tailscaled.",
+  }
+};
+
+const APPS = [
+  { pkg: "com.tencent.mm", name: "WeChat / 微信", uid: 10241, sys: false, icon: "WX" },
+  { pkg: "com.eg.android.AlipayGphone", name: "Alipay / 支付宝", uid: 10248, sys: false, icon: "AP" },
+  { pkg: "tv.danmaku.bili", name: "Bilibili", uid: 10267, sys: false, icon: "BL" },
+  { pkg: "com.android.chrome", name: "Chrome", uid: 10190, sys: false, icon: "CR" },
+  { pkg: "com.termux", name: "Termux", uid: 10288, sys: false, icon: "$_" },
+  { pkg: "com.android.vending", name: "Google Play Store", uid: 10112, sys: true, icon: "GP" },
+  { pkg: "com.miui.home", name: "System Launcher", uid: 10042, sys: true, icon: "SY" },
+];
+
+const state = {
+  mode: "miuix", theme: "dark", lang: "zh", capSupported: true,
+  tab: "overview", stack: [],
+  splitMode: "exclude", selected: new Set(["com.tencent.mm", "com.eg.android.AlipayGphone"]),
+  query: "", showSystem: false,
+};
+
+const phone = document.getElementById("phone");
+const topbar = document.getElementById("topbar");
+const screen = document.getElementById("screen");
+const bottomBar = document.getElementById("bottom-bar");
+const navHint = document.getElementById("nav-hint");
+const trace = document.getElementById("trace");
+
+function log(msg) { trace.textContent = msg; }
+function t() { return I18N[state.lang]; }
+
+function bindSeg(id, key) {
+  document.getElementById(id).querySelectorAll("button").forEach(btn => {
+    btn.onclick = () => {
+      document.getElementById(id).querySelectorAll("button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      if (key === "capSupported") state.capSupported = btn.dataset.val === "supported";
+      else state[key] = btn.dataset.val;
+      phone.dataset.mode = state.mode;
+      phone.dataset.theme = state.theme;
+      render();
+    };
+  });
+}
+bindSeg("seg-mode", "mode");
+bindSeg("seg-theme", "theme");
+bindSeg("seg-lang", "lang");
+bindSeg("seg-cap", "capSupported");
+
+function push(page) { state.stack.push(page); render(); }
+function pop() {
+  if (state.stack.length > 0) {
+    const left = state.stack.pop();
+    log(`Back: popped sub-page '${left}'`);
+    render();
+  } else if (state.tab !== "overview") {
+    const prev = state.tab;
+    state.tab = "overview";
+    log(`BackHandler (top-level tab): '${prev}' -> returned to 'overview' (did NOT exit app)`);
+    render();
+  } else {
+    log("Back on Overview: app exits to launcher cleanly.");
+  }
+}
+
+document.getElementById("sys-back").onclick = pop;
+document.getElementById("sys-home").onclick = () => log("System Home pressed.");
+document.getElementById("btn-qs").onclick = () => {
+  state.stack = [];
+  state.tab = "overview";
+  log("QS_TILE_PREFERENCES intent received -> MainActivity reset stack and landed on Tab.Overview");
+  render();
+};
+document.getElementById("btn-taildrop").onclick = () => {
+  const n = document.getElementById("notif");
+  document.getElementById("notif-title").textContent = t().notifTitle;
+  document.getElementById("notif-body").textContent = t().notifBody;
+  document.getElementById("notif-open").textContent = t().open;
+  document.getElementById("notif-share").textContent = t().share;
+  n.classList.add("show");
+  log("feature/taildroid DirectFileMode Rename -> am broadcast ACTION_TAILDROP_RECEIVED -> MediaScannerConnection.scanFile + Notification");
+  clearTimeout(window._nt);
+  window._nt = setTimeout(() => n.classList.remove("show"), 5500);
+};
+document.getElementById("notif-open").onclick = () => { document.getElementById("notif").classList.remove("show"); log("Notification Open -> ACTION_VIEW photo_01.jpg"); };
+document.getElementById("notif-share").onclick = () => { document.getElementById("notif").classList.remove("show"); log("Notification Share -> ACTION_SEND photo_01.jpg"); };
+
+function splitSummary() {
+  if (state.splitMode === "off") return t().splitSummaryOff;
+  return state.splitMode === "exclude" ? t().splitSummaryEx(state.selected.size) : t().splitSummaryIn(state.selected.size);
+}
+
+function render() {
+  const tr = t();
+  const sub = state.stack[state.stack.length - 1] || null;
+  bottomBar.style.display = sub ? "none" : "grid";
+  navHint.textContent = sub ? `Stack / ${sub}` : `Home / ${state.tab}`;
+
+  // Bottom bar
+  bottomBar.innerHTML = ["overview", "peers", "taildrop", "settings"].map(tab => `
+    <button class="${state.tab === tab ? "active" : ""}" data-tab="${tab}">
+      <span>${tab === "overview" ? "⌂" : tab === "peers" ? "◎" : tab === "taildrop" ? "⇅" : "⚙"}</span>
+      <span>${tr[tab]}</span>
+    </button>
+  `).join("");
+  bottomBar.querySelectorAll("button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); });
+
+  // Top bar
+  if (sub) {
+    const titleMap = { runtime: tr.runtime, split: tr.splitTunnel };
+    topbar.innerHTML = `<button class="topbar-btn" id="tb-back">←</button><div class="topbar-title sub">${titleMap[sub]}</div>`;
+    document.getElementById("tb-back").onclick = pop;
+  } else {
+    topbar.innerHTML = `<div class="topbar-title">${tr[state.tab]}</div>` +
+      (state.tab === "overview" ? `<button class="topbar-btn" title="Appearance">◐</button>` : "");
+  }
+
+  // Body
+  if (sub === "runtime") return renderRuntime(tr);
+  if (sub === "split") return renderSplit(tr);
+  if (state.tab === "overview") return renderOverview(tr);
+  if (state.tab === "settings") return renderSettings(tr);
+  if (state.tab === "peers") {
+    screen.innerHTML = `<div class="info-banner">${tr.peersHint}</div>
+      <div class="group"><div class="group-body">
+        <div class="row"><div class="row-icon">M</div><div class="row-text"><div class="row-title">kotone</div><div class="row-sub mono">100.88.32.4 · macOS</div></div><span class="tag pos"><span class="dot"></span>${tr.direct}</span></div>
+        <div class="row"><div class="row-icon">L</div><div class="row-text"><div class="row-title">hk-exit-01</div><div class="row-sub mono">100.88.48.2 · Exit</div></div><span class="tag pos"><span class="dot"></span>${tr.direct}</span></div>
+      </div></div>`;
+    return;
+  }
+  screen.innerHTML = `<div class="info-banner">${tr.taildropHint}</div>
+    <div class="group"><div class="group-body">
+      <div class="row"><div class="row-icon">⇅</div><div class="row-text"><div class="row-title">Auto-Receive (DirectFileMode)</div><div class="row-sub mono">/sdcard/Download/Taildrop</div></div><span class="tag pos"><span class="dot"></span>${tr.active}</span></div>
+    </div></div>`;
+}
+
+function renderOverview(tr) {
+  screen.innerHTML = `
+    <div class="hero">
+      <div class="hero-head">
+        <div class="medallion">✓</div>
+        <div style="flex:1;min-width:0">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="hero-title">${tr.connected}</div>
+            <span class="tag pos"><span class="dot"></span>${tr.direct}</span>
+          </div>
+          <div class="hero-sub">xiaomi-m610bb.tailcdca3.ts.net</div>
+        </div>
+      </div>
+      <button class="hero-cta">${tr.disconnect}</button>
+    </div>
+    <div class="group"><div class="group-body">
+      <button class="row clickable" id="ov-ip">
+        <div class="row-icon">IP</div>
+        <div class="row-text"><div class="row-title">${tr.ip}</div><div class="row-sub mono">100.120.140.98</div></div>
+        <span class="chev">⧉</span>
+      </button>
+      <button class="row clickable" id="ov-peers">
+        <div class="row-icon">◎</div>
+        <div class="row-text"><div class="row-title">${tr.onlinePeers}</div><div class="row-sub mono">11 / 19</div></div>
+        <span class="chev">›</span>
+      </button>
+      <button class="row clickable" id="ov-exit">
+        <div class="row-icon">⊕</div>
+        <div class="row-text"><div class="row-title">${tr.exitNode}</div><div class="row-sub">${tr.exitVal}</div></div>
+        <span class="chev">›</span>
+      </button>
+    </div></div>`;
+  document.getElementById("ov-ip").onclick = () => log("Copied 100.120.140.98 to clipboard");
+  document.getElementById("ov-peers").onclick = () => {
+    state.tab = "peers";
+    log("Overview -> jumped to Peers tab (now click ◀ Back to verify it returns to Overview!)");
+    render();
+  };
+  document.getElementById("ov-exit").onclick = () => push("split");
+}
+
+function renderSettings(tr) {
+  screen.innerHTML = `
+    <div class="group">
+      <div class="section-title">${tr.settingsTailscale}</div>
+      <div class="group-body">
+        <div class="row"><div class="row-icon">◉</div><div class="row-text"><div class="row-title">${tr.accounts}</div><div class="row-sub">kmou424@</div></div><span class="chev">›</span></div>
+        <div class="row"><div class="row-icon">⊕</div><div class="row-text"><div class="row-title">${tr.exitNode}</div><div class="row-sub">${tr.exitVal}</div></div><span class="chev">›</span></div>
+        <button class="row clickable" id="open-split">
+          <div class="row-icon">⫶</div>
+          <div class="row-text"><div class="row-title">${tr.splitTunnel}</div><div class="row-sub">${state.capSupported ? splitSummary() : tr.unsupported}</div></div>
+          <span class="chev">›</span>
+        </button>
+        <div class="row"><div class="row-icon">⇄</div><div class="row-text"><div class="row-title">${tr.subnets}</div></div><span class="chev">›</span></div>
+        <div class="row"><div class="row-icon">⛨</div><div class="row-text"><div class="row-title">${tr.netAccess}</div></div><span class="chev">›</span></div>
+      </div>
+    </div>
+    <div class="group">
+      <div class="section-title">${tr.settingsService}</div>
+      <div class="group-body">
+        <button class="row clickable" id="open-runtime">
+          <div class="row-icon">⌘</div>
+          <div class="row-text"><div class="row-title">${tr.runtime}</div><div class="row-sub mono">Running · v1.104.7</div></div>
+          <span class="chev">›</span>
+        </button>
+        <div class="row"><div class="row-icon">⚡</div><div class="row-text"><div class="row-title">${tr.netcheck}</div><div class="row-sub">DERP HKG · 28 ms</div></div><span class="chev">›</span></div>
+        <div class="row"><div class="row-icon">&gt;_</div><div class="row-text"><div class="row-title">${tr.logs}</div></div><span class="chev">›</span></div>
+      </div>
+    </div>`;
+  document.getElementById("open-split").onclick = () => push("split");
+  document.getElementById("open-runtime").onclick = () => push("runtime");
+}
+
+function renderRuntime(tr) {
+  const splitTag = state.capSupported
+    ? `<span class="tag pos"><span class="dot"></span>${state.splitMode === "off" ? tr.ready : tr.active}</span>`
+    : `<span class="tag warn"><span class="dot"></span>${tr.unsupported}</span>`;
+  screen.innerHTML = `
+    <div class="hero">
+      <div class="hero-head">
+        <div class="medallion">⌘</div>
+        <div style="flex:1;min-width:0">
+          <div class="hero-title">${tr.runtimeHero}</div>
+          <div class="hero-sub">${tr.runtimeSub}</div>
+        </div>
+      </div>
+    </div>
+    <div class="group">
+      <div class="section-title">${tr.sessionStandby}</div>
+      <div class="group-body">
+        <div class="row"><div class="row-icon">⇅</div><div class="row-text"><div class="row-title">${tr.traffic}</div></div><span class="row-sub mono">↑ 14.2 MB · ↓ 88.6 MB</span></div>
+        <div class="row"><div class="row-icon">☾</div><div class="row-text"><div class="row-title">${tr.standby}</div></div><span class="tag neu"><span class="dot"></span>${tr.standbyVal}</span></div>
+      </div>
+    </div>
+    <div class="group">
+      <div class="section-title">${tr.capabilities}</div>
+      <div class="group-body">
+        <div class="row"><div class="row-icon">T</div><div class="row-text"><div class="row-title">${tr.capTun}</div><div class="row-sub mono">/dev/net/tun</div></div><span class="tag pos"><span class="dot"></span>${tr.ready}</span></div>
+        <div class="row"><div class="row-icon">W</div><div class="row-text"><div class="row-title">${tr.capWg}</div><div class="row-sub mono">CONFIG_WIREGUARD=y</div></div><span class="tag pos"><span class="dot"></span>${tr.ready}</span></div>
+        <div class="row"><div class="row-icon">⫶</div><div class="row-text"><div class="row-title">${tr.capSplit}</div><div class="row-sub mono">ip rule uidrange · pref 18000</div></div>${splitTag}</div>
+        <div class="row"><div class="row-icon">⚡</div><div class="row-text"><div class="row-title">${tr.capReload}</div><div class="row-sub mono">/localapi/v0/taildroid</div></div><span class="tag pos"><span class="dot"></span>${tr.active}</span></div>
+        <div class="row"><div class="row-icon">6</div><div class="row-text"><div class="row-title">${tr.capV6}</div><div class="row-sub mono">2409:8a1e::/64 (wlan0)</div></div><span class="tag info"><span class="dot"></span>${tr.ready}</span></div>
+        <div class="row"><div class="row-icon">☾</div><div class="row-text"><div class="row-title">${tr.capOffload}</div><div class="row-sub">${tr.offloadVal}</div></div><span class="tag info"><span class="dot"></span>${tr.ready}</span></div>
+      </div>
+    </div>`;
+}
+
+function renderSplit(tr) {
+  const disabled = !state.capSupported;
+  const filtered = APPS.filter(a => (state.showSystem || !a.sys) &&
+    (!state.query || a.name.toLowerCase().includes(state.query.toLowerCase()) || a.pkg.toLowerCase().includes(state.query.toLowerCase())));
+  screen.innerHTML = `
+    ${disabled ? `<div class="warn-banner">${tr.splitUnsupported}</div>` : `<div class="info-banner">${tr.splitNotice}</div>`}
+    <div class="mode-selector" style="${disabled ? "opacity:.45;pointer-events:none" : ""}">
+      <button class="mode-btn ${state.splitMode === "off" ? "active" : ""}" data-m="off">${tr.modeOff}</button>
+      <button class="mode-btn ${state.splitMode === "exclude" ? "active" : ""}" data-m="exclude">${tr.modeEx}</button>
+      <button class="mode-btn ${state.splitMode === "include" ? "active" : ""}" data-m="include">${tr.modeIn}</button>
+    </div>
+    ${state.splitMode !== "off" && !disabled ? `
+      <div class="search-box">
+        <span>⌕</span>
+        <input id="app-search" value="${state.query}" placeholder="${tr.searchApps}" />
+      </div>
+      <div class="filter-bar">
+        <span>${tr.selectedCount(state.selected.size)}</span>
+        <button class="pill-toggle ${state.showSystem ? "active" : ""}" id="toggle-sys">${tr.showSystem}</button>
+      </div>
+      <div class="group"><div class="group-body">
+        ${filtered.map(a => `
+          <button class="row clickable" data-pkg="${a.pkg}">
+            <div class="row-icon">${a.icon}</div>
+            <div class="row-text">
+              <div class="row-title">${a.name}</div>
+              <div class="row-sub mono">${a.pkg} · uid ${a.uid}</div>
+            </div>
+            <div class="switch ${state.selected.has(a.pkg) ? "on" : ""}"></div>
+          </button>
+        `).join("")}
+      </div></div>
+    ` : ""}`;
+
+  screen.querySelectorAll(".mode-btn").forEach(btn => btn.onclick = () => {
+    state.splitMode = btn.dataset.m;
+    log(`taildroid-ctl config set APP_SPLIT_MODE ${state.splitMode} -> reconciled pref 18000 live (tailscaled PID 25052 unchanged!)`);
+    render();
+  });
+  const s = document.getElementById("app-search");
+  if (s) s.oninput = e => { state.query = e.target.value; render(); document.getElementById("app-search").focus(); };
+  const sysBtn = document.getElementById("toggle-sys");
+  if (sysBtn) sysBtn.onclick = () => { state.showSystem = !state.showSystem; render(); };
+  screen.querySelectorAll("[data-pkg]").forEach(r => r.onclick = () => {
+    const p = r.dataset.pkg;
+    if (state.selected.has(p)) state.selected.delete(p); else state.selected.add(p);
+    log(`taildroid-ctl config set APP_SPLIT_PACKAGES "${[...state.selected].join(",")}" -> live ip rule pref 18000 updated (PID 25052 unchanged)`);
+    render();
+  });
+}
+
+render();
+</script>
+</body>
+</html>

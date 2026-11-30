@@ -29,7 +29,7 @@ Deliver the Companion app (`app/`) Android system integrations, navigation fixes
 
 ## Inputs
 
-- Signed-off interactive UI prototype created by the coordinator before editing any UI code (`55-ui-ux-design.md`)
+- Signed-off interactive UI prototype [`ui-prototype.html`](ui-prototype.html) (approved by owner on 2026-12-01 per `55-ui-ux-design.md`)
 - Wave 2 `taildroid-ctl status --json` (`capabilities`, `APP_SPLIT_MODE`, `APP_SPLIT_PACKAGES`)
 - `ADR-0004` dual-theme design contract and `docs/design/ui-design-system.md`
 

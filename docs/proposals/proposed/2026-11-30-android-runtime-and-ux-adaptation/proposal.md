@@ -67,8 +67,8 @@ Aligned with existing ADRs (`ADR-0001`, `ADR-0002`, `ADR-0003`, `ADR-0004`). No 
 ## Checklist
 
 - [x] Owner reviews and approves this proposal, stamping `Accepted: 2026-11-30`
-- [ ] **Wave 1** — [`01-tailscaled-android-extension.md`](01-tailscaled-android-extension.md): `feature/taildroid` `ipnext.Extension` (live DirectFileMode hot-reload LocalAPI, edge-triggered `module.prop` sync, DirectFileMode arrival broadcast hook) and Wi-Fi ↔ 5G / Doze DNS & routing resilience
+- [x] **Wave 1** — [`01-tailscaled-android-extension.md`](01-tailscaled-android-extension.md): `feature/taildroid` `ipnext.Extension` (live DirectFileMode hot-reload LocalAPI, edge-triggered `module.prop` sync, DirectFileMode arrival broadcast hook) and Wi-Fi ↔ 5G / Doze DNS & routing resilience
 - [ ] **Wave 2** — [`02-ctl-live-sync-capabilities-and-split-tunnel.md`](02-ctl-live-sync-capabilities-and-split-tunnel.md): Rust `taildroid-ctl` Unix-socket LocalAPI client, structured capability probing, and Exit-Node per-app Split Tunneling (`ip rule uidrange`)
-- [ ] **Wave 3 (Design Gate)** — Present concrete interactive UI prototype for Overview cleanup, Capability Probing rows, and Per-App Split Tunneling (Miuix + Material 3) and obtain explicit owner sign-off
+- [x] **Wave 3 (Design Gate)** — Present concrete interactive UI prototype ([`ui-prototype.html`](ui-prototype.html)) for Overview cleanup, Capability Probing rows, and Per-App Split Tunneling (Miuix + Material 3) and obtain explicit owner sign-off (approved 2026-12-01)
 - [ ] **Wave 3 (Implementation)** — [`03-companion-ux-qs-tile-and-split-tunnel-ui.md`](03-companion-ux-qs-tile-and-split-tunnel-ui.md): QS tile long-press (`QS_TILE_PREFERENCES`), tab Back-to-Overview navigation, Overview deduplication, `TaildropReceivedReceiver`, and signed-off Split Tunneling & Capability UI
 - [ ] **Verification & Closure** — Two-pass aggregate review, `just verify release`, live E2E verification on `emulator-5580`, sync `docs/design/ui-screens.md` and `docs/reference/` if applicable, and move proposal to `implemented/`
