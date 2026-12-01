@@ -7,6 +7,7 @@ import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.core.PingPath
 import moe.kmou424.taildroid.core.PingSample
 import moe.kmou424.taildroid.ui.text
+import moe.kmou424.taildroid.ui.theme.StatusTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,6 +72,21 @@ class LivePingUiModelTest {
         assertEquals(text(R.string.live_ping_no_reply), failed.verdict.title)
         assertEquals(text("no matching peer"), failed.verdict.detail)
         assertEquals(text(R.string.live_ping_no_reply), final(status = LivePingStatus.Stopped).verdict.title)
+    }
+
+    @Test
+    fun fatalErrorAfterPartialRepliesKeepsThePathConclusionAndTheReason() {
+        val reason = "peer's node key has expired"
+        val failed = session.copy(status = LivePingStatus.Error, errorMessage = reason)
+        val direct = LivePingUiModel(failed.copy(samples = listOf(firstDirect)))
+        val relayed = LivePingUiModel(failed.copy(samples = listOf(relay, timeout)))
+
+        assertEquals(text(R.string.live_ping_direct_established), direct.verdict.title)
+        assertEquals(text(R.string.live_ping_direct_not_established), relayed.verdict.title)
+        for (model in listOf(direct, relayed)) {
+            assertEquals(text(R.string.live_ping_probe_failed, reason), model.verdict.detail)
+            assertEquals(StatusTone.ERROR, model.verdict.tone)
+        }
     }
 
     @Test

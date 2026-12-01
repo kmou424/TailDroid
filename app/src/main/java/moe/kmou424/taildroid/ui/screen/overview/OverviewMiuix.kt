@@ -222,6 +222,7 @@ private fun StatusCardMiuix(
             state.authUrl?.let { auth ->
                 IconButton(
                     onClick = { actions.copy(auth) },
+                    enabled = state.canCopyAuth,
                     backgroundColor = palette.badge,
                     cornerRadius = 16.dp,
                     minWidth = 48.dp,
@@ -234,6 +235,7 @@ private fun StatusCardMiuix(
                 val error = TaildroidDesignTokens.colors(StatusTone.ERROR, LocalTaildroidDarkTheme.current)
                 IconButton(
                     onClick = actions.confirmCancelLogin,
+                    enabled = state.canCancelPendingLoginButton,
                     backgroundColor = palette.badge,
                     cornerRadius = 16.dp,
                     minWidth = TaildroidDesignTokens.TouchTarget,

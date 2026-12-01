@@ -86,7 +86,12 @@ internal fun MaterialShell(
                         val medium = maxWidth >= 480.dp
                         val content: @Composable (Modifier) -> Unit = { modifier ->
                             HorizontalPager(pager, modifier) { index ->
-                                tabs(Tab.entries[index], pager.settledPage == index && route == Route.Home, select, navigation::push)
+                                tabs(
+                                    Tab.entries[index],
+                                    pager.settledPage == index && pager.targetPage == index && route == Route.Home,
+                                    select,
+                                    navigation::push,
+                                )
                             }
                         }
                         when {

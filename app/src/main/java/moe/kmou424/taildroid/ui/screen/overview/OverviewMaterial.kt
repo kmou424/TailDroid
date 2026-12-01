@@ -242,6 +242,7 @@ private fun StatusCardMaterial(
                 FilledTonalIconButton(
                     onClick = { actions.copy(auth) },
                     modifier = Modifier.size(48.dp),
+                    enabled = state.canCopyAuth,
                     colors =
                         IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = palette.badge,
@@ -256,6 +257,7 @@ private fun StatusCardMaterial(
                 FilledTonalIconButton(
                     onClick = actions.confirmCancelLogin,
                     modifier = Modifier.size(TaildroidDesignTokens.TouchTarget),
+                    enabled = state.canCancelPendingLoginButton,
                     colors =
                         IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(error.background),

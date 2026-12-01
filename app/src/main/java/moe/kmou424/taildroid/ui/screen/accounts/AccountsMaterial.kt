@@ -97,13 +97,13 @@ fun AccountsMaterial(
                 count > 0 ->
                     SegmentedList(count) { index ->
                         if (index == 0 && pending != null) {
-                            PendingAccountMaterial(index, count, stringResource(R.string.pending_sign_in), pending, actions)
+                            PendingAccountMaterial(index, count, stringResource(R.string.pending_sign_in), pending, state, actions)
                         } else {
                             val account = state.rows[index - extra]
                             val name = account.name.ifBlank { account.id }
                             val reauth = state.reauthFor(account)
                             if (reauth != null) {
-                                PendingAccountMaterial(index, count, name, reauth, actions)
+                                PendingAccountMaterial(index, count, name, reauth, state, actions)
                             } else {
                                 ExpressiveRow(
                                     index,
@@ -136,6 +136,7 @@ private fun PendingAccountMaterial(
     count: Int,
     title: String,
     pending: PendingLoginState,
+    state: AccountsUiState,
     actions: AccountsActions,
 ) {
     val dark = LocalTaildroidDarkTheme.current
@@ -144,7 +145,7 @@ private fun PendingAccountMaterial(
     ExpressiveRow(
         index,
         count,
-        onClick = pending.authUrl?.let { { actions.openAuth(it) } },
+        onClick = pending.authUrl?.takeIf { state.canOpenPendingAuth }?.let { { actions.openAuth(it) } },
         leading = {
             Box(
                 Modifier.size(36.dp).background(Color(warning.background), RoundedCornerShape(12.dp)),
@@ -164,6 +165,7 @@ private fun PendingAccountMaterial(
                 FilledTonalIconButton(
                     onClick = actions.requestCancelLogin,
                     modifier = Modifier.size(TaildroidDesignTokens.TouchTarget),
+                    enabled = state.canCancelPendingLogin,
                     colors =
                         IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = Color(error.background),

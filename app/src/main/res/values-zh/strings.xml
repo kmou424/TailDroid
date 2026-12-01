@@ -175,6 +175,7 @@
     <string name="live_ping_switched_direct">在第 #%2$d 次探测从 %1$s 切换为直连（%3$s）</string>
     <string name="live_ping_direct_not_established">未建立直连</string>
     <string name="live_ping_all_relayed_via">全程经 %1$s 中继转发</string>
+    <string name="live_ping_probe_failed">探测失败：%1$s</string>
     <string name="live_ping_no_reply">节点无响应</string>
     <string name="live_ping_timeout_count">超时次数：%1$d</string>
     <string name="live_ping_first_reply">等待首次探测响应…</string>

@@ -86,6 +86,21 @@ class AccountsUiStateTest {
     }
 
     @Test
+    fun pendingSignInCannotOpenWhileBusyAndCannotCancelDuringAccountMutation() {
+        val pending = PendingLoginState.PendingNew("https://login.example", null)
+        val idle = AccountsUiState(emptyList(), available = true, busy = false, pendingLogin = pending)
+        assertTrue(idle.canOpenPendingAuth)
+        assertTrue(idle.canCancelPendingLogin)
+        assertFalse(idle.copy(pendingLogin = null).canCancelPendingLogin)
+
+        for (action in BusyAction.entries) {
+            val busy = idle.copy(busy = true, busyAction = action)
+            assertFalse(busy.canOpenPendingAuth)
+            assertEquals(action != BusyAction.AccountMutation, busy.canCancelPendingLogin)
+        }
+    }
+
+    @Test
     fun reauthOverlaysOnlyItsAccountAndConfirmationIsGatedOnPendingLogin() {
         val selected = Account("active", active = true)
         val other = Account("other")

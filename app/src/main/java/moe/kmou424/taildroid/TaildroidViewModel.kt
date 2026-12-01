@@ -83,7 +83,6 @@ data class RuntimeState(
     val accounts: List<Account>? = null,
     val logs: Map<LogSource, String> = emptyMap(),
     val doctor: DoctorReport? = null,
-    val ping: Map<String, String> = emptyMap(),
     val received: List<ReceivedFile> = emptyList(),
     val installedApps: List<InstalledApp>? = null,
     val refreshingApps: Boolean = false,
@@ -482,21 +481,11 @@ class TaildroidViewModel(
             updates.update { it.copy(logs = it.logs + (source to output)) }
         }
 
-    fun ping(peer: Peer) {
-        val target = peer.target ?: return
-        viewModelScope.launch {
-            withCommandFeedback {
-                val result = tailscale.ping(target)
-                updates.update { it.copy(ping = it.ping + (peer.id to result)) }
-            }
-        }
-    }
-
     fun startLivePing(peer: Peer) = pingController.startLivePing(peer)
 
     fun stopLivePing() = pingController.stopLivePing()
 
-    fun closeLivePing() = pingController.closeLivePing()
+    fun closeLivePing(peerId: String? = null) = pingController.closeLivePing(peerId)
 
     fun syncVisiblePeersForProbing(visiblePeerIds: List<String>) = pingController.syncVisiblePeersForProbing(visiblePeerIds)
 
@@ -504,31 +493,33 @@ class TaildroidViewModel(
 
     fun accounts() = action { refreshSnapshot(forceAccountSnapshot = true) }
 
-    fun changeAccount(id: String) =
+    fun changeAccount(id: String) {
+        authLinks.advance()
         action(BusyAction.AccountMutation) {
             pingController.invalidate()
             try {
                 val result = tailscale.switchAccountAllowStopped(id)
                 val accounts = tailscale.listAccounts()
                 if (accounts.none { it.id == id && it.active }) throw CommandFailure(result)
-                authLinks.advance()
                 loginAttempt = null
             } finally {
                 refreshSnapshot(forceAccountSnapshot = true)
             }
         }
+    }
 
-    fun logout() =
+    fun logout() {
+        authLinks.advance()
         action(BusyAction.AccountMutation) {
             pingController.invalidate()
             try {
                 tailscale.logout()
-                authLinks.advance()
                 loginAttempt = null
             } finally {
                 refreshSnapshot(forceAccountSnapshot = true)
             }
         }
+    }
 
     fun addAccount(server: String = "") =
         startLogin(BusyAction.AddAccount) { id ->

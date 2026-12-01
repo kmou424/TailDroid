@@ -26,6 +26,7 @@ data class OverviewUiState(
     val backend = runtime.tailscale?.backendState
     val pendingLogin = runtime.pendingLogin.takeUnless { backend == "NeedsMachineAuth" }
     val canCancelPendingLogin = pendingLogin != null
+    val canCancelPendingLoginButton: Boolean get() = canCancelPendingLogin && runtime.busyAction != BusyAction.AccountMutation
     val previousAccountName = runtime.previousAccountName.takeIf { canCancelPendingLogin }
     val self = runtime.tailscale?.self
     val module = runtime.module
@@ -45,6 +46,7 @@ data class OverviewUiState(
         (pendingLogin?.authUrl ?: runtime.tailscale?.authUrl)
             .orEmpty()
             .takeIf { unauthenticated && backend != "NeedsMachineAuth" && it.isNotBlank() }
+    internal val canCopyAuth: Boolean get() = authUrl != null && runtime.busyAction != BusyAction.AccountMutation
     private val powerAvailable = module?.socketReady == true || module?.daemonRunning == false
     val powerEnabled = !runtime.busy && powerAvailable
     val powerLabel =

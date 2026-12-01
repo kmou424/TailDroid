@@ -175,6 +175,7 @@
     <string name="live_ping_switched_direct">Switched from %1$s on probe #%2$d (%3$s)</string>
     <string name="live_ping_direct_not_established">Direct connection not established</string>
     <string name="live_ping_all_relayed_via">All replies relayed via %1$s</string>
+    <string name="live_ping_probe_failed">Probe failed: %1$s</string>
     <string name="live_ping_no_reply">No reply from peer</string>
     <string name="live_ping_timeout_count">Timeouts: %1$d</string>
     <string name="live_ping_first_reply">Waiting for first reply…</string>

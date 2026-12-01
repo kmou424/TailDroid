@@ -73,6 +73,14 @@ internal class LivePingUiModel(
 
     private fun finalVerdict(): PingVerdict {
         val direct = replies.firstOrNull { it.path == PingPath.Direct }
+        val error = session.errorMessage
+        if (session.status == LivePingStatus.Error && !error.isNullOrBlank() && replies.isNotEmpty()) {
+            return PingVerdict(
+                title = text(if (direct != null) R.string.live_ping_direct_established else R.string.live_ping_direct_not_established),
+                detail = text(R.string.live_ping_probe_failed, error),
+                tone = StatusTone.ERROR,
+            )
+        }
         if (direct != null) {
             val previousRelay = replies.lastOrNull { it.seq < direct.seq && it.path.isRelayed }
             val detail =

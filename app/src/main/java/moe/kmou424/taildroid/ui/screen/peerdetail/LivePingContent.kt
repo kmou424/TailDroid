@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -175,7 +176,7 @@ private fun PingReplies(
     ) {
         if (samples.isEmpty()) {
             item {
-                Box(Modifier.height(22.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.heightIn(min = 22.dp), contentAlignment = Alignment.CenterStart) {
                     PingText(stringResource(R.string.live_ping_first_reply), caption)
                 }
             }
@@ -205,7 +206,7 @@ private fun PingReplyRow(
     val value =
         if (sample.timedOut) stringResource(R.string.live_ping_timeout) else sample.latencyMs?.let(::formatLatencyMs).orEmpty()
     Row(
-        Modifier.fillMaxWidth().height(22.dp),
+        Modifier.fillMaxWidth().heightIn(min = 22.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

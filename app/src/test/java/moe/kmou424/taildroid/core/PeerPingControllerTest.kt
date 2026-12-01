@@ -127,6 +127,68 @@ class PeerPingControllerTest {
         }
 
     @Test
+    fun closesOnlyTheMatchingLivePingSession() =
+        runTest {
+            val selected = peer(1)
+            var running = false
+            val runner =
+                object : StreamingStub() {
+                    override suspend fun streamLines(
+                        command: String,
+                        onLine: (OutputStream, String) -> Unit,
+                    ): CommandResult {
+                        running = true
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            running = false
+                        }
+                    }
+                }
+            val controller = controller(TailscaleClient(runner, runner), backgroundScope) { currentTime }
+            controller.startLivePing(selected)
+            runCurrent()
+            assertTrue(running)
+
+            controller.closeLivePing(peer(2).id)
+            runCurrent()
+            assertEquals(selected.id, controller.livePing.value?.peerId)
+            assertEquals(LivePingStatus.Running, controller.livePing.value?.status)
+            assertTrue(running)
+
+            controller.closeLivePing(selected.id)
+            assertNull(controller.livePing.value)
+            runCurrent()
+            assertFalse(running)
+        }
+
+    @Test
+    fun cachedLatencyExpiresAtSixtySecondsWithoutAnotherPoll() =
+        runTest {
+            val selected = peer(1)
+            var probes = 0
+            val runner =
+                CommandRunner {
+                    probes++
+                    CommandResult("pong from peer (${selected.target}) via DERP(hkg) in 1ms", "", 0)
+                }
+            val controller = controller(TailscaleClient(runner, runner), backgroundScope) { currentTime }
+            controller.updatePeers(listOf(selected))
+            controller.syncVisiblePeersForProbing(listOf(selected.id))
+            runCurrent()
+            assertEquals(setOf(selected.id), controller.peerLatencies.value.keys)
+            controller.stopPeerListProbing()
+
+            advanceTimeBy(59_999)
+            runCurrent()
+            assertEquals(setOf(selected.id), controller.peerLatencies.value.keys)
+            advanceTimeBy(1)
+            runCurrent()
+            assertTrue(controller.peerLatencies.value.isEmpty())
+            assertEquals(1, probes)
+        }
+
+    @Test
     fun distinguishesNoReplyFromAHardError() =
         runTest {
             val selected = peer(2)

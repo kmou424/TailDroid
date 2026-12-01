@@ -167,6 +167,54 @@ class RootCommandOutputTest {
     }
 
     @Test(timeout = 10_000)
+    fun cancellationDuringStartupStopsTheProcessWithoutReadingOutput() =
+        runBlocking {
+            val process = ProcessBuilder("sh", "-c", "read -r control").start()
+            var outputRead = false
+            val trackedProcess =
+                object : Process() {
+                    override fun getInputStream() = process.inputStream.also { outputRead = true }
+
+                    override fun getErrorStream() = process.errorStream.also { outputRead = true }
+
+                    override fun getOutputStream() = process.outputStream
+
+                    override fun waitFor() = process.waitFor()
+
+                    override fun waitFor(
+                        timeout: Long,
+                        unit: TimeUnit,
+                    ) = process.waitFor(timeout, unit)
+
+                    override fun exitValue() = process.exitValue()
+
+                    override fun destroy() = process.destroy()
+                }
+            val starting = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val runner =
+                CancellableRootRunner {
+                    starting.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS))
+                    trackedProcess
+                }
+            val job = launch { runner.execute("unused") }
+            try {
+                withTimeout(5_000) { starting.await() }
+                job.cancel()
+                assertFalse(job.isCompleted)
+                release.countDown()
+                withTimeout(5_000) { job.join() }
+                assertFalse(process.isAlive)
+                assertFalse(outputRead)
+            } finally {
+                release.countDown()
+                job.cancelAndJoin()
+                process.destroyForcibly()
+            }
+        }
+
+    @Test(timeout = 10_000)
     fun streamsStdoutAndStderrIndependentlyAndPreservesResult() =
         runBlocking {
             val bothReaders = CountDownLatch(2)

@@ -46,7 +46,7 @@ class ShellEscaperTest {
             ctl.readLogs(LogSource.Service, 250)
             ctl.receiveTaildropOnce()
             ctl.setConfig(ConfigKey.TAILDROP_DIR, "/a b/it's here")
-            tailscale.ping("peer name")
+            tailscale.probePeerOnce("peer name")
             tailscale.switchAccount("test';$?")
             tailscale.sendFile("/a b/notes.txt", "100.64.0.1")
             tailscale.setOptions(TailscaleOptions(exitNode = "", allowLanAccess = false, advertiseRoutes = "192.0.2.0/24,2001:db8::/64"))
@@ -59,7 +59,7 @@ class ShellEscaperTest {
                     "'$CTL_BIN' 'logs' 'service' '--lines' '250'",
                     "'$CTL_BIN' 'taildrop' 'receive' '--once'",
                     "'$CTL_BIN' 'config' 'set' 'TAILDROP_DIR' '/a b/it'\\''s here'",
-                    "$prefix 'ping' '-c' '1' '--' 'peer name'",
+                    "$prefix 'ping' '-c' '1' '--timeout=2s' '--until-direct=false' '--' 'peer name'",
                     "$prefix 'switch' '--' 'test'\\'';$?'",
                     "$prefix 'file' 'cp' '--' '/a b/notes.txt' '100.64.0.1:'",
                     "$prefix 'set' '--exit-node=' '--exit-node-allow-lan-access=false' '--advertise-routes=192.0.2.0/24,2001:db8::/64'",

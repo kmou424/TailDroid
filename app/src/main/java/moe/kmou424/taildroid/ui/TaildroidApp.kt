@@ -233,7 +233,7 @@ internal fun TaildroidApp(
                         copy = context::copyText,
                         startLivePing = model::startLivePing,
                         stopLivePing = model::stopLivePing,
-                        closeLivePing = model::closeLivePing,
+                        closeLivePing = { model.closeLivePing(route.value) },
                         exitNode = { model.setOptions(TailscaleOptions(exitNode = it)) },
                         send = { pick(it) },
                     ),

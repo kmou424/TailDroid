@@ -261,8 +261,6 @@ class TailscaleClient(
 
     suspend fun setOptions(options: TailscaleOptions): String = command("set", *options.flags().toTypedArray())
 
-    suspend fun ping(target: String): String = boundedCommand("ping", "-c", "1", "--", target)
-
     suspend fun streamPing(
         target: String,
         count: Int = 20,

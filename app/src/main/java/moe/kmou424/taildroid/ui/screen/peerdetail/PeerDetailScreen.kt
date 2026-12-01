@@ -27,7 +27,6 @@ fun PeerDetailScreen(
     val livePing = state.livePing?.takeIf { it.peerId == peer?.id }
     if (active) {
         key(peer?.id) {
-            val latestLivePing by rememberUpdatedState(livePing)
             val stopLivePing by rememberUpdatedState(actions.stopLivePing)
             val closeLivePing by rememberUpdatedState(actions.closeLivePing)
             DisposableEffect(lifecycleOwner) {
@@ -39,7 +38,7 @@ fun PeerDetailScreen(
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
             DisposableEffect(peer?.id) {
-                onDispose { if (latestLivePing != null) closeLivePing() }
+                onDispose { closeLivePing() }
             }
         }
     }

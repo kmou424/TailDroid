@@ -111,6 +111,8 @@ class OverviewUiStateTest {
         assertEquals(HeroAction.SignIn, state.heroAction)
         assertNull(state.authUrl)
         assertFalse(state.canCancelPendingLogin)
+        assertFalse(state.canCancelPendingLoginButton)
+        assertFalse(state.canCopyAuth)
     }
 
     @Test
@@ -127,6 +129,7 @@ class OverviewUiStateTest {
         assertEquals(ConnectionState.NeedsLogin, state.connection)
         assertEquals(pending, state.pendingLogin)
         assertTrue(state.canCancelPendingLogin)
+        assertTrue(state.canCancelPendingLoginButton)
         assertEquals("Old account", state.previousAccountName)
         assertEquals(HeroAction.SignIn, state.heroAction)
         assertTrue(state.heroActionBusy)
@@ -157,6 +160,23 @@ class OverviewUiStateTest {
         assertNull(reauth.previousAccountName)
         assertFalse(OverviewUiState(backend).canCancelPendingLogin)
         assertEquals(backend.tailscale?.authUrl, OverviewUiState(backend).authUrl)
+    }
+
+    @Test
+    fun accountMutationDisablesAllPendingAuthButtonsWithoutHidingThem() {
+        val url = "https://login.example/a/pending"
+        val runtime = running("NeedsLogin").copy(pendingLogin = PendingLoginState.PendingNew(url, null))
+        val idle = OverviewUiState(runtime)
+        assertTrue(idle.canCancelPendingLoginButton)
+        assertTrue(idle.canCopyAuth)
+        assertTrue(idle.heroActionEnabled)
+
+        val mutating = OverviewUiState(runtime.copy(busy = true, busyAction = BusyAction.AccountMutation))
+        assertEquals(url, mutating.authUrl)
+        assertTrue(mutating.canCancelPendingLogin)
+        assertFalse(mutating.canCancelPendingLoginButton)
+        assertFalse(mutating.canCopyAuth)
+        assertFalse(mutating.heroActionEnabled)
     }
 
     @Test

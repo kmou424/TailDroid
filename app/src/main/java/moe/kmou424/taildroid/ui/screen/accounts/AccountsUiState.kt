@@ -25,6 +25,8 @@ data class AccountsUiState(
     val canManage get() = available && !busy
     val canAddAccount get() = canManage && pendingLogin == null
     val newSignIn get() = pendingLogin.takeUnless { it is PendingLoginState.PendingReauth }
+    val canOpenPendingAuth: Boolean get() = !busy
+    val canCancelPendingLogin: Boolean get() = pendingLogin != null && busyAction != BusyAction.AccountMutation
     val showCancelLoginConfirmation get() = pendingLogin != null && confirmCancelLogin
     val canSignOut get() = canManage && rows.any { it.active }
     val loading get() = available && accounts == null && busy

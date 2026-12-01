@@ -88,14 +88,14 @@ fun AccountsMiuix(
             when {
                 pending != null || state.rows.isNotEmpty() ->
                     MiuixSettingGroup {
-                        if (pending != null) PendingAccountMiuix(stringResource(R.string.pending_sign_in), pending, actions)
+                        if (pending != null) PendingAccountMiuix(stringResource(R.string.pending_sign_in), pending, state, actions)
                         state.rows.forEach { account ->
                             val name = account.name.ifBlank { account.id }
                             val tailnet = account.tailnet.takeIf(String::isNotBlank)
                             val icon: @Composable () -> Unit = { Icon(MiuixTaildroidIcons.AccountCircle, null) }
                             val reauth = state.reauthFor(account)
                             when {
-                                reauth != null -> PendingAccountMiuix(name, reauth, actions)
+                                reauth != null -> PendingAccountMiuix(name, reauth, state, actions)
                                 account.active ->
                                     BasicComponent(
                                         title = name,
@@ -126,15 +126,17 @@ fun AccountsMiuix(
 private fun PendingAccountMiuix(
     title: String,
     pending: PendingLoginState,
+    state: AccountsUiState,
     actions: AccountsActions,
 ) {
     val dark = LocalTaildroidDarkTheme.current
     val warning = TaildroidDesignTokens.colors(StatusTone.WARNING, dark)
     val error = TaildroidDesignTokens.colors(StatusTone.ERROR, dark)
+    val authUrl = pending.authUrl?.takeIf { state.canOpenPendingAuth }
     BasicComponent(
         title = title,
         summary = stringResource(pending.summary),
-        modifier = pending.authUrl?.let { Modifier.clickable(role = Role.Button) { actions.openAuth(it) } } ?: Modifier,
+        modifier = authUrl?.let { Modifier.clickable(role = Role.Button) { actions.openAuth(it) } } ?: Modifier,
         startAction = {
             Box(Modifier.size(36.dp).background(Color(warning.background), CircleShape), contentAlignment = Alignment.Center) {
                 if (pending is PendingLoginState.StartingAttempt) {
@@ -149,6 +151,7 @@ private fun PendingAccountMiuix(
                 StatusTagMiuix(stringResource(pending.tag), StatusTone.WARNING)
                 IconButton(
                     onClick = actions.requestCancelLogin,
+                    enabled = state.canCancelPendingLogin,
                     backgroundColor = Color(error.background),
                     minWidth = TaildroidDesignTokens.TouchTarget,
                     minHeight = TaildroidDesignTokens.TouchTarget,

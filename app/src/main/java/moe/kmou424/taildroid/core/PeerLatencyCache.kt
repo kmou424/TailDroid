@@ -23,6 +23,14 @@ class PeerLatencyCache(
         return entries.filterValues { it.isFresh(now) }
     }
 
+    fun nextExpiryDelayMs(): Long? {
+        val now = clock()
+        return entries.values
+            .asSequence()
+            .filter { it.isFresh(now) }
+            .minOfOrNull { (it.probedAtElapsedMs + ttlMs - now).coerceAtLeast(1L) }
+    }
+
     fun recordSuccess(
         peerId: String,
         sample: PingSample,

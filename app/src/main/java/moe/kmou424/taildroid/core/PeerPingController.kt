@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +44,7 @@ internal class PeerPingController(
     private val livePermit = Semaphore(1)
     private val liveJobs = mutableMapOf<Job, String>()
     private var liveJob: Job? = null
+    private var expiryJob: Job? = null
 
     fun updatePeers(peers: Collection<Peer>) {
         this.peers = peers.associateBy(Peer::id)
@@ -105,7 +107,8 @@ internal class PeerPingController(
         }
     }
 
-    fun closeLivePing() {
+    fun closeLivePing(peerId: String? = null) {
+        if (peerId != null && live.value?.peerId != peerId) return
         stopLivePing()
         live.value = null
     }
@@ -217,6 +220,17 @@ internal class PeerPingController(
     }
 
     private fun publishLatencies() {
+        expiryJob?.cancel()
+        // Read the deadline first so an entry expiring between the two reads cannot remain published.
+        val delayMs = cache.nextExpiryDelayMs()
         latencies.value = cache.freshEntries()
+        expiryJob =
+            delayMs?.let {
+                scope.launch {
+                    delay(it)
+                    expiryJob = null
+                    publishLatencies()
+                }
+            }
     }
 }

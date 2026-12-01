@@ -2,6 +2,7 @@ package moe.kmou424.taildroid.core
 
 import android.content.Context
 import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -119,17 +120,27 @@ class CancellableRootRunner internal constructor(
         onLine: (OutputStream, String) -> Unit = { _, _ -> },
     ): CommandResult =
         withContext(Dispatchers.IO) {
-            val process = start(command)
             val signal = CommandOutputSignal()
             val cleanedUp = CompletableDeferred<Unit>()
+            val started = AtomicReference<Process?>()
             try {
                 suspendCancellableCoroutine { continuation ->
                     continuation.invokeOnCancellation {
                         signal.cancel()
-                        runCatching { process.outputStream.close() }
+                        started.get()?.let { runCatching { it.outputStream.close() } }
                     }
                     Dispatchers.IO.dispatch(continuation.context) {
-                        val result = runCatching { awaitCommandOutput(process, signal, onLine, stopOnOutput) }
+                        val result =
+                            runCatching {
+                                if (signal.cancelled) throw CancellationException()
+                                val process = start(command)
+                                started.set(process)
+                                if (signal.cancelled) {
+                                    stopCommandProcess(process)
+                                    throw CancellationException()
+                                }
+                                awaitCommandOutput(process, signal, onLine, stopOnOutput)
+                            }
                         cleanedUp.complete(Unit)
                         continuation.resumeWith(result)
                     }

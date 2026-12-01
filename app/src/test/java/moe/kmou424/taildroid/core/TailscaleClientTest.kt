@@ -65,7 +65,6 @@ class TailscaleClientTest {
                     20_000L to { client.switchAccount("id") },
                     20_000L to client::down,
                     20_000L to client::logout,
-                    20_000L to { client.ping("peer") },
                     20_000L to client::netcheck,
                 )
             for ((index, entry) in actions.withIndex()) {

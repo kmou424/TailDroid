@@ -101,7 +101,7 @@ internal fun MiuixShell(
                                 HorizontalPager(pager, modifier) { index ->
                                     tabs(
                                         Tab.entries[index],
-                                        pager.settledPage == index && controller.backStack.lastOrNull() == key,
+                                        pager.settledPage == index && pager.targetPage == index && controller.backStack.lastOrNull() == key,
                                         select,
                                         push,
                                     )
