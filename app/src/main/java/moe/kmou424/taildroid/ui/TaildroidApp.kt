@@ -225,6 +225,7 @@ internal fun TaildroidApp(
                         pick = { pick(null) },
                         open = model::open,
                         locate = model::locate,
+                        delete = model::deleteReceived,
                         select = { peer ->
                             model.sendToPickedPeer(chosenFiles.map(Uri::parse), peer.id)
                             chosenFiles = emptyList()

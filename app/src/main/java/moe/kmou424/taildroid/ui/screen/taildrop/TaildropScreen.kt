@@ -1,5 +1,7 @@
 package moe.kmou424.taildroid.ui.screen.taildrop
 
+import android.content.ActivityNotFoundException
+import android.provider.DocumentsContract
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.widget.Toast
@@ -8,13 +10,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.transfer.EXTERNAL_STORAGE_DOCUMENTS
 import moe.kmou424.taildroid.transfer.ReceivedFile
+import moe.kmou424.taildroid.transfer.relativeSharedPath
+import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
 import moe.kmou424.taildroid.ui.theme.LocalUiMode
 import moe.kmou424.taildroid.ui.theme.UiMode
 import java.util.Date
@@ -25,41 +30,45 @@ fun TaildropScreen(
     actions: TaildropActions,
 ) {
     val context = LocalContext.current
-    var draft by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDelete by remember { mutableStateOf<ReceivedFile?>(null) }
     val treePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null && draft != null) {
-                val folder = taildropFolderFromTreeUri(uri.toString())
+            if (uri != null) {
+                val folder = taildropFolderFromTreeUri(uri.toString())?.let(::normalizeTaildropFolder)
                 if (folder == null) {
                     Toast.makeText(context, R.string.taildrop_unsupported_folder, Toast.LENGTH_SHORT).show()
-                } else {
-                    draft = folder
+                } else if (folder != state.folder) {
+                    actions.setFolder(folder)
                 }
             }
         }
-    val editFolder = { draft = state.folder }
-    val folderEdit =
-        draft?.let {
-            TaildropFolderEdit(
-                it,
-                change = { draft = it },
-                pick = {
-                    runCatching { treePicker.launch(null) }.onFailure {
-                        Toast.makeText(context, R.string.unavailable, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                save = {
-                    normalizeTaildropFolder(it)?.let { folder ->
-                        actions.setFolder(folder)
-                        draft = null
-                    }
-                },
-                dismiss = { draft = null },
-            )
+    val pickFolder = {
+        val initialUri =
+            state.folder.relativeSharedPath()?.let { relative ->
+                DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_DOCUMENTS, "primary:$relative")
+            }
+        try {
+            treePicker.launch(initialUri)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.unavailable, Toast.LENGTH_SHORT).show()
         }
+    }
+    val confirmDelete: (ReceivedFile) -> Unit = { pendingDelete = it }
     when (LocalUiMode.current) {
-        UiMode.Miuix -> TaildropMiuix(state, actions, editFolder, folderEdit)
-        UiMode.Material -> TaildropMaterial(state, actions, editFolder, folderEdit)
+        UiMode.Miuix -> TaildropMiuix(state, actions, pickFolder, confirmDelete)
+        UiMode.Material -> TaildropMaterial(state, actions, pickFolder, confirmDelete)
+    }
+    pendingDelete?.let { file ->
+        ConfirmDialog(
+            title = stringResource(R.string.taildrop_delete_title),
+            summary = stringResource(R.string.taildrop_delete_confirm, file.name),
+            confirm = stringResource(R.string.delete),
+            dismiss = { pendingDelete = null },
+            action = {
+                pendingDelete = null
+                actions.delete(file)
+            },
+        )
     }
 }
 

@@ -2,13 +2,11 @@ package moe.kmou424.taildroid.ui.screen.taildrop
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,8 +40,6 @@ import moe.kmou424.taildroid.core.taildropOnlineEligible
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.ui.component.PageAction
 import moe.kmou424.taildroid.ui.component.miuix.MiuixActionMenu
-import moe.kmou424.taildroid.ui.component.miuix.MiuixDialog
-import moe.kmou424.taildroid.ui.component.miuix.MiuixDialogAction
 import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
@@ -66,11 +62,10 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -78,8 +73,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun TaildropMiuix(
     state: TaildropUiState,
     actions: TaildropActions,
-    editFolder: () -> Unit,
-    folderEdit: TaildropFolderEdit?,
+    pickFolder: () -> Unit,
+    confirmDelete: (ReceivedFile) -> Unit,
 ) {
     MiuixPageScaffold(
         stringResource(R.string.taildrop),
@@ -92,7 +87,6 @@ internal fun TaildropMiuix(
             )
         },
         overlay = {
-            if (folderEdit != null) TaildropFolderDialogMiuix(folderEdit)
             if (state.choosing) {
                 TaildropTargetSheetMiuix(
                     TaildropTargetPicker(state.targets, select = actions.select, dismiss = actions.dismiss),
@@ -142,13 +136,7 @@ internal fun TaildropMiuix(
                     startAction = { Icon(MiuixTaildroidIcons.Refresh, null) },
                     enabled = state.autoReceiveSupported && !state.busy,
                 )
-                ArrowPreference(
-                    stringResource(R.string.receive_folder),
-                    summary = state.folder,
-                    onClick = editFolder,
-                    startAction = { Icon(MiuixIcons.Folder, null) },
-                    enabled = state.settingsEnabled && !state.busy,
-                )
+                SaveFolderMiuix(state, actions, pickFolder)
             }
         }
         item {
@@ -160,7 +148,7 @@ internal fun TaildropMiuix(
                     state.files.forEachIndexed { index, file ->
                         key(file.path) {
                             if (index != 0) HorizontalDivider(Modifier.padding(start = 52.dp, end = 16.dp))
-                            ReceivedFileMiuix(file, actions)
+                            ReceivedFileMiuix(file, actions, confirmDelete)
                         }
                     }
                 }
@@ -247,38 +235,38 @@ private fun TaildropTargetRowMiuix(
 }
 
 @Composable
-private fun TaildropFolderDialogMiuix(edit: TaildropFolderEdit) {
-    MiuixDialog(title = stringResource(R.string.receive_folder), dismiss = edit.dismiss) {
-        val colors = MiuixTheme.colorScheme
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextField(
-                edit.draft,
-                edit.change,
-                Modifier.fillMaxWidth().then(if (edit.valid) Modifier else Modifier.border(1.dp, colors.error, RoundedCornerShape(12.dp))),
-                singleLine = true,
-            )
-            if (!edit.valid) {
-                Text(stringResource(R.string.taildrop_invalid_folder), color = colors.error, style = MiuixTheme.textStyles.footnote1)
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(stringResource(R.string.taildrop_pick_folder), edit.pick)
-                TextButton(
-                    stringResource(R.string.taildrop_reset_folder),
-                    { edit.change(DEFAULT_TAILDROP_DIR) },
-                    enabled = edit.draft != DEFAULT_TAILDROP_DIR,
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MiuixDialogAction(stringResource(R.string.cancel), edit.dismiss, Modifier.weight(1f))
-                TextButton(
-                    stringResource(R.string.save),
-                    edit.save,
-                    Modifier.weight(1f),
-                    enabled = edit.valid,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-        }
+private fun SaveFolderMiuix(
+    state: TaildropUiState,
+    actions: TaildropActions,
+    pickFolder: () -> Unit,
+) {
+    var folderMenuExpanded by remember { mutableStateOf(false) }
+    val enabled = state.settingsEnabled && !state.busy
+    val resetLabel = stringResource(R.string.taildrop_reset_folder)
+    Box {
+        BasicComponent(
+            title = stringResource(R.string.receive_folder),
+            summary = state.folder,
+            modifier =
+                Modifier.combinedClickable(
+                    enabled = enabled,
+                    onClick = pickFolder,
+                    onLongClickLabel = resetLabel,
+                    onLongClick = { folderMenuExpanded = true },
+                ),
+            enabled = enabled,
+            startAction = { Icon(MiuixIcons.Folder, null) },
+            endActions = { Icon(MiuixIcons.ChevronForward, null) },
+        )
+        MiuixActionMenu(
+            folderMenuExpanded,
+            { folderMenuExpanded = false },
+            listOf(
+                PageAction(resetLabel, MiuixTaildroidIcons.Refresh, enabled = state.folder != DEFAULT_TAILDROP_DIR && enabled) {
+                    actions.setFolder(DEFAULT_TAILDROP_DIR)
+                },
+            ),
+        )
     }
 }
 
@@ -286,6 +274,7 @@ private fun TaildropFolderDialogMiuix(edit: TaildropFolderEdit) {
 private fun ReceivedFileMiuix(
     file: ReceivedFile,
     actions: TaildropActions,
+    confirmDelete: (ReceivedFile) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val open = { actions.open(file, false) }
@@ -328,6 +317,7 @@ private fun ReceivedFileMiuix(
             listOf(
                 PageAction(stringResource(R.string.taildrop_locate_file), MiuixIcons.Folder, run = { actions.locate(file) }),
                 PageAction(shareLabel, MiuixTaildroidIcons.Share, run = share),
+                PageAction(stringResource(R.string.delete), MiuixIcons.Delete, destructive = true) { confirmDelete(file) },
             ),
         )
     }

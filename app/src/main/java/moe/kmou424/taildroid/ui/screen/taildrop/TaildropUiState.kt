@@ -27,19 +27,10 @@ data class TaildropActions(
     val pick: () -> Unit = {},
     val open: (ReceivedFile, Boolean) -> Unit = { _, _ -> },
     val locate: (ReceivedFile) -> Unit = {},
+    val delete: (ReceivedFile) -> Unit = {},
     val select: (Peer) -> Unit = {},
     val dismiss: () -> Unit = {},
 )
-
-internal data class TaildropFolderEdit(
-    val draft: String,
-    val change: (String) -> Unit,
-    val pick: () -> Unit,
-    val save: () -> Unit,
-    val dismiss: () -> Unit,
-) {
-    val valid = normalizeTaildropFolder(draft) != null
-}
 
 internal data class TaildropTargetPicker(
     val targets: List<Peer>,

@@ -766,6 +766,15 @@ class TaildroidViewModel(
 
     fun locate(file: ReceivedFile) = receivedFiles.locate(file)
 
+    fun deleteReceived(file: ReceivedFile) =
+        action(refresh = false) {
+            try {
+                if (!receivedFiles.delete(file)) messages.trySend(localString(R.string.taildrop_delete_failed))
+            } finally {
+                loadReceivedFiles()
+            }
+        }
+
     fun open(
         file: ReceivedFile,
         share: Boolean,

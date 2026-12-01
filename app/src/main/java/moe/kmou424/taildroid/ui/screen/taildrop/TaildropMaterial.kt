@@ -5,7 +5,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,25 +17,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,8 +73,8 @@ import moe.kmou424.taildroid.ui.theme.UiMode
 internal fun TaildropMaterial(
     state: TaildropUiState,
     actions: TaildropActions,
-    editFolder: () -> Unit,
-    folderEdit: TaildropFolderEdit?,
+    pickFolder: () -> Unit,
+    confirmDelete: (ReceivedFile) -> Unit,
 ) {
     ExpressiveScaffold(
         stringResource(R.string.taildrop),
@@ -91,7 +87,6 @@ internal fun TaildropMaterial(
             )
         },
         overlay = {
-            if (folderEdit != null) TaildropFolderDialogMaterial(folderEdit)
             if (state.choosing) {
                 TaildropTargetSheetMaterial(TaildropTargetPicker(state.targets, select = actions.select, dismiss = actions.dismiss))
             }
@@ -149,14 +144,7 @@ internal fun TaildropMaterial(
                             },
                         ) { Text(stringResource(R.string.auto_receive)) }
                     } else {
-                        ExpressiveRow(
-                            1,
-                            2,
-                            onClick = editFolder.takeIf { state.settingsEnabled && !state.busy },
-                            leading = { Icon(Icons.Rounded.Folder, null) },
-                            supporting = { Text(state.folder) },
-                            trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
-                        ) { Text(stringResource(R.string.receive_folder)) }
+                        SaveFolderMaterial(state, actions, pickFolder)
                     }
                 }
             }
@@ -174,7 +162,7 @@ internal fun TaildropMaterial(
                     SegmentedList(state.files.size) { index ->
                         val file = state.files[index]
                         key(file.path) {
-                            ReceivedFileMaterial(file, index, state.files.size, actions)
+                            ReceivedFileMaterial(file, index, state.files.size, actions, confirmDelete)
                         }
                     }
                 }
@@ -249,37 +237,44 @@ internal fun TaildropTargetSheetMaterial(picker: TaildropTargetPicker) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TaildropFolderDialogMaterial(edit: TaildropFolderEdit) {
-    AlertDialog(
-        onDismissRequest = edit.dismiss,
-        title = { Text(stringResource(R.string.receive_folder)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    edit.draft,
-                    edit.change,
-                    Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    isError = !edit.valid,
-                    supportingText =
-                        if (edit.valid) {
-                            null
-                        } else {
-                            { Text(stringResource(R.string.taildrop_invalid_folder)) }
-                        },
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(edit.pick) { Text(stringResource(R.string.taildrop_pick_folder)) }
-                    FilledTonalButton(onClick = { edit.change(DEFAULT_TAILDROP_DIR) }, enabled = edit.draft != DEFAULT_TAILDROP_DIR) {
-                        Text(stringResource(R.string.taildrop_reset_folder))
-                    }
-                }
-            }
-        },
-        dismissButton = { TextButton(edit.dismiss) { Text(stringResource(R.string.cancel)) } },
-        confirmButton = { TextButton(edit.save, enabled = edit.valid) { Text(stringResource(R.string.save)) } },
-    )
+private fun SaveFolderMaterial(
+    state: TaildropUiState,
+    actions: TaildropActions,
+    pickFolder: () -> Unit,
+) {
+    var folderMenuExpanded by remember { mutableStateOf(false) }
+    val enabled = state.settingsEnabled && !state.busy
+    val resetLabel = stringResource(R.string.taildrop_reset_folder)
+    Box {
+        ExpressiveRow(
+            1,
+            2,
+            modifier =
+                Modifier.clip(ListItemDefaults.segmentedShapes(1, 2).shape).combinedClickable(
+                    enabled = enabled,
+                    onClick = pickFolder,
+                    onLongClickLabel = resetLabel,
+                    onLongClick = { folderMenuExpanded = true },
+                ),
+            enabled = enabled,
+            leading = { Icon(Icons.Rounded.Folder, null) },
+            supporting = { Text(state.folder) },
+            trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+        ) { Text(stringResource(R.string.receive_folder)) }
+        Box(Modifier.align(Alignment.BottomEnd)) {
+            MaterialActionMenu(
+                folderMenuExpanded,
+                { folderMenuExpanded = false },
+                listOf(
+                    PageAction(resetLabel, Icons.Rounded.Sync, enabled = state.folder != DEFAULT_TAILDROP_DIR && enabled) {
+                        actions.setFolder(DEFAULT_TAILDROP_DIR)
+                    },
+                ),
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -289,6 +284,7 @@ private fun ReceivedFileMaterial(
     index: Int,
     count: Int,
     actions: TaildropActions,
+    confirmDelete: (ReceivedFile) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val open = { actions.open(file, false) }
@@ -327,6 +323,7 @@ private fun ReceivedFileMaterial(
                 listOf(
                     PageAction(stringResource(R.string.taildrop_locate_file), Icons.Rounded.Folder, run = { actions.locate(file) }),
                     PageAction(shareLabel, Icons.Rounded.Share, run = share),
+                    PageAction(stringResource(R.string.delete), Icons.Rounded.Delete, destructive = true) { confirmDelete(file) },
                 ),
             )
         }

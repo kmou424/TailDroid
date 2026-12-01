@@ -29,6 +29,17 @@ class TaildropFolderTest {
     }
 
     @Test
+    fun pickerResultsAlsoFollowTheSaveFolderPathRules() {
+        val provider = "content://com.android.externalstorage.documents/tree/primary%3A"
+
+        fun pickedFolder(relative: String) = taildropFolderFromTreeUri(provider + relative)?.let(::normalizeTaildropFolder)
+
+        assertEquals("/sdcard/Download/New Folder", pickedFolder("Download%2FNew%20Folder%2F"))
+        assertNull(pickedFolder("Download%2F..%2FFolder"))
+        assertNull(pickedFolder("Download%2F%E7%9B%B8%E5%86%8C"))
+    }
+
+    @Test
     fun rejectsOtherRootsEmptyDotAndInvalidAsciiSegments() {
         for (path in listOf(
             "",

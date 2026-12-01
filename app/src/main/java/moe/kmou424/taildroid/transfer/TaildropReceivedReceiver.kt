@@ -40,12 +40,19 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
     ) {
         if (intent.action != ACTION_TAILDROP_RECEIVED) return
         val path = runCatching { intent.getStringExtra(EXTRA_TAILDROP_PATH) }.getOrNull() ?: return
+        val file = validateTaildropPath(path) ?: return
         val sender = runCatching { intent.getStringExtra(EXTRA_TAILDROP_SENDER) }.getOrNull()
-        val result = goAsync()
         val app = context.applicationContext
+        // Post during broadcast dispatch so a cgroup freezer cannot delay the alert behind the scan.
+        TaildropArrivalEvents.notify(file.path)
+        try {
+            if (app.hasNotificationPermission()) notifyArrival(AppLanguage.wrap(app), file, sender)
+        } catch (_: SecurityException) {
+            // Notification permission can be revoked during delivery.
+        }
+        val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val file = validateTaildropPath(path) ?: return@launch
                 withTimeoutOrNull(3_000L) {
                     suspendCancellableCoroutine<Unit> { cont ->
                         val resumed = AtomicBoolean(false)
@@ -54,10 +61,8 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
                         }
                     }
                 }
-                TaildropArrivalEvents.notify(file.path)
-                if (app.hasNotificationPermission()) notifyArrival(AppLanguage.wrap(app), file, sender)
             } catch (_: SecurityException) {
-                // Notification permission or storage access can be revoked during delivery.
+                // Storage access can be revoked during delivery.
             } finally {
                 result.finish()
             }
@@ -94,6 +99,8 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
                 .setContentText(directory)
                 .setStyle(Notification.BigTextStyle().bigText(directory))
                 .setContentIntent(open)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .build()
         manager.notify(file.path, 0, notification)

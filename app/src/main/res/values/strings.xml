@@ -6,6 +6,7 @@
     <string name="settings">Settings</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
     <string name="save">Save</string>
     <string name="open">Open</string>
     <string name="share">Share</string>
@@ -250,10 +251,11 @@
     </plurals>
     <string name="taildrop_locate_file">Locate file</string>
     <string name="taildrop_no_file_manager">No file manager is available.</string>
-    <string name="taildrop_pick_folder">Pick folder</string>
     <string name="taildrop_reset_folder">Reset default</string>
-    <string name="taildrop_invalid_folder">Enter a subfolder of /sdcard/ or /storage/emulated/0/. Use supported ASCII characters; avoid empty, . or .. segments.</string>
     <string name="taildrop_unsupported_folder">Choose a subfolder in primary shared storage.</string>
+    <string name="taildrop_delete_title">Delete received file?</string>
+    <string name="taildrop_delete_confirm">“%1$s” will be permanently deleted from this device.</string>
+    <string name="taildrop_delete_failed">Could not delete the received file.</string>
     <string name="received_files">Recently received files</string>
     <string name="no_received_files">No files have been received.</string>
     <string name="empty_received_hint">Incoming files appear here when saved.</string>

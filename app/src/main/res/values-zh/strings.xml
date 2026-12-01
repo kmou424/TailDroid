@@ -6,6 +6,7 @@
     <string name="settings">设置</string>
     <string name="back">返回</string>
     <string name="cancel">取消</string>
+    <string name="delete">删除</string>
     <string name="save">保存</string>
     <string name="open">打开</string>
     <string name="share">分享</string>
@@ -249,10 +250,11 @@
     </plurals>
     <string name="taildrop_locate_file">定位文件</string>
     <string name="taildrop_no_file_manager">没有可用的文件管理器。</string>
-    <string name="taildrop_pick_folder">选择文件夹</string>
     <string name="taildrop_reset_folder">恢复默认</string>
-    <string name="taildrop_invalid_folder">请输入 /sdcard/ 或 /storage/emulated/0/ 下的子文件夹路径。请使用支持的 ASCII 字符，不要包含空段、. 或 ..。</string>
     <string name="taildrop_unsupported_folder">请选择主共享存储中的子文件夹。</string>
+    <string name="taildrop_delete_title">删除接收的文件？</string>
+    <string name="taildrop_delete_confirm">“%1$s”将从此设备上永久删除。</string>
+    <string name="taildrop_delete_failed">无法删除收到的文件。</string>
     <string name="received_files">最近收到的文件</string>
     <string name="no_received_files">暂无接收文件。</string>
     <string name="empty_received_hint">保存到本机的接收文件会显示在这里。</string>

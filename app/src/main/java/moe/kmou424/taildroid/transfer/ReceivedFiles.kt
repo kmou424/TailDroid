@@ -41,6 +41,28 @@ internal fun String.relativeSharedPath(): String? =
 
 internal fun ReceivedFile.parentDocumentId(): String? = path.relativeSharedPath()?.let { "primary:${it.substringBeforeLast('/', "")}" }
 
+internal fun ReceivedFile.deleteCommand(): String? {
+    if (!path.startsWith("$SHARED_STORAGE_ROOT/") || '\u0000' in path) return null
+    if (path.removePrefix("$SHARED_STORAGE_ROOT/").split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+    return ShellEscaper.command("/system/bin/sh", "-c", DELETE_FILE, "taildrop", path)
+}
+
+// Root commands must recheck the canonical path before acting on an indexed file.
+private const val REQUIRE_CANONICAL_FILE = """
+    [ -f "${'$'}1" ] && [ ! -L "${'$'}1" ] || exit 1
+    resolved=${'$'}(/system/bin/readlink -f "${'$'}1" && printf .) || exit 1
+    [ "${'$'}resolved" = "${'$'}1
+." ] || exit 1
+"""
+private const val EXPORT_FILE =
+    REQUIRE_CANONICAL_FILE + """
+    /system/bin/cat "${'$'}1" > "${'$'}2"
+    """
+private const val DELETE_FILE =
+    REQUIRE_CANONICAL_FILE + """
+    /system/bin/rm -- "${'$'}1"
+    """
+
 class ReceivedFiles(
     private val context: Context,
     private val runner: CommandRunner,
@@ -89,6 +111,15 @@ class ReceivedFiles(
         seen = files.toSet()
         return files.sortedWith(compareByDescending<ReceivedFile> { it.modified }.thenBy { it.name }).take(50)
     }
+
+    suspend fun delete(file: ReceivedFile): Boolean =
+        withContext(Dispatchers.IO) {
+            val command = file.deleteCommand() ?: return@withContext false
+            if (runner.execute(command).code != 0) return@withContext false
+            seen = seen - file
+            MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+            true
+        }
 
     suspend fun intent(
         file: ReceivedFile,
@@ -184,14 +215,5 @@ class ReceivedFiles(
             stats=${'$'}(/system/bin/stat -c '%Y %s' "${'$'}file") || continue
             printf '%s\0%s\0' "${'$'}stats" "${'$'}file"
         done"""
-
-        // Shared storage may outlive the index; recheck the canonical file before exporting it.
-        const val EXPORT_FILE = """
-            [ -f "${'$'}1" ] && [ ! -L "${'$'}1" ] || exit 1
-            resolved=${'$'}(/system/bin/readlink -f "${'$'}1" && printf .) || exit 1
-            [ "${'$'}resolved" = "${'$'}1
-." ] || exit 1
-            /system/bin/cat "${'$'}1" > "${'$'}2"
-        """
     }
 }
