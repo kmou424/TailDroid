@@ -196,17 +196,14 @@ fn validate<'a>(key: &str, value: &'a str) -> Option<Cow<'a, str>> {
                     .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
         }
         "TAILDROP_DIR" => {
-            allowed(value, b"_./+=,@%' -")
+            let value = value.strip_suffix('/').unwrap_or(value);
+            let valid = allowed(value, b"_./+=,@%' -")
                 && ["/sdcard/", "/storage/emulated/0/"].iter().any(|prefix| {
-                    value
-                        .strip_prefix(prefix)
-                        .is_some_and(|rest| !rest.is_empty())
-                })
-                && value[1..]
-                    .strip_suffix('/')
-                    .unwrap_or(&value[1..])
-                    .split('/')
-                    .all(|part| !matches!(part, "" | "." | ".."))
+                    value.strip_prefix(prefix).is_some_and(|rest| {
+                        rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                    })
+                });
+            return valid.then_some(value.into());
         }
         "VERBOSE" => matches!(value, "0" | "1" | "2"),
         "EXTRA_DAEMON_FLAGS" => {

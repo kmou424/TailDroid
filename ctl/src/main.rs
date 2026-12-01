@@ -118,10 +118,11 @@ impl Runtime {
                     localapi::TaildropReloadResult::Reloaded => Ok(()),
                     localapi::TaildropReloadResult::Unsupported => {
                         if target.map(str::as_bytes) != self.daemon_taildrop_dir(pid).as_deref() {
-                            self.stop_daemon()?;
-                            self.start_daemon()?;
+                            self.stop_daemon()
+                                .and_then(|()| self.start_daemon().map(|_| ()))
+                        } else {
+                            Ok(())
                         }
-                        Ok(())
                     }
                     localapi::TaildropReloadResult::Rejected(message) => {
                         Err(format!("Taildrop live reload failed: {message}").into())

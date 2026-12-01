@@ -98,7 +98,7 @@ impl Fixture {
         });
         client(path);
         let request = worker.join().unwrap();
-        fs::remove_file(path).unwrap();
+        remove_file(path).unwrap();
         assert!(request.0.contains("\r\nHost: local-tailscaled.sock\r\n"));
         assert!(request.0.contains("\r\nConnection: close\r\n"));
         assert!(!request.0.contains("Origin:"));
@@ -151,24 +151,41 @@ fn config_defaults_and_normalized_updates() {
             format!("{expected}\n")
         );
     }
-    for dir in [
-        "/sdcard/My+Files =,@%' -/",
-        "/storage/emulated/0/download folder",
-    ] {
-        let mut config = f.rt.config().unwrap();
-        config.set("TAILDROP_DIR", dir).unwrap();
-        config.write(&f.rt.config_path()).unwrap();
-        assert_eq!(
-            f.ctl(&["config", "get", "TAILDROP_DIR"]).unwrap().1,
-            format!("{dir}\n")
-        );
-    }
     assert_eq!(
         fs::metadata(f.rt.config_path()).unwrap().mode() & 0o777,
         0o600
     );
     fs::write(f.rt.config_path(), "# comment\n\nPORT=00012").unwrap();
     assert_eq!(f.rt.config().unwrap()["PORT"], *"12");
+}
+
+#[test]
+fn taildrop_dir_strips_trailing_slash_on_set_and_load() {
+    let f = Fixture::new();
+    let path = f.rt.config_path();
+    for (dir, expected) in [
+        ("/sdcard/Download/Taildrop/", "/sdcard/Download/Taildrop"),
+        ("/sdcard/My+Files =,@%' -/", "/sdcard/My+Files =,@%' -"),
+        (
+            "/storage/emulated/0/download folder/",
+            "/storage/emulated/0/download folder",
+        ),
+    ] {
+        let mut config = Config::default();
+        config.set("TAILDROP_DIR", dir).unwrap();
+        config.write(&path).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .any(|line| line.strip_prefix("TAILDROP_DIR=") == Some(expected))
+        );
+        fs::write(&path, format!("TAILDROP_DIR={dir}\n")).unwrap();
+        assert_eq!(
+            f.ctl(&["config", "get", "TAILDROP_DIR"]).unwrap(),
+            (0, format!("{expected}\n"))
+        );
+    }
 }
 
 #[test]
@@ -686,6 +703,52 @@ fn localapi_posts_escaped_root_and_distinguishes_unsupported_from_rejected() {
         assert!(headers.contains("\r\nContent-Type: application/json\r\n"));
         assert_eq!(body, r#"{"directFileRoot":"/quoted\"\\\n"}"#);
     }
+}
+
+#[test]
+fn unsupported_taildrop_reload_rolls_back_config_on_restart_failure() {
+    let mut f = Fixture::new();
+    if let Ok(relative) = f.rt.run.strip_prefix(env::current_dir().unwrap()) {
+        f.rt.run = relative.to_owned();
+    }
+    let mut child = Command::new("sleep").arg("10").spawn().unwrap();
+    let pid = child.id();
+    let proc = f.rt.proc.join(pid.to_string());
+    fs::create_dir(&proc).unwrap();
+    fs::write(f.rt.run.join("tailscaled.pid"), format!("{pid}\n")).unwrap();
+    fs::write(proc.join("comm"), "tailscaled\n").unwrap();
+    fs::write(proc.join("stat"), format!("{pid} (tailscaled) S 0\n")).unwrap();
+    fs::write(
+        proc.join("cmdline"),
+        format!("tailscaled\0{}\0", f.rt.socket_arg().to_str().unwrap()),
+    )
+    .unwrap();
+    fs::write(
+        proc.join("environ"),
+        "TAILDROID_TAILDROP_DIR=/sdcard/Previous\0",
+    )
+    .unwrap();
+    let previous = "TAILDROP_DIR=/sdcard/Previous\nTAILDROP_AUTO_RECEIVE=true\n";
+    fs::write(f.rt.config_path(), previous).unwrap();
+
+    let waiter = std::thread::spawn(move || {
+        let status = child.wait().unwrap();
+        fs::write(proc.join("stat"), format!("{pid} (tailscaled) Z 0\n")).unwrap();
+        status
+    });
+    let (_, body) = f.with_localapi(
+        b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".to_vec(),
+        |_| {
+            let error = f
+                .ctl(&["config", "set", "TAILDROP_AUTO_RECEIVE", "false"])
+                .unwrap_err();
+            assert_eq!(error.to_string(), "tailscaled is missing or not executable");
+        },
+    );
+    assert_eq!(waiter.join().unwrap().signal(), Some(libc::SIGTERM));
+    assert_eq!(body, r#"{"directFileRoot":""}"#);
+    assert_eq!(&f.rt.config().unwrap()["TAILDROP_AUTO_RECEIVE"], "true");
+    assert_eq!(&f.rt.config().unwrap()["TAILDROP_DIR"], "/sdcard/Previous");
 }
 
 #[test]

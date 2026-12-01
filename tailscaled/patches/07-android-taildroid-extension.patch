@@ -377,7 +377,7 @@ diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/ext_test.go
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,626 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -851,6 +851,31 @@ new file mode 100644
 +	assert.Empty(t, td.DirectFileRoot())
 +}
 +
++func TestFileReceivedBroadcastArgs(t *testing.T) {
++	const path = "/sdcard/Download/Taildrop/My 'file'.txt"
++	base := []string{
++		"activity", "broadcast", "--user", "0",
++		"--include-stopped-packages", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
++		"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", path,
++	}
++	for _, tt := range []struct {
++		name, sender, want string
++	}{
++		{"present", " \tpeer 'name' $HOME \n", "peer 'name' $HOME"},
++		{"missing", "", ""},
++		{"blank", " \t\n", ""},
++		{"NUL", "peer\x00name", ""},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			want := base
++			if tt.want != "" {
++				want = append(want, "--es", "sender", tt.want)
++			}
++			assert.Equal(t, want, fileReceivedBroadcastArgs(path, tt.sender))
++		})
++	}
++}
++
 +func TestLiveTaildropReloadAndReceivedHook(t *testing.T) {
 +	netns.SetEnabled(false)
 +	t.Cleanup(func() { netns.SetEnabled(true) })
@@ -893,10 +918,11 @@ new file mode 100644
 +	assert.Equal(t, []string{ip4.String(), ip6.String()}, status.TailscaleIPs)
 +	assert.Equal(t, modeForRoot(dir), status.taildropMode)
 +
-+	received := make(chan string, 2)
++	type arrival struct{ path, sender string }
++	received := make(chan arrival, 2)
 +	resume := make(chan struct{})
-+	td.SetDirectFileReceivedHook(func(path string) {
-+		received <- path
++	td.SetDirectFileReceivedHook(func(path, sender string) {
++		received <- arrival{path, sender}
 +		select {
 +		case <-resume:
 +		case <-ctx.Done():
@@ -935,14 +961,16 @@ new file mode 100644
 +	go func() {
 +		pushed <- client.PushFile(ctx, dstStatus.Self.ID, int64(len("direct")), "test.txt", strings.NewReader("direct"))
 +	}()
-+	var finalPath string
++	var got arrival
 +	select {
-+	case finalPath = <-received:
++	case got = <-received:
 +	case err := <-pushed:
 +		t.Fatalf("upload completed before arrival hook: %v", err)
 +	case <-ctx.Done():
 +		t.Fatal("missing direct-mode arrival hook", ctx.Err())
 +	}
++	assert.Equal(t, "sender", got.sender)
++	finalPath := got.path
 +	assert.Equal(t, filepath.Join(dir, "test (1).txt"), finalPath)
 +	data, err := os.ReadFile(finalPath)
 +	require.NoError(t, err)
@@ -1247,12 +1275,33 @@ index 0000000..88ae85a
 +		return "[Stopped]"
 +	}
 +}
+diff --git a/feature/taildroid/notify.go b/feature/taildroid/notify.go
+new file mode 100644
+--- /dev/null
++++ b/feature/taildroid/notify.go
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package taildroid
++
++import "strings"
++
++func fileReceivedBroadcastArgs(path, sender string) []string {
++	args := []string{
++		"activity", "broadcast", "--user", "0",
++		"--include-stopped-packages", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
++		"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", path,
++	}
++	if sender = strings.TrimSpace(sender); sender != "" && !strings.ContainsRune(sender, '\x00') {
++		args = append(args, "--es", "sender", sender)
++	}
++	return args
++}
 diff --git a/feature/taildroid/notify_android.go b/feature/taildroid/notify_android.go
 new file mode 100644
-index 0000000..1274516
 --- /dev/null
 +++ b/feature/taildroid/notify_android.go
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,26 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -1263,16 +1312,14 @@ index 0000000..1274516
 +	"time"
 +)
 +
-+func (e *extension) notifyFileReceived(finalPath string) {
++func (e *extension) notifyFileReceived(finalPath, sender string) {
 +	select {
 +	case e.notifySlots <- struct{}{}:
 +		go func() {
 +			defer func() { <-e.notifySlots }()
 +			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 +			defer cancel()
-+			cmd := exec.CommandContext(ctx, "/system/bin/cmd", "activity", "broadcast", "--user", "0",
-+				"--include-stopped-packages", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
-+				"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", finalPath)
++			cmd := exec.CommandContext(ctx, "/system/bin/cmd", fileReceivedBroadcastArgs(finalPath, sender)...)
 +			if err := cmd.Run(); err != nil {
 +				e.logf("Taildrop arrival broadcast: %v", err)
 +			}
@@ -1283,7 +1330,6 @@ index 0000000..1274516
 +}
 diff --git a/feature/taildroid/notify_other.go b/feature/taildroid/notify_other.go
 new file mode 100644
-index 0000000..d10fbbd
 --- /dev/null
 +++ b/feature/taildroid/notify_other.go
 @@ -0,0 +1,7 @@
@@ -1293,9 +1339,8 @@ index 0000000..d10fbbd
 +
 +package taildroid
 +
-+func (*extension) notifyFileReceived(string) {}
++func (*extension) notifyFileReceived(path, sender string) {}
 diff --git a/feature/taildrop/ext.go b/feature/taildrop/ext.go
-index 38345d8..3c494ae 100644
 --- a/feature/taildrop/ext.go
 +++ b/feature/taildrop/ext.go
 @@ -67,7 +67,7 @@ type Extension struct {
@@ -1311,7 +1356,7 @@ index 38345d8..3c494ae 100644
  	// This is currently being used for Android to use the Storage Access Framework.
  	fileOps FileOps
  
-+	directFileReceived atomic.Pointer[func(string)]
++	directFileReceived atomic.Pointer[func(finalPath, sender string)]
 +
  	nodeBackendForTest ipnext.NodeBackend // if non-nil, pretend we're this node state for tests
  
@@ -1352,7 +1397,7 @@ index 38345d8..3c494ae 100644
 +
 +// SetDirectFileReceivedHook sets a callback for a completed direct-mode file.
 +// The callback may run concurrently and must not block the transfer.
-+func (e *Extension) SetDirectFileReceivedHook(fn func(finalPath string)) {
++func (e *Extension) SetDirectFileReceivedHook(fn func(finalPath, sender string)) {
 +	if fn == nil {
 +		e.directFileReceived.Store(nil)
 +	} else {
@@ -1388,9 +1433,9 @@ index 38345d8..3c494ae 100644
  		DirectFileMode: isDirectFileMode,
  		fileOps:        fops,
  		SendFileNotify: e.sendFileNotify,
-+		OnDirectFileReceived: func(finalPath string) {
++		OnDirectFileReceived: func(finalPath, sender string) {
 +			if fn := e.directFileReceived.Load(); fn != nil {
-+				(*fn)(finalPath)
++				(*fn)(finalPath, sender)
 +			}
 +		},
  	}.New())
@@ -1510,8 +1555,113 @@ index 79c53dd..303a27b 100644
  		}
  	}
  }
+diff --git a/feature/taildrop/peerapi.go b/feature/taildrop/peerapi.go
+--- a/feature/taildrop/peerapi.go
++++ b/feature/taildrop/peerapi.go
+@@ -124,5 +124,6 @@
+ 	case "PUT":
+ 		t0 := ext.Clock().Now()
+-		id := clientID(h.Peer().StableID())
++		peer := h.Peer()
++		id := clientID(peer.StableID())
+ 
+ 		var offset int64
+@@ -135,8 +136,12 @@
+ 			offset = ranges[0].Start
+ 		}
+-		n, err := taildropMgr.PutFile(clientID(fmt.Sprint(id)), baseName, r.Body, offset, r.ContentLength)
++		sender := strings.TrimSpace(peer.ComputedName())
++		if strings.ContainsRune(sender, '\x00') {
++			sender = ""
++		}
++		n, err := taildropMgr.PutFile(id, baseName, sender, r.Body, offset, r.ContentLength)
+ 		switch err {
+ 		case nil:
+ 			d := ext.Clock().Since(t0).Round(time.Second / 10)
+-			h.Logf("got put of %s in %v from %v/%v", approxSize(n), d, h.RemoteAddr().Addr(), h.Peer().ComputedName)
++			h.Logf("got put of %s in %v from %v/%v", approxSize(n), d, h.RemoteAddr().Addr(), sender)
+ 			io.WriteString(w, "{}\n")
+diff --git a/feature/taildrop/peerapi_test.go b/feature/taildrop/peerapi_test.go
+--- a/feature/taildrop/peerapi_test.go
++++ b/feature/taildrop/peerapi_test.go
+@@ -20,3 +20,5 @@
+ 	"github.com/google/go-cmp/cmp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
+ 	"tailscale.com/client/tailscale/apitype"
+ 	"tailscale.com/ipn/ipnlocal"
+@@ -539,3 +541,56 @@
++func TestHandlePeerPutDirectFileSender(t *testing.T) {
++	for _, tt := range []struct {
++		name, sender, want string
++	}{
++		{"named", " \tnew-peer-name\n", "new-peer-name"},
++		{"missing", "", ""},
++		{"blank", " \t\n", ""},
++		{"NUL", "peer\x00name", ""},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			type arrival struct{ path, sender string }
++			var received []arrival
++			root := t.TempDir()
++			fops, err := newFileOps(root)
++			require.NoError(t, err)
++			mgr := managerOptions{
++				Logf:           t.Logf,
++				DirectFileMode: true,
++				fileOps:        fops,
++				OnDirectFileReceived: func(path, sender string) {
++					received = append(received, arrival{path, sender})
++				},
++			}.New()
++			t.Cleanup(mgr.Shutdown)
++			ext := &fakeExtension{capFileSharing: true, clock: &tstest.Clock{}, taildrop: mgr}
++			h := &peerAPIHandler{
++				isSelf:   true,
++				selfNode: (&tailcfg.Node{}).View(),
++				peerNode: (&tailcfg.Node{StableID: "peer-id", ComputedName: "old-peer-name"}).View(),
++			}
++			const url = "/v0/put/file.txt"
++			partial := httptest.NewRequest(http.MethodPut, url, strings.NewReader("par"))
++			partial.ContentLength = int64(len("partial"))
++			w := httptest.NewRecorder()
++			handlePeerPutWithBackend(h, ext, w, partial)
++			require.Equal(t, http.StatusInternalServerError, w.Code)
++			assert.Empty(t, received)
++
++			h.peerNode = (&tailcfg.Node{StableID: "peer-id", ComputedName: tt.sender}).View()
++			resumed := httptest.NewRequest(http.MethodPut, url, strings.NewReader("tial"))
++			resumed.Header.Set("Range", "bytes=3-")
++			w = httptest.NewRecorder()
++			handlePeerPutWithBackend(h, ext, w, resumed)
++			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
++			path := filepath.Join(root, "file.txt")
++			assert.Equal(t, []arrival{{path, tt.want}}, received)
++			data, err := os.ReadFile(path)
++			require.NoError(t, err)
++			assert.Equal(t, "partial", string(data))
++		})
++	}
++}
++
+ // Windows likes to hold on to file descriptors for some indeterminate
+ // amount of time after you close them and not let you delete them for
+ // a bit. So test that we work around that sufficiently.
+diff --git a/feature/taildrop/resume_test.go b/feature/taildrop/resume_test.go
+--- a/feature/taildrop/resume_test.go
++++ b/feature/taildrop/resume_test.go
+@@ -42,3 +42,3 @@
+-		must.Get(m.PutFile("", "foo", r, offset, -1))
++		must.Get(m.PutFile("", "foo", "", r, offset, -1))
+ 		got := must.Get(os.ReadFile(filepath.Join(dir, "foo")))
+ 		if !bytes.Equal(got, want) {
+@@ -64,4 +64,4 @@
+ 			}
+-			if _, err := m.PutFile("", "bar", r, offset, -1); err == nil {
++			if _, err := m.PutFile("", "bar", "", r, offset, -1); err == nil {
+ 				break
+ 			}
 diff --git a/feature/taildrop/send.go b/feature/taildrop/send.go
-index 668166d..0716984 100644
 --- a/feature/taildrop/send.go
 +++ b/feature/taildrop/send.go
 @@ -28,7 +28,7 @@ type incomingFile struct {
@@ -1523,7 +1673,16 @@ index 668166d..0716984 100644
  
  	mu         sync.Mutex
  	copied     int64
-@@ -148,16 +148,18 @@ func (m *manager) PutFile(id clientID, baseName string, r io.Reader, offset, len
+@@ -70,7 +70,7 @@
+ // specific partial file. This allows the client to determine whether to resume
+ // a partial file. While resuming, PutFile may be called again with a non-zero
+ // offset to specify where to resume receiving data at.
+-func (m *manager) PutFile(id clientID, baseName string, r io.Reader, offset, length int64) (fileLength int64, err error) {
++func (m *manager) PutFile(id clientID, baseName, sender string, r io.Reader, offset, length int64) (fileLength int64, err error) {
+ 
+ 	switch {
+ 	case m == nil || m.opts.fileOps == nil:
+@@ -148,16 +148,18 @@ func (m *manager) PutFile(id clientID, baseName, sender string, r io.Reader, offse
  
  	fileLength = offset + copyLength
  
@@ -1537,7 +1696,7 @@ index 668166d..0716984 100644
  		return 0, m.redactAndLogError("Rename", err)
  	}
 +	if m.opts.DirectFileMode && m.opts.OnDirectFileReceived != nil {
-+		m.opts.OnDirectFileReceived(finalPath)
++		m.opts.OnDirectFileReceived(finalPath, sender)
 +	}
 +	inFile.mu.Lock()
  	inFile.finalPath = finalPath
@@ -1546,8 +1705,16 @@ index 668166d..0716984 100644
  
  	m.totalReceived.Add(1)
  	m.opts.SendFileNotify()
+diff --git a/feature/taildrop/send_test.go b/feature/taildrop/send_test.go
+--- a/feature/taildrop/send_test.go
++++ b/feature/taildrop/send_test.go
+@@ -39,4 +39,4 @@
+ 			id := clientID("0")
+-			n, err := mgr.PutFile(id, "file.txt", strings.NewReader(content), 0, int64(len(content)))
++			n, err := mgr.PutFile(id, "file.txt", "", strings.NewReader(content), 0, int64(len(content)))
+ 			if err != nil {
+ 				t.Fatalf("PutFile error: %v", err)
 diff --git a/feature/taildrop/taildrop.go b/feature/taildrop/taildrop.go
-index 9839b83..89b0411 100644
 --- a/feature/taildrop/taildrop.go
 +++ b/feature/taildrop/taildrop.go
 @@ -87,6 +87,10 @@ type managerOptions struct {
@@ -1555,9 +1722,9 @@ index 9839b83..89b0411 100644
  	// It is not called if nil.
  	SendFileNotify func()
 +
-+	// OnDirectFileReceived is called with the final path after a direct-mode
-+	// transfer is committed. It is not called if nil.
-+	OnDirectFileReceived func(finalPath string)
++	// OnDirectFileReceived is called with the final path and optional sender
++	// name after a direct-mode transfer is committed. It is not called if nil.
++	OnDirectFileReceived func(finalPath, sender string)
  }
  
  // manager manages the state for receiving and managing taildropped files.
