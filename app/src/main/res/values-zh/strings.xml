@@ -111,6 +111,7 @@
     <string name="core_save_title">保存更改？</string>
     <string name="core_leave_title">放弃未保存的更改？</string>
     <string name="core_pending_change">%1$s：%2$s → %3$s</string>
+    <string name="core_restart_required">设置已保存，请重启守护进程以生效</string>
     <string name="save_and_restart">保存并重启</string>
     <string name="core_discard">放弃更改</string>
     <string name="core_keep_editing">继续编辑</string>

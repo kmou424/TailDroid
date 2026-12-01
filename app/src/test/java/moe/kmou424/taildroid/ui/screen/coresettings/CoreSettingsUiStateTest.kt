@@ -8,6 +8,7 @@ import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.core.ModuleStatus
 import moe.kmou424.taildroid.core.TailscaleOptions
 import moe.kmou424.taildroid.core.TailscalePreferences
+import moe.kmou424.taildroid.core.loopbackListenersOverlap
 import moe.kmou424.taildroid.core.normalizeLoopbackListen
 import moe.kmou424.taildroid.ui.component.SettingEntry
 import moe.kmou424.taildroid.ui.text
@@ -18,7 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CoreSettingsUiStateTest {
-    private val actions = CoreSettingsActions({}, {}, {}, { _, _ -> })
+    private val actions = CoreSettingsActions({}, {}, {}, { _, _ -> }, {})
 
     @Test
     fun tracksExactlyFourRestartSettingsAndDropsFieldsMatchingTheSnapshot() {
@@ -38,6 +39,45 @@ class CoreSettingsUiStateTest {
         val refreshed = saved.copy(autoStart = ConfigSwitch.Off, tunMode = "userspace", dnsMode = "userspace", dnsListen = "[::1]:1054")
         assertEquals(mapOf(ConfigKey.PROXY_LISTEN to ""), state(refreshed).copy(overrides = changes).pendingChanges)
         assertFalse(state(refreshed.copy(proxyListen = "")).copy(overrides = changes).dirty)
+    }
+
+    @Test
+    fun missingSnapshotPreservesDraftAgainstTheLastKnownConfigAndDisablesEditors() {
+        val saved = ModuleConfig(proxyListen = "[::1]:1099", dnsMode = "userspace", dnsListen = "[::1]:1054")
+        val changes = mapOf(ConfigKey.DNS_LISTEN to "")
+        val edited = state(saved, acceptDns = true).copy(overrides = changes, draftBaseline = saved)
+        assertTrue(edited.isDialogAvailable(CoreSettingsDialog.Dns))
+        assertTrue(edited.isDialogAvailable(CoreSettingsDialog.Proxy))
+        val dnsOff = edited.copy(runtime = edited.runtime.copy(preferences = TailscalePreferences(acceptDns = false)))
+        assertFalse(dnsOff.canStage(ConfigKey.DNS_MODE))
+        assertFalse(dnsOff.isDialogAvailable(CoreSettingsDialog.Dns))
+        assertTrue(dnsOff.isDialogAvailable(CoreSettingsDialog.Proxy))
+        val unavailable = edited.copy(runtime = edited.runtime.copy(module = null))
+        assertTrue(unavailable.dirty)
+        assertEquals(changes, unavailable.pendingChanges)
+        assertEquals("[::1]:1099", unavailable.draft.proxyListen)
+        assertFalse(unavailable.canSave)
+        assertFalse(unavailable.isDialogAvailable(CoreSettingsDialog.Dns))
+        assertFalse(unavailable.isDialogAvailable(CoreSettingsDialog.Proxy))
+    }
+
+    @Test
+    fun showsRestartWarningWithNoRemainingDraftAndClearsOnlyWithTheRuntimeFlag() {
+        var restarts = 0
+        val callbacks = actions.copy(restart = { restarts++ })
+        val saved = state()
+        val waiting = saved.copy(runtime = saved.runtime.copy(coreRestartRequired = true))
+        assertFalse(waiting.dirty)
+        assertTrue(waiting.canRetryRestart)
+        val warning = waiting.warnings(callbacks).single()
+        assertEquals(R.string.core_restart_required, warning.title)
+        warning.onClick()
+        assertEquals(1, restarts)
+        val unavailable = waiting.copy(runtime = waiting.runtime.copy(module = null))
+        assertTrue(unavailable.canRetryRestart)
+        assertFalse(unavailable.copy(runtime = unavailable.runtime.copy(busy = true)).canRetryRestart)
+        assertEquals(R.string.core_restart_required, unavailable.warnings(callbacks).single().title)
+        assertTrue(saved.warnings(callbacks).isEmpty())
     }
 
     @Test
@@ -138,6 +178,10 @@ class CoreSettingsUiStateTest {
             assertEquals(value, normalizeLoopbackListen(value))
         }
         assertEquals("[::1]:1054", normalizeLoopbackListen("[::1]:01054"))
+        for (address in listOf("[0:0:0:0:0:0:0:1]:1054", "[0::0001]:1054", "[::0001]:1054", "[0000:0:0:0:0:0::1]:1054")) {
+            assertEquals("[::1]:1054", normalizeLoopbackListen(address))
+            assertTrue(loopbackListenersOverlap("[::1]:1054", address))
+        }
         val invalid =
             listOf(
                 " ",
@@ -152,6 +196,10 @@ class CoreSettingsUiStateTest {
                 "localhost:1099",
                 "::1:1099",
                 "[::]:1099",
+                "[:::1]:1099",
+                "[0:0:0:0:0:0:0::1]:1099",
+                "[::00001]:1099",
+                "[1::1]:1099",
                 " [::1]:1099",
                 "[::1]:1099\n",
             )

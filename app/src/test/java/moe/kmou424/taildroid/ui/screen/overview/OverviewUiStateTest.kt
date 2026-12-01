@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.ui.screen.overview
 
+import moe.kmou424.taildroid.BusyAction
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
@@ -52,7 +53,7 @@ class OverviewUiStateTest {
             assertEquals(R.string.sign_in, state.heroActionLabel)
             assertTrue(state.heroActionEnabled)
             assertFalse(state.heroActionBusy)
-            val busy = OverviewUiState(runtime.copy(busy = true))
+            val busy = OverviewUiState(runtime.copy(busy = true, busyAction = BusyAction.SignIn))
             assertFalse(busy.heroActionEnabled)
             assertTrue(busy.heroActionBusy)
             assertEquals(R.string.signing_in, busy.heroActionLabel)
@@ -62,11 +63,19 @@ class OverviewUiStateTest {
     }
 
     @Test
-    fun busyPowerShowsProgressButRuntimeRemainsAvailable() {
-        val power = OverviewUiState(running("Running").copy(busy = true))
-        assertTrue(power.heroActionBusy)
-        assertFalse(power.heroActionEnabled)
-        assertEquals(R.string.disconnect, power.heroActionLabel)
+    fun onlyMatchingOperationsSpinAndUnknownKeepsItsCapabilityBasedAction() {
+        for (action in BusyAction.entries) {
+            val power = OverviewUiState(running("Unrecognized").copy(busy = true, busyAction = action))
+            assertEquals(HeroAction.Power, power.heroAction)
+            assertEquals(action == BusyAction.Power, power.heroActionBusy)
+            assertFalse(power.heroActionEnabled)
+            assertEquals(R.string.connect, power.heroActionLabel)
+
+            val signIn = OverviewUiState(running("NeedsLogin").copy(busy = true, busyAction = action))
+            assertEquals(action == BusyAction.SignIn, signIn.heroActionBusy)
+            assertFalse(signIn.heroActionEnabled)
+            assertEquals(if (action == BusyAction.SignIn) R.string.signing_in else R.string.sign_in, signIn.heroActionLabel)
+        }
 
         val runtime = OverviewUiState(RuntimeState(busy = true))
         assertFalse(runtime.heroActionBusy)
@@ -148,7 +157,7 @@ class OverviewUiStateTest {
         OverviewUiState(running(null).copy(busy = true)).performHeroAction(actions)
         OverviewUiState(RuntimeState()).performHeroAction(actions)
         OverviewUiState(RuntimeState(ModuleHealth.RootDenied)).performHeroAction(actions)
-        assertEquals(listOf("power", "signIn", "https://login.example", "power", "power", "runtime", "runtime"), events)
+        assertEquals(listOf("power", "signIn", "https://login.example", "power", "power", "runtime"), events)
         assertEquals("node.tailnet.example", OverviewUiState(running("Running")).metadata)
     }
 

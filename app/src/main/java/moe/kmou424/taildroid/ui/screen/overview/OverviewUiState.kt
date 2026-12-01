@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.ui.screen.overview
 
+import moe.kmou424.taildroid.BusyAction
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
@@ -40,7 +41,8 @@ data class OverviewUiState(
             ?.authUrl
             .orEmpty()
             .takeIf { unauthenticated && backend != "NeedsMachineAuth" && it.isNotBlank() }
-    val powerEnabled = !runtime.busy && (module?.socketReady == true || module?.daemonRunning == false)
+    private val powerAvailable = module?.socketReady == true || module?.daemonRunning == false
+    val powerEnabled = !runtime.busy && powerAvailable
     val powerLabel =
         when {
             module?.daemonRunning != true -> R.string.start_daemon
@@ -75,10 +77,12 @@ data class OverviewUiState(
     internal val heroAction =
         when {
             connection == ConnectionState.NeedsLogin -> HeroAction.SignIn
-            connection == ConnectionState.Unknown && !powerEnabled -> HeroAction.Runtime
+            connection == ConnectionState.Unknown && !powerAvailable -> HeroAction.Runtime
             else -> HeroAction.Power
         }
-    internal val heroActionBusy = runtime.busy && heroAction != HeroAction.Runtime
+    internal val heroActionBusy =
+        (heroAction == HeroAction.SignIn && runtime.busyAction == BusyAction.SignIn) ||
+            (heroAction == HeroAction.Power && runtime.busyAction == BusyAction.Power)
     internal val heroActionLabel =
         when (heroAction) {
             HeroAction.SignIn ->

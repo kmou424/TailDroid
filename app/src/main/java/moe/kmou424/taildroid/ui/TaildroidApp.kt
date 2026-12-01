@@ -309,6 +309,7 @@ private fun SettingsDestination(
                     available = socket,
                     busy = state.busy,
                     controlUrl = state.preferences?.controlUrl,
+                    busyAction = state.busyAction,
                 ),
                 AccountsActions(back, model::accounts, model::changeAccount, model::addAccount, model::logout),
             )
@@ -320,6 +321,7 @@ private fun SettingsDestination(
                     setAutoStart = { model.setConfig(ConfigKey.AUTO_START, it.toString()) },
                     options = model::setOptions,
                     applyChanges = model::applyCoreSettings,
+                    restart = model::restartDaemon,
                 ),
                 active = active,
             )

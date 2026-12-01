@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -101,6 +102,8 @@ enum class ConfigKey {
     APP_SPLIT_PACKAGES,
 }
 
+internal enum class CoreApplyResult { Saved, RestartRequired, Failed }
+
 object TaildroidCtlParser {
     fun status(payload: String): ModuleStatus = WireJson.decodeFromString(payload)
 
@@ -128,10 +131,19 @@ class TaildroidCtlClient(
     internal suspend fun applyCoreSettings(
         module: ModuleStatus,
         changes: Map<ConfigKey, String>,
-    ) {
-        if (changes.isEmpty()) return
+    ): CoreApplyResult {
+        if (changes.isEmpty()) return CoreApplyResult.Saved
         for ((key, value) in coreConfigWrites(module.config, changes)) setConfig(key, value)
-        if (module.daemonRunning) restartDaemon()
+        if (module.daemonRunning) {
+            try {
+                restartDaemon()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return CoreApplyResult.RestartRequired
+            }
+        }
+        return CoreApplyResult.Saved
     }
 
     suspend fun readLogs(

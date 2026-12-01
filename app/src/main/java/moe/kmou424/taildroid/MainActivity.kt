@@ -20,8 +20,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import moe.kmou424.taildroid.transfer.TaildropReceivedReceiver
 import moe.kmou424.taildroid.ui.HomeRequest
 import moe.kmou424.taildroid.ui.TaildroidApp
@@ -89,8 +90,22 @@ fun ComponentActivity.TaildroidContent(
         repeatOnLifecycle(Lifecycle.State.STARTED) {
             model.refresh()
             launch {
+                var fastTicks = 0
                 while (true) {
-                    delay(foregroundRefreshIntervalMs(model.runtime.value))
+                    val state = model.runtime.value
+                    if (!state.awaitingAuth) fastTicks = 0
+                    val interval = foregroundRefreshIntervalMs(state, fastTicks)
+                    val faster =
+                        withTimeoutOrNull(interval) {
+                            model.runtime.first {
+                                if (!it.awaitingAuth) fastTicks = 0
+                                foregroundRefreshIntervalMs(it, fastTicks) < interval
+                            }
+                        }
+                    val stillAwaitingAuth = state.awaitingAuth && model.runtime.value.awaitingAuth
+                    if (faster == null && stillAwaitingAuth && fastTicks < FOREGROUND_FAST_AUTH_TICKS) {
+                        fastTicks++
+                    }
                     model.refreshSilently()
                 }
             }

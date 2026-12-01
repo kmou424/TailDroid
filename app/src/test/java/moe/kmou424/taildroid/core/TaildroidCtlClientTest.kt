@@ -35,23 +35,64 @@ class TaildroidCtlClientTest {
                 writes,
             )
             val stopped = TaildroidCtlParser.status(wireFixture("module-stopped"))
-            client.applyCoreSettings(stopped, changes)
+            assertEquals(CoreApplyResult.Saved, client.applyCoreSettings(stopped, changes))
             assertEquals(writes, commands)
 
             commands.clear()
-            client.applyCoreSettings(stopped.copy(daemonRunning = true), changes)
+            assertEquals(CoreApplyResult.Saved, client.applyCoreSettings(stopped.copy(daemonRunning = true), changes))
             assertEquals(writes + ShellEscaper.command(CTL_BIN, "restart"), commands)
 
             commands.clear()
-            client.applyCoreSettings(stopped.copy(daemonRunning = true), emptyMap())
+            assertEquals(CoreApplyResult.Saved, client.applyCoreSettings(stopped.copy(daemonRunning = true), emptyMap()))
             assertTrue(commands.isEmpty())
+        }
+
+    @Test
+    fun restartFailureReportsSavedChangesAndRetriesWithoutRewriting() =
+        runBlocking {
+            val commands = mutableListOf<String>()
+            val restart = ShellEscaper.command(CTL_BIN, "restart")
+            var failRestart = true
+            val client =
+                TaildroidCtlClient(
+                    CommandRunner {
+                        commands += it
+                        if (it == restart && failRestart) CommandResult("", "restart failed", 1) else CommandResult("", "", 0)
+                    },
+                )
+            val running = TaildroidCtlParser.status(wireFixture("module-stopped")).copy(daemonRunning = true)
+            val changes = mapOf(ConfigKey.TUN_MODE to "userspace", ConfigKey.DNS_MODE to "userspace")
+            val writes = changes.map { (key, value) -> write(key, value) }
+            assertEquals(CoreApplyResult.RestartRequired, client.applyCoreSettings(running, changes))
+            assertEquals(writes + restart, commands)
+
+            failRestart = false
+            client.restartDaemon()
+            assertEquals(writes + listOf(restart, restart), commands)
+        }
+
+    @Test
+    fun writeFailureDoesNotAttemptRestart() =
+        runBlocking {
+            val commands = mutableListOf<String>()
+            val client =
+                TaildroidCtlClient(
+                    CommandRunner {
+                        commands += it
+                        CommandResult("", "write failed", 1)
+                    },
+                )
+            val running = TaildroidCtlParser.status(wireFixture("module-stopped")).copy(daemonRunning = true)
+            val changes = mapOf(ConfigKey.TUN_MODE to "userspace")
+            assertTrue(runCatching { client.applyCoreSettings(running, changes) }.exceptionOrNull() is CommandFailure)
+            assertEquals(listOf(write(ConfigKey.TUN_MODE, "userspace")), commands)
         }
 
     @Test
     fun releasesTheOtherListenerBeforeMovingOrSwappingEndpoints() {
         val proxy = "127.0.0.1:1099"
         val dns = "[::1]:1054"
-        val saved = ModuleConfig(proxyListen = proxy, dnsListen = dns)
+        val saved = ModuleConfig(proxyListen = proxy, dnsListen = "[0:0:0:0:0:0:0:1]:1054")
         assertEquals(
             listOf(ConfigKey.DNS_LISTEN to "", ConfigKey.PROXY_LISTEN to dns),
             coreConfigWrites(saved, mapOf(ConfigKey.PROXY_LISTEN to dns, ConfigKey.DNS_LISTEN to "")),

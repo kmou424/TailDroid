@@ -48,21 +48,21 @@ internal fun CoreSettingsMiuix(
         },
         overlay = { CoreSettingsDialogsMiuix(state, actions) },
     ) {
-        if (state.dirty) {
+        state.warnings(actions).forEach { warning ->
             item {
                 val palette = TaildroidDesignTokens.banner(StatusTone.WARNING, resolvedColorMode())
                 SemanticBanner(
                     palette,
                     RoundedCornerShape(16.dp),
                     CircleShape,
-                    actions.askSave,
+                    warning.onClick,
                     icon = { Icon(MiuixTaildroidIcons.Info, null, tint = palette.foreground) },
                     title = {
-                        Text(stringResource(R.string.core_unsaved), color = palette.foreground, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(warning.title), color = palette.foreground, fontWeight = FontWeight.SemiBold)
                     },
                     summary = {
                         Text(
-                            stringResource(state.saveGuidance),
+                            stringResource(warning.summary),
                             color = palette.summary,
                             style = MiuixTheme.textStyles.footnote1,
                         )

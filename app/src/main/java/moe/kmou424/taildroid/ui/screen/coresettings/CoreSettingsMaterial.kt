@@ -49,18 +49,18 @@ internal fun CoreSettingsMaterial(
         },
         overlay = { CoreSettingsDialogsMaterial(state, actions) },
     ) {
-        if (state.dirty) {
+        state.warnings(actions).forEach { warning ->
             item {
                 val palette = TaildroidDesignTokens.banner(StatusTone.WARNING, resolvedColorMode())
                 SemanticBanner(
                     palette,
                     RoundedCornerShape(20.dp),
                     RoundedCornerShape(14.dp),
-                    actions.askSave,
+                    warning.onClick,
                     icon = { Icon(Icons.Rounded.Warning, null, tint = palette.foreground) },
                     title = {
                         Text(
-                            stringResource(R.string.core_unsaved),
+                            stringResource(warning.title),
                             color = palette.foreground,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
@@ -68,7 +68,7 @@ internal fun CoreSettingsMaterial(
                     },
                     summary = {
                         Text(
-                            stringResource(state.saveGuidance),
+                            stringResource(warning.summary),
                             color = palette.summary,
                             style = MaterialTheme.typography.bodySmall,
                         )

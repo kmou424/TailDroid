@@ -39,7 +39,7 @@ fun AccountsMiuix(
                 stringResource(R.string.add_account),
                 { actions.login("") },
                 enabled = state.canManage,
-                busy = operationBusy,
+                busy = state.addingAccount,
             )
             MiuixOverflowMenu(
                 listOf(

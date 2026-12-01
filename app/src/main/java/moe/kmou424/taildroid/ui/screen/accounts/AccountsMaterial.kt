@@ -45,7 +45,7 @@ fun AccountsMaterial(
                 stringResource(R.string.add_account),
                 { actions.login("") },
                 enabled = state.canManage,
-                busy = operationBusy,
+                busy = state.addingAccount,
             )
             MaterialOverflowMenu(
                 listOf(

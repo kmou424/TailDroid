@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.ui.screen.accounts
 
+import moe.kmou424.taildroid.BusyAction
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.SettingEntry
 import moe.kmou424.taildroid.ui.text
@@ -34,7 +35,7 @@ class AccountsUiStateTest {
     }
 
     @Test
-    fun unloadedPreferencesStayBlankAndEmptyControlUrlShowsTheDefault() {
+    fun unloadedPreferencesStayBlankAndKnownTailscaleControlUrlsShowTheDefault() {
         val actions = AccountsActions({}, {}, {}, {}, {})
         val state = AccountsUiState(null, available = true, busy = false)
         val unloaded = state.controlServer(actions).entries.single() as SettingEntry.Link
@@ -42,9 +43,24 @@ class AccountsUiStateTest {
         for (unavailable in listOf(state.copy(available = false), state.copy(busy = true))) {
             assertFalse((unavailable.controlServer(actions).entries.single() as SettingEntry.Link).enabled)
         }
-        val loaded = state.copy(controlUrl = "")
-        val default = loaded.controlServer(actions).entries.single() as SettingEntry.Link
-        assertEquals(text(R.string.control_server_default), default.detail)
-        assertEquals("", loaded.controlServerRequest(actions).value)
+        for (url in listOf("", "https://controlplane.tailscale.com", "https://login.tailscale.com", "HTTPS://Login.Tailscale.Com/")) {
+            val loaded = state.copy(controlUrl = url)
+            val default = loaded.controlServer(actions).entries.single() as SettingEntry.Link
+            assertEquals(text(R.string.control_server_default), default.detail)
+            assertEquals(url, loaded.controlServerRequest(actions).value)
+        }
+    }
+
+    @Test
+    fun addAccountSpinnerIsScopedToAddingAnAccount() {
+        val state = AccountsUiState(emptyList(), available = true, busy = true)
+        for (action in BusyAction.entries) {
+            val busy = state.copy(busyAction = action)
+            assertEquals(action == BusyAction.AddAccount, busy.addingAccount)
+            assertFalse(busy.canManage)
+            assertFalse(busy.loading)
+        }
+        assertFalse(state.copy(busy = false).addingAccount)
+        assertTrue(state.copy(accounts = null).loading)
     }
 }

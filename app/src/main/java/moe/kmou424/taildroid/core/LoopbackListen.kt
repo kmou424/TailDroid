@@ -1,12 +1,14 @@
 package moe.kmou424.taildroid.core
 
-private val loopbackListen = Regex("""(127\.0\.0\.1|\[::1\]):([0-9]+)""")
+private val loopbackListen = Regex("""(127\.0\.0\.1|\[([0-9a-fA-F:]+)\]):([0-9]+)""")
+private val ipv6Loopback = Regex("""(?:0{1,4}:){7}0{0,3}1|(?::|(?:0{1,4}:){1,6}):0{0,3}1""")
 
 internal fun normalizeLoopbackListen(value: String): String? {
     if (value.isEmpty()) return ""
-    val (host, portText) = loopbackListen.matchEntire(value)?.destructured ?: return null
+    val (host, ipv6, portText) = loopbackListen.matchEntire(value)?.destructured ?: return null
     val port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
-    return "$host:$port"
+    if (ipv6.isEmpty()) return "$host:$port"
+    return if (ipv6Loopback.matches(ipv6)) "[::1]:$port" else null
 }
 
 internal fun loopbackListenersOverlap(

@@ -25,6 +25,7 @@ import moe.kmou424.taildroid.core.Account
 import moe.kmou424.taildroid.core.CommandFailure
 import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
+import moe.kmou424.taildroid.core.CoreApplyResult
 import moe.kmou424.taildroid.core.DEFAULT_TAILDROP_DIR
 import moe.kmou424.taildroid.core.DoctorReport
 import moe.kmou424.taildroid.core.LibsuRunner
@@ -59,12 +60,15 @@ import moe.kmou424.taildroid.ui.theme.UiMode
 
 enum class ModuleHealth { Loading, Ready, Missing, Mismatch, RootDenied, Error }
 
+enum class BusyAction { SignIn, Power, AddAccount, AccountMutation, Other }
+
 data class RuntimeState(
     val health: ModuleHealth = ModuleHealth.Loading,
     val module: ModuleStatus? = null,
     val tailscale: TailscaleStatus? = null,
     val installable: Boolean = false,
-    val busy: Boolean = false,
+    val busyAction: BusyAction? = null,
+    val busy: Boolean = busyAction != null,
     val refreshing: Boolean = false,
     val preferences: TailscalePreferences? = null,
     val netcheck: Netcheck? = null,
@@ -75,6 +79,7 @@ data class RuntimeState(
     val received: List<ReceivedFile> = emptyList(),
     val installedApps: List<InstalledApp>? = null,
     val refreshingApps: Boolean = false,
+    val coreRestartRequired: Boolean = false,
 ) {
     val peers: List<Peer>
         get() =
@@ -86,22 +91,49 @@ data class RuntimeState(
     val taildropAutoReceive: Boolean get() = module?.config?.taildropAutoReceive == ConfigSwitch.On
 }
 
-private val foregroundTransitionStates = setOf("NeedsLogin", "NeedsMachineAuth", "Starting", "NoState")
+internal const val FOREGROUND_FAST_AUTH_TICKS = 20
+private val foregroundStartupStates = setOf("Starting", "NoState")
 
-internal fun foregroundRefreshIntervalMs(state: RuntimeState): Long =
+internal val RuntimeState.awaitingAuth: Boolean
+    get() = tailscale?.backendState == "NeedsLogin" || tailscale?.backendState == "NeedsMachineAuth"
+
+internal fun foregroundRefreshIntervalMs(
+    state: RuntimeState,
+    fastTicks: Int,
+): Long =
     when {
         state.module?.daemonRunning == true &&
-            (!state.module.socketReady || state.tailscale == null || state.tailscale.backendState in foregroundTransitionStates) -> 1_500L
+            (!state.module.socketReady || state.tailscale == null || state.tailscale.backendState in foregroundStartupStates) -> 1_500L
+        state.module?.daemonRunning == true && state.awaitingAuth -> if (fastTicks < FOREGROUND_FAST_AUTH_TICKS) 1_500L else 5_000L
         state.tailscale?.backendState == "Running" -> 10_000L
         else -> 15_000L
     }
 
-internal fun signInFlags(status: TailscaleStatus?): List<String> =
-    if (status?.backendState == "NeedsLogin" && status.haveNodeKey && status.authUrl.isBlank()) {
-        listOf("--force-reauth")
-    } else {
-        emptyList()
+internal fun signInFlags(
+    status: TailscaleStatus?,
+    preferences: TailscalePreferences?,
+): List<String> =
+    buildList {
+        if (status?.backendState != "NeedsLogin") return@buildList
+        if (status.haveNodeKey && status.authUrl.isBlank()) add("--force-reauth")
+        if (preferences == null) return@buildList
+        if (!preferences.acceptDns) add("--accept-dns=false")
+        if (preferences.acceptRoutes) add("--accept-routes=true")
+        if (preferences.ssh) add("--ssh=true")
+        if (preferences.shieldsUp) add("--shields-up=true")
+        if (preferences.allowLanAccess) add("--exit-node-allow-lan-access=true")
+        if (!preferences.advertiseRoutes.isNullOrEmpty()) add("--advertise-routes=${preferences.advertiseRoutes.joinToString(",")}")
+        if (preferences.controlUrl.isNotBlank()) add("--login-server=${preferences.controlUrl}")
+        val statusExitNode =
+            status.exitNode
+                ?.ips
+                ?.firstOrNull()
+                .orEmpty()
+        val exitNode = preferences.autoExitNode.ifBlank { preferences.exitNodeIp.ifBlank { statusExitNode } }
+        if (exitNode.isNotBlank()) add("--exit-node=$exitNode")
     }
+
+private fun TailscaleStatus?.snapshotIdentity() = Triple(this?.backendState, this?.self?.id, this?.tailnet?.name)
 
 internal fun isInteractiveLoginTimeout(error: Throwable): Boolean =
     when (error) {
@@ -156,18 +188,15 @@ class TaildroidViewModel(
     suspend fun refreshSilently() {
         if (!mutex.tryLock()) return
         try {
-            val wasRunning = updates.value.tailscale?.backendState == "Running"
             refreshSnapshot()
-            val state = updates.value
-            if (!wasRunning && state.tailscale?.backendState == "Running" && state.preferences == null) {
-                recover { loadPreferences() }
-            }
         } finally {
             mutex.unlock()
         }
     }
 
     private suspend fun refreshSnapshot() {
+        val previous = updates.value
+        val previousIdentity = previous.tailscale.snapshotIdentity()
         val installable = recover { installer.available() } ?: false
         var module: ModuleStatus? = null
         val health =
@@ -185,20 +214,35 @@ class TaildroidViewModel(
             } catch (_: Exception) {
                 ModuleHealth.Error
             }
-        val status = if (module?.socketReady == true) recover { tailscale.status() } else null
+        val socketReady = module?.socketReady == true
+        val status = if (socketReady) recover { tailscale.status() } else null
+        val identityChanged = socketReady && previousIdentity != status.snapshotIdentity()
+        val preferences =
+            when {
+                !socketReady -> null
+                identityChanged -> recover { tailscale.preferences() }
+                else -> previous.preferences
+            }
+        val accounts =
+            if (identityChanged && previous.accounts != null) {
+                recover { tailscale.listAccounts() }
+            } else {
+                previous.accounts
+            }
         updates.update {
             it.copy(
                 health = health,
                 module = module,
                 tailscale = status,
                 installable = installable,
-                preferences = it.preferences.takeIf { module?.socketReady == true },
+                preferences = preferences,
+                accounts = accounts,
             )
         }
     }
 
     fun power() =
-        action(refresh = true) {
+        action(BusyAction.Power, refresh = true) {
             val module = updates.value.module ?: return@action
             if (!module.daemonRunning) {
                 ctl.startDaemon()
@@ -210,7 +254,11 @@ class TaildroidViewModel(
             }
         }
 
-    fun restartDaemon() = action(refresh = true) { ctl.restartDaemon() }
+    fun restartDaemon() =
+        action(refresh = true) {
+            ctl.restartDaemon()
+            updates.update { it.copy(coreRestartRequired = false) }
+        }
 
     fun signIn() {
         val status = updates.value.tailscale
@@ -218,13 +266,14 @@ class TaildroidViewModel(
         if (!url.isNullOrBlank()) {
             authLinks.trySend(url)
         } else {
-            action(refresh = true) {
+            action(BusyAction.SignIn, refresh = true) {
                 interactiveLogin {
                     val current = updates.value.tailscale
                     if (current?.backendState == "NeedsMachineAuth") {
                         TailscaleStatusParser.extractAuthUrl(tailscale.upForApproval())?.let { authLinks.trySend(it) }
                     } else {
-                        publishAuthUrl(tailscale.up(signInFlags(current)))
+                        val prefs = updates.value.preferences ?: recover { tailscale.preferences() }
+                        publishAuthUrl(tailscale.up(signInFlags(current, prefs)))
                     }
                 }
             }
@@ -246,18 +295,20 @@ class TaildroidViewModel(
         if (key == ConfigKey.TAILDROP_DIR) updates.update { it.copy(received = emptyList()) }
     }
 
-    fun applyCoreSettings(
+    internal fun applyCoreSettings(
         changes: Map<ConfigKey, String>,
-        onFinished: (Boolean) -> Unit,
+        onFinished: (CoreApplyResult) -> Unit,
     ) = action {
-        var completed = false
+        var result = CoreApplyResult.Failed
         try {
             val module = updates.value.module ?: return@action
-            ctl.applyCoreSettings(module, changes)
+            result = ctl.applyCoreSettings(module, changes)
+            if (module.daemonRunning && changes.isNotEmpty()) {
+                updates.update { it.copy(coreRestartRequired = result == CoreApplyResult.RestartRequired) }
+            }
             refreshSnapshot()
-            completed = true
         } finally {
-            onFinished(completed)
+            onFinished(result)
         }
     }
 
@@ -375,26 +426,25 @@ class TaildroidViewModel(
     fun accounts() = action { loadAccounts() }
 
     fun changeAccount(id: String) =
-        action(refresh = true) {
+        action(BusyAction.AccountMutation, refresh = true) {
             tailscale.switchAccount(id)
             loadAccounts()
             loadPreferences()
         }
 
     fun logout() =
-        action(refresh = true) {
+        action(BusyAction.AccountMutation, refresh = true) {
             tailscale.logout()
             loadAccounts()
         }
 
     fun addAccount(server: String = "") =
-        action(refresh = true) {
+        action(BusyAction.AddAccount, refresh = true) {
             val flags =
                 server
                     .takeIf(String::isNotBlank)
                     ?.let {
-                        val uri = Uri.parse(it)
-                        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null)
+                        require(TailscaleStatusParser.isValidWebUrl(it))
                         listOf("--login-server=$it")
                     }.orEmpty()
             interactiveLogin {
@@ -408,7 +458,13 @@ class TaildroidViewModel(
             block()
         } catch (error: Exception) {
             if (!isInteractiveLoginTimeout(error)) throw error
-            val url = recover { tailscale.status() }?.authUrl?.takeIf(String::isNotBlank)
+            val latest = recover { tailscale.status() }
+            if (latest?.backendState == "Running") return
+            val url =
+                latest
+                    ?.takeUnless { it.backendState == "NeedsMachineAuth" }
+                    ?.authUrl
+                    ?.takeIf(TailscaleStatusParser::isValidWebUrl)
             if (url != null) {
                 authLinks.trySend(url)
             } else {
@@ -476,12 +532,13 @@ class TaildroidViewModel(
         }
 
     private fun action(
+        busyAction: BusyAction = BusyAction.Other,
         refresh: Boolean = false,
         block: suspend () -> Unit,
     ) {
         viewModelScope.launch {
             mutex.withLock {
-                updates.update { it.copy(busy = true) }
+                updates.update { it.copy(busy = true, busyAction = busyAction) }
                 try {
                     block()
                 } catch (_: TimeoutCancellationException) {
@@ -499,8 +556,11 @@ class TaildroidViewModel(
                         }
                     messages.trySend(text)
                 } finally {
-                    if (refresh) refreshSnapshot()
-                    updates.update { it.copy(busy = false) }
+                    try {
+                        if (refresh) refreshSnapshot()
+                    } finally {
+                        updates.update { it.copy(busy = false, busyAction = null) }
+                    }
                 }
             }
         }

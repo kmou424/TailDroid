@@ -7,6 +7,7 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
+import moe.kmou424.taildroid.core.CoreApplyResult
 import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.core.TailscaleOptions
 import moe.kmou424.taildroid.core.loopbackListenersOverlap
@@ -46,14 +47,21 @@ internal enum class CoreSettingsDialog(
     Leave,
 }
 
+internal data class CoreSettingsWarning(
+    @param:StringRes val title: Int,
+    @param:StringRes val summary: Int,
+    val onClick: () -> Unit,
+)
+
 internal data class CoreSettingsUiState(
     val runtime: RuntimeState,
     val overrides: Map<ConfigKey, String> = emptyMap(),
     val dialog: CoreSettingsDialog? = null,
     val saving: Boolean = false,
+    val draftBaseline: ModuleConfig? = null,
 ) {
     private val config get() = runtime.module?.config
-    private val saved get() = config ?: ModuleConfig()
+    private val saved get() = config ?: draftBaseline ?: ModuleConfig()
     val draft get() =
         saved.copy(
             tunMode = overrides[ConfigKey.TUN_MODE] ?: saved.tunMode,
@@ -68,7 +76,9 @@ internal data class CoreSettingsUiState(
             }
         }
     val dirty get() = pendingChanges.isNotEmpty()
-    val canSave get() = config != null && !runtime.busy && !runtime.refreshing && !saving
+    private val idle get() = !runtime.busy && !runtime.refreshing && !saving
+    val canSave get() = config != null && idle
+    val canRetryRestart get() = runtime.coreRestartRequired && idle
     private val running get() = runtime.module?.daemonRunning == true
     val saveLabel get() = if (running) R.string.save_and_restart else R.string.save
     val saveGuidance get() = if (running) R.string.core_save_restart_hint else R.string.core_save_hint
@@ -83,6 +93,14 @@ internal data class CoreSettingsUiState(
     private val dnsModeLocked get() = magicDnsOn && draft.tunMode == "userspace"
     private val forwarderEnabled get() = magicDnsOn && draft.effectiveDnsMode == "userspace"
 
+    fun warnings(actions: CoreSettingsActions): List<CoreSettingsWarning> =
+        buildList {
+            if (runtime.coreRestartRequired) {
+                add(CoreSettingsWarning(R.string.core_restart_required, R.string.restart_daemon, actions.restart))
+            }
+            if (dirty) add(CoreSettingsWarning(R.string.core_unsaved, saveGuidance, actions.askSave))
+        }
+
     fun sections(actions: CoreSettingsActions): List<SettingSection> =
         listOf(
             SettingSection(
@@ -96,8 +114,8 @@ internal data class CoreSettingsUiState(
             SettingSection(
                 text(R.string.tailnet_section),
                 listOf(
-                    modeChoice(CoreSetting.TailnetMode, draft.tunMode, config != null, actions = actions),
-                    listenRow(CoreSettingsDialog.Proxy, config != null, actions),
+                    modeChoice(CoreSetting.TailnetMode, draft.tunMode, actions),
+                    listenRow(CoreSettingsDialog.Proxy, actions),
                 ),
             ),
             SettingSection(
@@ -109,11 +127,10 @@ internal data class CoreSettingsUiState(
                     modeChoice(
                         CoreSetting.DnsMode,
                         draft.effectiveDnsMode,
-                        magicDnsOn && !dnsModeLocked,
                         actions,
                         summary = if (dnsModeLocked) text(R.string.magic_dns_requires_tun) else null,
                     ),
-                    listenRow(CoreSettingsDialog.Dns, forwarderEnabled, actions),
+                    listenRow(CoreSettingsDialog.Dns, actions),
                 ),
             ),
         )
@@ -121,7 +138,6 @@ internal data class CoreSettingsUiState(
     private fun modeChoice(
         setting: CoreSetting,
         mode: String,
-        enabled: Boolean,
         actions: CoreSettingsActions,
         summary: UiText? = null,
     ): SettingEntry.Choice =
@@ -130,19 +146,18 @@ internal data class CoreSettingsUiState(
             listOf(setting.valueLabel("kernel"), setting.valueLabel("userspace")),
             if (mode == "userspace") 1 else 0,
             summary = summary,
-            enabled = enabled,
+            enabled = canStage(setting.key),
         ) { actions.stage(setting.key, if (it == 0) "kernel" else "userspace") }
 
     private fun listenRow(
         dialog: CoreSettingsDialog,
-        enabled: Boolean,
         actions: CoreSettingsActions,
     ): SettingEntry.Link {
         val setting = requireNotNull(dialog.listener)
         val address = setting.read(draft)
         return SettingEntry.Link(
             text(setting.title),
-            enabled = enabled,
+            enabled = canEditListen(dialog),
             value = setting.valueLabel(address),
             monospace = address.isNotEmpty(),
         ) { actions.editListen(dialog) }
@@ -154,11 +169,22 @@ internal data class CoreSettingsUiState(
         return R.string.proxy_duplicate_listen.takeIf { loopbackListenersOverlap(address, other) }
     }
 
-    fun canEditListen(dialog: CoreSettingsDialog): Boolean =
-        when (dialog) {
-            CoreSettingsDialog.Proxy -> config != null
-            CoreSettingsDialog.Dns -> forwarderEnabled
+    fun canStage(key: ConfigKey): Boolean {
+        if (config == null || saving) return false
+        return when (key) {
+            ConfigKey.TUN_MODE, ConfigKey.PROXY_LISTEN -> true
+            ConfigKey.DNS_MODE -> magicDnsOn && !dnsModeLocked
+            ConfigKey.DNS_LISTEN -> forwarderEnabled
             else -> false
+        }
+    }
+
+    fun canEditListen(dialog: CoreSettingsDialog): Boolean = dialog.listener?.let { canStage(it.key) } == true
+
+    fun isDialogAvailable(dialog: CoreSettingsDialog): Boolean =
+        when (dialog) {
+            CoreSettingsDialog.Proxy, CoreSettingsDialog.Dns -> canEditListen(dialog)
+            CoreSettingsDialog.Save, CoreSettingsDialog.Leave -> true
         }
 
     @Composable
@@ -189,7 +215,8 @@ internal data class CoreSettingsActions(
     val back: () -> Unit,
     val setAutoStart: (Boolean) -> Unit,
     val options: (TailscaleOptions) -> Unit,
-    val applyChanges: (changes: Map<ConfigKey, String>, onFinished: (Boolean) -> Unit) -> Unit,
+    val applyChanges: (changes: Map<ConfigKey, String>, onFinished: (CoreApplyResult) -> Unit) -> Unit,
+    val restart: () -> Unit,
     val stage: (ConfigKey, String) -> Unit = { _, _ -> },
     val editListen: (CoreSettingsDialog) -> Unit = {},
     val stageListen: (String) -> Unit = {},

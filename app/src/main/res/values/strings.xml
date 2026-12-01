@@ -111,6 +111,7 @@
     <string name="core_save_title">Save changes?</string>
     <string name="core_leave_title">Discard unsaved changes?</string>
     <string name="core_pending_change">%1$s: %2$s → %3$s</string>
+    <string name="core_restart_required">Saved; restart daemon to apply</string>
     <string name="save_and_restart">Save &amp; restart</string>
     <string name="core_discard">Discard</string>
     <string name="core_keep_editing">Keep editing</string>

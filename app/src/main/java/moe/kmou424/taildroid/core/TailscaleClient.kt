@@ -88,6 +88,7 @@ data class TailscalePreferences(
     @SerialName("ExitNodeAllowLANAccess") val allowLanAccess: Boolean = false,
     @SerialName("AdvertiseRoutes") val advertiseRoutes: List<String>? = null,
     @SerialName("ControlURL") val controlUrl: String = "",
+    @SerialName("ExitNodeIP") val exitNodeIp: String = "",
 )
 
 @Serializable
@@ -199,7 +200,7 @@ object TailscaleStatusParser {
     private fun isMachineAdminUrl(value: String): Boolean =
         runCatching { URI(value).path?.trimEnd('/') == "/admin/machines" }.getOrDefault(false)
 
-    private fun isValidWebUrl(value: String): Boolean {
+    internal fun isValidWebUrl(value: String): Boolean {
         val uri = runCatching { URI(value) }.getOrNull() ?: return false
         return uri.scheme in setOf("http", "https") &&
             !uri.host.isNullOrBlank() &&

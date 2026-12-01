@@ -146,6 +146,21 @@ class TailscaleStatusParserTest {
         invalid.forEach { assertNull(it, TailscaleStatusParser.extractAuthUrl(it)) }
     }
 
+    @Test
+    fun validatesControlServerPortsWithoutAndroidUriParsing() {
+        assertTrue(TailscaleStatusParser.isValidWebUrl("https://headscale.example"))
+        assertTrue(TailscaleStatusParser.isValidWebUrl("https://headscale.example:65535"))
+        assertFalse(TailscaleStatusParser.isValidWebUrl("https://headscale.example:65536"))
+        assertFalse(TailscaleStatusParser.isValidWebUrl("https://headscale.example:0"))
+        assertFalse(TailscaleStatusParser.isValidWebUrl("https://user@headscale.example:443"))
+    }
+
+    @Test
+    fun decodesTheConfiguredExitNodeIpFromPreferences() {
+        val preferences = WireJson.decodeFromString<TailscalePreferences>("""{"ExitNodeIP":"100.64.0.2"}""")
+        assertEquals("100.64.0.2", preferences.exitNodeIp)
+    }
+
     private fun fixture(name: String) = TailscaleStatusParser.status(wireFixture(name))
 }
 
