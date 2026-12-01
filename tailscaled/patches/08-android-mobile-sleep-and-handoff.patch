@@ -1924,7 +1924,7 @@ new file mode 100644
 index 0000000..ea87e06
 --- /dev/null
 +++ b/net/tstun/tun_android.go
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,124 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package tstun
@@ -1955,30 +1955,26 @@ index 0000000..ea87e06
 +	if err != nil {
 +		return nil, err
 +	}
-+	f, err := os.OpenFile("/dev/net/tun", os.O_RDWR|unix.O_NONBLOCK, 0)
++	tunFD, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_CLOEXEC, 0)
 +	if err != nil {
 +		return nil, err
 +	}
++	ifr.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
++	if err := unix.IoctlIfreq(tunFD, unix.TUNSETIFF, ifr); err != nil {
++		unix.Close(tunFD)
++		return nil, fmt.Errorf("TUNSETIFF: %w", err)
++	}
++	if err := unix.SetNonblock(tunFD, true); err != nil {
++		unix.Close(tunFD)
++		return nil, fmt.Errorf("SetNonblock: %w", err)
++	}
++	// Wrap the fd only after TUNSETIFF + O_NONBLOCK so Go registers it with the netpoller.
++	f := os.NewFile(uintptr(tunFD), "/dev/net/tun")
 +	defer func() {
 +		if err != nil {
 +			f.Close()
 +		}
 +	}()
-+
-+	ifr.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
-+	raw, err := f.SyscallConn()
-+	if err != nil {
-+		return nil, err
-+	}
-+	var ioctlErr error
-+	if err := raw.Control(func(fd uintptr) {
-+		ioctlErr = unix.IoctlIfreq(int(fd), unix.TUNSETIFF, ifr)
-+	}); err != nil {
-+		return nil, err
-+	}
-+	if ioctlErr != nil {
-+		return nil, fmt.Errorf("TUNSETIFF: %w", ioctlErr)
-+	}
 +	name = ifr.Name()
 +	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
 +	if err != nil {
