@@ -71,6 +71,27 @@ Adapted from the sibling Sakiko split-versioning contract (`517b9d5`) and extend
 
 ## Checklist
 
-- [ ] **Slice 1 (Build, Module & Packaging):** Split versions in `app/build.gradle.kts`, `AndroidManifest.xml`, `module/module.prop.in`, `module/customize.sh`, `scripts/{toolchain,package_two_in_one,verify_release,test_build_scripts}.py`.
-- [ ] **Slice 2 (Companion Runtime Probe, State Machine & UI):** Implement `ModuleProbe`, `PendingRebootStore`, `ModuleHealth` state machine, Overview banners, Runtime pending-reboot UI + confirmed reboot action, About version display, EN/ZH strings, and JVM unit tests.
-- [ ] **Wave 2:** Two-pass aggregate code review, `just verify release`, live E2E on `emulator-5580` (verifying `Outdated` -> `PendingReboot` after `ksud module install` -> `Ready` after reboot!), sync docs (`docs/design/ui-screens.md`, `docs/README.md`), and close proposal to `docs/proposals/implemented/`.
+- [x] **Slice 1 (Build, Module & Packaging):** Split versions in `app/build.gradle.kts`, `AndroidManifest.xml`, `module/module.prop.in`, `module/customize.sh`, `scripts/{toolchain,package_two_in_one,verify_release,test_build_scripts}.py`.
+- [x] **Slice 2 (Companion Runtime Probe, State Machine & UI):** Implement `ModuleProbe`, `PendingRebootStore`, `ModuleHealth` state machine, Overview banners, Runtime pending-reboot UI + confirmed reboot action, About version display, EN/ZH strings, and JVM unit tests.
+- [x] **Slice 3 (Taildrop Notification Access, Diagnostics & Banner):** Prompt `POST_NOTIFICATIONS` once on app launch on Android 13+, recheck on `ON_RESUME`, add clickable `Notifications` check to `Environment Readiness`, surface `Notifications disabled` warning banner on `Overview` jumping straight to Android App Notification Settings, and coalesce in-app Taildrop arrival list refreshes.
+- [x] **Wave 2:** Two-pass aggregate code review, `just verify release`, live E2E on `emulator-5580` (verifying `Outdated` -> `PendingReboot` -> in-app reboot -> `Ready` + notification denial/banner/diagnostics/recovery flow), sync docs (`docs/design/ui-screens.md`, `docs/README.md`), and close proposal to `docs/proposals/implemented/`.
+
+## Result
+
+Implemented on local `main` across `bf8fe86`, `28cd9cd`, `e962b1e`, `239119f`, `9b675ee`, and `4f029f7` (two-pass aggregate review hardening), shipping in unified signed release artifact `dist/TailDroid-0.1.0.apk` (`15,464,227` bytes, `app 0.1.0 (77)`, `module 0.1.0 (1031)`).
+
+### Verification
+
+- **Automated release gate (`ANDROID_HOME=/Users/kmou424/Android/sdk just verify release`):** Exited `0`:
+  - Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `35/35` tests passed.
+  - Python: `81/82` passed (`1` skipped Linux-only inotify check).
+  - Gradle / Android: `ktlintCheck` clean, `198/198` JVM unit tests passed across `33` suites (including `ToolkitIsolationTest` and `TaildroidContrastTest`), `374/374` EN/ZH string parity, `0` middle dots (`·`, U+00B7) in `app/src/main/`, and `verify_release.py` confirmed independent `appVersionCode=77` and `versionCode=1031` stamping alongside 16 KB ELF/zipalign and APK v2/v3 signing.
+- **Live E2E on `emulator-5580` (Android 17 / HyperOS 4 / KernelSU):**
+  - Installed `dist/TailDroid-0.1.0.apk` (`app=77`, `module=1031`) over an existing `versionCode=63` module: `Overview` displayed `Root module needs an update`, and `Daemon & Status` displayed `Installed module: 0.1.0 (63)` with `Update module`.
+  - Confirmed `Update module` in-app: `customize.sh` skipped foreground self-reinstall (`appVersionCode=77`), staged `/data/adb/modules_update/taildroid/module.prop` (`versionCode=1031`, `appVersionCode=77`) and `/data/adb/modules/taildroid/update`, and immediately switched both `Daemon & Status` and `Overview` to `Reboot required to activate update` (`PendingReboot`), hiding `Update module` and exposing `Reboot device` behind a secondary `ConfirmDialog`.
+  - Confirmed in-app `Reboot device`: device rebooted cleanly, activated `versionCode=1031` (`[Active | 100.120.140.98]`), cleared update markers, rendered `Overview` with zero health banner (`ModuleHealth.Ready`), and rendered `About` with separate `App version: 0.1.0 (77)`, `Root module version: 0.1.0 (1031)`, `Bundled module: 0.1.0 (1031)`, and `tailscaled version: 1.104.7`.
+  - Revoked `POST_NOTIFICATIONS`: relaunching TailDroid presented Android's runtime notification prompt; denying it immediately surfaced the `Notifications disabled` warning banner on `Overview` and `Notifications` (`Warning`, `8 / 9 checks passed`) in `Environment Readiness`; tapping either row opened `com.android.settings/.Settings$AppNotificationSettingsActivity` for TailDroid; re-granting `POST_NOTIFICATIONS` cleared the banner and flipped `Environment Readiness` to `9 / 9 checks passed` (`Notifications: Pass`) on `ON_RESUME` with zero `AndroidRuntime:E` crashes in `logcat`.
+
+### Follow-up
+
+- Updating [`docs/adr/0003-single-signed-two-in-one-release-apk.md`](../../../adr/0003-single-signed-two-in-one-release-apk.md) to reflect split App `versionCode` + Manifest `MODULE_VERSION_*` metadata (while preserving the single signed 2-in-1 APK invariant) awaits explicit owner approval per `docs/README.md`.
