@@ -12,21 +12,54 @@ use std::{
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn local_timestamp() -> String {
-    use std::{mem::MaybeUninit, ptr};
-
-    const FALLBACK: &str = "1970/01/01 00:00:00";
     // SAFETY: a null output pointer requests the current time as the return value only.
-    let now = unsafe { libc::time(ptr::null_mut()) };
-    let mut local = MaybeUninit::<libc::tm>::uninit();
-    // SAFETY: now is initialized and local provides writable storage for the result.
-    if now == -1 || unsafe { libc::localtime_r(&now, local.as_mut_ptr()) }.is_null() {
-        return FALLBACK.into();
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    if now == -1 {
+        return TIMESTAMP_FALLBACK.into();
     }
-    // SAFETY: a successful localtime_r initialized local.
+    #[allow(clippy::unnecessary_cast)]
+    let unix_secs = now as i64;
+    if let Some(offset) = crate::tz::local_offset_secs(unix_secs) {
+        return format_timestamp_with_offset(unix_secs, offset);
+    }
+    format_timestamp(now, false)
+}
+
+#[cfg(any(target_os = "linux", test))]
+const TIMESTAMP_FALLBACK: &str = "1970/01/01 00:00:00";
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn format_timestamp_with_offset(unix_secs: i64, offset_secs: i32) -> String {
+    let shifted = unix_secs.saturating_add(i64::from(offset_secs));
+    let timestamp = shifted as libc::time_t;
+    #[allow(clippy::unnecessary_cast)]
+    if timestamp as i64 != shifted {
+        return TIMESTAMP_FALLBACK.into();
+    }
+    format_timestamp(timestamp, true)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn format_timestamp(timestamp: libc::time_t, utc: bool) -> String {
+    use std::mem::MaybeUninit;
+
+    let mut local = MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: timestamp is initialized and local provides writable storage for the result.
+    let result = unsafe {
+        if utc {
+            libc::gmtime_r(&timestamp, local.as_mut_ptr())
+        } else {
+            libc::localtime_r(&timestamp, local.as_mut_ptr())
+        }
+    };
+    if result.is_null() {
+        return TIMESTAMP_FALLBACK.into();
+    }
+    // SAFETY: a non-null result means the conversion initialized local.
     let local = unsafe { local.assume_init() };
     format!(
         "{:04}/{:02}/{:02} {:02}:{:02}:{:02}",
-        local.tm_year + 1900,
+        i64::from(local.tm_year) + 1900,
         local.tm_mon + 1,
         local.tm_mday,
         local.tm_hour,

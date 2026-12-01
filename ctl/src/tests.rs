@@ -172,6 +172,223 @@ fn local_timestamp_has_fixed_format() {
     );
 }
 
+fn tzif_block(
+    version: u8,
+    wide: bool,
+    types: &[(i32, bool, u8)],
+    transitions: &[(i64, u8)],
+    names: &[u8],
+) -> Vec<u8> {
+    let mut block = b"TZif".to_vec();
+    block.push(version);
+    block.extend_from_slice(&[0; 15]);
+    for count in [
+        types.len(),
+        types.len(),
+        0,
+        transitions.len(),
+        types.len(),
+        names.len(),
+    ] {
+        block.extend_from_slice(&(count as u32).to_be_bytes());
+    }
+    for &(time, _) in transitions {
+        if wide {
+            block.extend_from_slice(&time.to_be_bytes());
+        } else {
+            block.extend_from_slice(&i32::try_from(time).unwrap().to_be_bytes());
+        }
+    }
+    block.extend(transitions.iter().map(|&(_, index)| index));
+    for &(offset, dst, name) in types {
+        block.extend_from_slice(&offset.to_be_bytes());
+        block.extend_from_slice(&[u8::from(dst), name]);
+    }
+    block.extend_from_slice(names);
+    block.extend(std::iter::repeat_n(0, 2 * types.len()));
+    block
+}
+
+fn tzif_v2(
+    types: &[(i32, bool, u8)],
+    transitions: &[(i64, u8)],
+    names: &[u8],
+    footer: &str,
+) -> Vec<u8> {
+    let mut tzif = tzif_block(b'2', false, types, transitions, names);
+    tzif.extend(tzif_block(b'2', true, types, transitions, names));
+    tzif.extend_from_slice(format!("\n{footer}\n").as_bytes());
+    tzif
+}
+
+fn android_tzdata(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let data_start = 24 + 52 * entries.len();
+    let mut archive = b"tzdata2026a\0".to_vec();
+    archive.extend_from_slice(&24_u32.to_be_bytes());
+    archive.extend_from_slice(&(data_start as u32).to_be_bytes());
+    let end = data_start + entries.iter().map(|&(_, bytes)| bytes.len()).sum::<usize>();
+    archive.extend_from_slice(&(end as u32).to_be_bytes());
+    let mut offset = 0;
+    for &(zone, bytes) in entries {
+        let mut name = [0; 40];
+        name[..zone.len()].copy_from_slice(zone.as_bytes());
+        archive.extend_from_slice(&name);
+        archive.extend_from_slice(&(offset as u32).to_be_bytes());
+        archive.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        archive.extend_from_slice(&[0; 4]);
+        offset += bytes.len();
+    }
+    for &(_, bytes) in entries {
+        archive.extend_from_slice(bytes);
+    }
+    archive
+}
+
+const SHANGHAI_TIME: i64 = 1_796_135_150;
+const SHANGHAI_ZONE: &str = "Asia/Shanghai";
+
+fn shanghai_tzif() -> Vec<u8> {
+    tzif_v2(&[(28_800, false, 0)], &[(0, 0)], b"CST\0", "CST-8")
+}
+
+#[test]
+fn android_tzdata_formats_shanghai_and_future_new_york_dates() {
+    let f = Fixture::new();
+    let archive = f.root.join("tzdata");
+    let shanghai = shanghai_tzif();
+    let new_york = tzif_v2(
+        &[(-18_000, false, 0), (-14_400, true, 4)],
+        &[(0, 0)],
+        b"EST\0EDT\0",
+        "EST5EDT,M3.2.0,M11.1.0",
+    );
+    fs::write(
+        &archive,
+        android_tzdata(&[(SHANGHAI_ZONE, &shanghai), ("America/New_York", &new_york)]),
+    )
+    .unwrap();
+    for (zone, unix_secs, offset, expected) in [
+        (SHANGHAI_ZONE, SHANGHAI_TIME, 28_800, "2026/12/01 22:25:50"),
+        (
+            "America/New_York",
+            1_768_478_400,
+            -18_000,
+            "2026/01/15 07:00:00",
+        ),
+        (
+            "America/New_York",
+            1_784_116_800,
+            -14_400,
+            "2026/07/15 08:00:00",
+        ),
+    ] {
+        let blob = tz::load_tzif_from_android_tzdata(&archive, zone).unwrap();
+        let actual_offset = tz::tzif_offset_at(&blob, unix_secs).unwrap();
+        assert_eq!(actual_offset, offset);
+        assert_eq!(
+            sys::format_timestamp_with_offset(unix_secs, actual_offset),
+            expected
+        );
+    }
+    for (unix_secs, offset) in [
+        (1_772_953_199, -18_000),
+        (1_772_953_200, -14_400),
+        (1_793_512_799, -14_400),
+        (1_793_512_800, -18_000),
+    ] {
+        assert_eq!(tz::tzif_offset_at(&new_york, unix_secs), Some(offset));
+    }
+}
+
+#[test]
+fn tzif_uses_explicit_transitions_and_falls_back_without_a_supported_footer() {
+    let types = &[(-14_400, true, 0), (-18_000, false, 4)];
+    let transitions = &[(-100, 0), (100, 1)];
+    let names = b"EDT\0EST\0";
+    let v1 = tzif_block(0, false, types, transitions, names);
+    let missing_footer = tzif_v2(types, transitions, names, "");
+    let unsupported_footer = tzif_v2(types, transitions, names, "EST5EDT,M3.2.0,M11.1.9");
+    for blob in [
+        &v1,
+        &missing_footer,
+        &unsupported_footer,
+        &missing_footer[..missing_footer.len() - 2],
+    ] {
+        for (time, offset) in [
+            (-101, -18_000),
+            (-100, -14_400),
+            (99, -14_400),
+            (100, -18_000),
+            (101, -18_000),
+        ] {
+            assert_eq!(tz::tzif_offset_at(blob, time), Some(offset));
+        }
+    }
+    for end in 0..v1.len() {
+        assert_eq!(tz::tzif_offset_at(&v1[..end], 0), None);
+    }
+    let bad_index = tzif_v2(types, &[(-100, 255)], names, "EST5");
+    assert_eq!(tz::tzif_offset_at(&bad_index, 0), None);
+}
+
+#[test]
+fn tzif_v3_uses_64_bit_transitions_and_southern_daylight_rules() {
+    let types = &[(36_000, false, 0), (39_600, true, 5)];
+    let names = b"AEST\0AEDT\0";
+    let mut blob = tzif_block(b'3', false, types, &[], names);
+    const TRANSITION: i64 = 2_232_547_200;
+    blob.extend(tzif_block(b'3', true, types, &[(TRANSITION, 1)], names));
+    blob.extend_from_slice(b"\nAEST-10AEDT,M10.1.0/2,M4.1.0/3\n");
+    assert_eq!(tz::tzif_offset_at(&blob, TRANSITION - 1), Some(36_000));
+    assert_eq!(tz::tzif_offset_at(&blob, TRANSITION), Some(39_600));
+    assert_eq!(tz::tzif_offset_at(&blob, 2_240_822_400), Some(39_600)); // 2041-01-04 UTC
+    assert_eq!(tz::tzif_offset_at(&blob, 2_256_460_800), Some(36_000)); // 2041-07-04 UTC
+}
+
+#[test]
+fn android_tzdata_rejects_invalid_names_and_malformed_archives() {
+    let f = Fixture::new();
+    let path = f.root.join("tzdata");
+    let tzif = shanghai_tzif();
+    let archive = android_tzdata(&[(SHANGHAI_ZONE, &tzif), ("../etc/passwd", &tzif)]);
+    fs::write(&path, &archive).unwrap();
+    for zone in [
+        "../etc/passwd",
+        &"a".repeat(41),
+        "/absolute",
+        "Asia/ bei",
+        "Asia/北京",
+        "",
+    ] {
+        assert_eq!(tz::load_tzif_from_android_tzdata(&path, zone), None);
+    }
+    let archive = android_tzdata(&[(SHANGHAI_ZONE, &tzif)]);
+    for end in [0, 23, 24, 75, 76, archive.len() - 1] {
+        fs::write(&path, &archive[..end]).unwrap();
+        assert_eq!(
+            tz::load_tzif_from_android_tzdata(&path, SHANGHAI_ZONE),
+            None
+        );
+    }
+    for (start, value) in [
+        (0, 0),
+        (12, 23),
+        (12, 77),
+        (16, 75),
+        (16, u32::MAX),
+        (64, u32::MAX),
+        (68, u32::MAX),
+    ] {
+        let mut bad = archive.clone();
+        bad[start..start + 4].copy_from_slice(&value.to_be_bytes());
+        fs::write(&path, bad).unwrap();
+        assert_eq!(
+            tz::load_tzif_from_android_tzdata(&path, SHANGHAI_ZONE),
+            None
+        );
+    }
+}
+
 #[test]
 fn module_label_reads_version_and_code() {
     let f = Fixture::new();
@@ -1045,6 +1262,44 @@ exit 1"#,
             }
         }
     }
+}
+
+#[test]
+fn daemon_start_forwards_system_timezone() {
+    const CHILD: &str = "TAILDROID_TEST_TZ_CHILD";
+    let f = Fixture::new();
+    if env::var_os(CHILD).is_none() {
+        let archive = f.root.join("tzdata");
+        fs::write(
+            &archive,
+            android_tzdata(&[(SHANGHAI_ZONE, &shanghai_tzif())]),
+        )
+        .unwrap();
+        // Set overrides on a child rather than mutating the parallel test runner's environment.
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "tests::daemon_start_forwards_system_timezone"])
+            .env(CHILD, "1")
+            .env("TAILDROID_TZ", "  Asia/Shanghai\n")
+            .env("TAILDROID_TZDATA_PATH", archive)
+            .env("TZ", "UTC")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        return;
+    }
+
+    assert_eq!(tz::local_offset_secs(SHANGHAI_TIME), Some(28_800));
+    f.stub("tailscaled", "printf '%s\\n' \"$TZ\"\nexit 1");
+    let result = f.rt.start_daemon().unwrap_err();
+    assert!(result.to_string().starts_with("tailscaled failed to start"));
+    assert_eq!(
+        fs::read_to_string(f.rt.daemon_log()).unwrap(),
+        "Asia/Shanghai\n"
+    );
 }
 
 #[test]

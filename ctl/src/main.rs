@@ -6,6 +6,7 @@ mod report;
 mod split_tunnel;
 mod supervise;
 mod sys;
+mod tz;
 
 #[cfg(test)]
 mod tests;

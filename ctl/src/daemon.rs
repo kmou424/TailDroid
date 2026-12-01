@@ -156,6 +156,9 @@ impl Runtime {
                 .arg(format!("--outbound-http-proxy-listen={proxy_listen}"));
         }
         cmd.env("TAILDROID_DNS_MODE", &config["DNS_MODE"]);
+        if let Some(tz) = crate::tz::system_timezone_name() {
+            cmd.env("TZ", tz);
+        }
         let dns_listen = &config["DNS_LISTEN"];
         if config.effective_dns_mode() == "userspace" && !dns_listen.is_empty() {
             cmd.env("TAILDROID_DNS_LISTEN", dns_listen);
