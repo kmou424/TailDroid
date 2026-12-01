@@ -34,6 +34,7 @@ TEMPLATE = (MODULE / "module.prop.in").read_text(encoding="utf-8")
 DEFAULTS = {
     "AUTO_START": "true",
     "TUN_MODE": "kernel",
+    "DNS_MODE": "kernel",
     "TUN_NAME": "tailscale0",
     "PORT": "41641",
     "PROXY_LISTEN": "",
