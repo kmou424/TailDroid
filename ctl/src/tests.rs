@@ -122,6 +122,68 @@ const DEFAULT_CONF: &str = concat!(
 );
 
 #[test]
+fn service_log_rotates_on_second_open() {
+    let f = Fixture::new();
+    let run_dir = f.root.join("new").join("run");
+    let path = run_dir.join("service.log");
+    let backup = run_dir.join("service.log.bak");
+    let stale = b"logcat: Unexpected EOF!\n";
+
+    let (mut log, rotated) = supervise::rotate_service_log(&run_dir).unwrap();
+    assert!(!rotated);
+    assert!(!backup.exists());
+    assert_eq!(log.metadata().unwrap().mode() & 0o777, 0o600);
+    log.write_all(stale).unwrap();
+    drop(log);
+
+    let (log, rotated) = supervise::rotate_service_log(&run_dir).unwrap();
+    assert!(rotated);
+    assert_eq!(fs::read(backup).unwrap(), stale);
+    assert_eq!(log.metadata().unwrap().mode() & 0o777, 0o600);
+    assert!(fs::read(path).unwrap().is_empty());
+}
+
+#[test]
+fn supervisor_log_line_has_structured_prefix() {
+    assert_eq!(
+        supervise::format_log_line(
+            "2026/12/01 07:08:09",
+            "WARN",
+            "cannot start boot logcat: test"
+        ),
+        "2026/12/01 07:08:09 [WARN] supervise: cannot start boot logcat: test",
+    );
+}
+
+#[test]
+fn local_timestamp_has_fixed_format() {
+    let timestamp = sys::local_timestamp();
+    let layout = b"0000/00/00 00:00:00";
+    assert_eq!(timestamp.len(), layout.len());
+    assert!(
+        timestamp.bytes().zip(layout).all(|(actual, &expected)| {
+            if expected == b'0' {
+                actual.is_ascii_digit()
+            } else {
+                actual == expected
+            }
+        }),
+        "unexpected timestamp: {timestamp:?}",
+    );
+}
+
+#[test]
+fn module_label_reads_version_and_code() {
+    let f = Fixture::new();
+    let prop = f.rt.prop();
+    assert_eq!(supervise::module_label(&prop), "1.2.3(00042)");
+    assert_eq!(supervise::module_label(&f.root.join("missing")), "unknown");
+
+    fs::write(&prop, "version=1.2.3\n").unwrap();
+    assert_eq!(supervise::module_label(&prop), "unknown");
+}
+
+#[test]
 fn config_defaults_and_normalized_updates() {
     let f = Fixture::new();
     assert_eq!(f.ctl(&["config", "get"]).unwrap(), (0, DEFAULT_CONF.into()));

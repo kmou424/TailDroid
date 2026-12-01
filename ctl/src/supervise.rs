@@ -1,5 +1,53 @@
 use crate::{Result, Runtime};
 
+#[cfg(any(target_os = "linux", test))]
+use std::{
+    fs::{self, File, OpenOptions},
+    io,
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn rotate_service_log(run_dir: &Path) -> io::Result<(File, bool)> {
+    fs::create_dir_all(run_dir)?;
+    let path = run_dir.join("service.log");
+    let rotated = path.is_file();
+    if rotated {
+        fs::rename(&path, run_dir.join("service.log.bak"))?;
+    }
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    Ok((file, rotated))
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn format_log_line(timestamp: &str, level: &str, message: &str) -> String {
+    format!("{timestamp} [{level}] supervise: {message}")
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn module_label(prop_path: &Path) -> String {
+    let Ok(properties) = fs::read_to_string(prop_path) else {
+        return "unknown".into();
+    };
+    let value = |key| {
+        properties
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    match (value("version="), value("versionCode=")) {
+        (Some(version), Some(code)) => format!("{version}({code})"),
+        _ => "unknown".into(),
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn run(_: &Runtime) -> Result<()> {
     Err("supervise is only available on Linux".into())
@@ -12,47 +60,78 @@ pub(crate) use linux::run;
 mod linux {
     use std::{
         env,
-        fs::{File, OpenOptions},
+        fs::File,
         io::{self, Read},
         os::fd::{AsFd, BorrowedFd},
         path::Path,
-        process::{Child, Command, Stdio},
+        process::{self, Child, Command, Stdio},
         thread,
         time::{Duration, Instant},
     };
 
-    use super::{Result, Runtime};
-    use crate::{command, split_tunnel, sys::linux as sys};
+    use super::{Result, Runtime, format_log_line, module_label, rotate_service_log};
+    use crate::{
+        command, split_tunnel,
+        sys::{linux as sys, local_timestamp},
+    };
 
     pub(crate) fn run(rt: &Runtime) -> Result<()> {
         let _watcher = rt.lock("watcher.lock", true)?;
-        if env::var_os("TAILDROID_SUPERVISE_STDIO").as_deref() != Some("1".as_ref()) {
-            let log = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(rt.run.join("service.log"))?;
-            sys::redirect_stdio(&log)?;
-        }
+        let log_rotated =
+            if env::var_os("TAILDROID_SUPERVISE_STDIO").as_deref() != Some("1".as_ref()) {
+                let (log, rotated) = rotate_service_log(&rt.run)?;
+                sys::redirect_stdio(&log)?;
+                rotated
+            } else {
+                false
+            };
         let signal = sys::signal_pipe()?.as_fd();
+        log(
+            "INFO",
+            &format!(
+                "started pid={} module={} log_rotated={log_rotated}",
+                process::id(),
+                module_label(&rt.prop())
+            ),
+        );
         let boot_ready = wait_for_boot(signal)?;
         if sys::terminated() {
+            log("INFO", "received termination signal; exiting");
             return Ok(());
         }
         if !boot_ready {
-            eprintln!("Boot completion was not observed; skipping automatic start");
+            log(
+                "WARN",
+                "boot completion was not observed; skipping automatic start",
+            );
         }
         let mut watch = sys::inotify(&rt.module)?;
+        log(
+            "INFO",
+            &format!("module watch attached path=\"{}\"", rt.module.display()),
+        );
         if boot_ready && !sys::terminated() {
             report(rt.with_control_lock(|| {
-                if !rt.blocked() && &rt.config()?["AUTO_START"] == "true" {
-                    start(rt)?;
+                if rt.blocked() {
+                    log(
+                        "INFO",
+                        "module disabled or marked for removal; skipping automatic start",
+                    );
+                } else if &rt.config()?["AUTO_START"] != "true" {
+                    log("INFO", "auto-start disabled; leaving tailscaled stopped");
+                } else {
+                    log("INFO", "auto-start starting tailscaled");
+                    start_and_log(rt)?;
                 }
                 Ok(())
             }));
         }
         loop {
             match sys::poll([signal, watch.as_fd()], -1) {
-                Ok([event, _]) if event != 0 => return Ok(()),
+                Ok([event, _]) if event != 0 => {
+                    log("INFO", "received termination signal; exiting");
+                    return Ok(());
+                }
                 Ok([_, event]) if event & libc::POLLIN != 0 => handle_events(rt, &mut watch)?,
                 Ok([_, event]) if event != 0 => return Err("Module watch closed".into()),
                 Ok(_) => {}
@@ -62,9 +141,13 @@ mod linux {
         }
     }
 
+    fn log(level: &str, message: &str) {
+        eprintln!("{}", format_log_line(&local_timestamp(), level, message));
+    }
+
     fn report(result: Result<()>) {
         if let Err(error) = result {
-            eprintln!("{error}");
+            log("ERROR", &error.to_string());
         }
     }
 
@@ -78,6 +161,14 @@ mod linux {
         {
             let _ = rt.stop_daemon();
             return Err(error.into());
+        }
+        Ok(())
+    }
+
+    fn start_and_log(rt: &Runtime) -> Result<()> {
+        start(rt)?;
+        if let Some(pid) = rt.read_daemon_pid() {
+            log("INFO", &format!("tailscaled started pid={pid}"));
         }
         Ok(())
     }
@@ -123,6 +214,7 @@ mod linux {
                 return Err("Module watch was removed".into());
             }
             if mask & libc::IN_Q_OVERFLOW != 0 {
+                log("WARN", "inotify queue overflow; reconciling module state");
                 report(sync_module_state(rt));
                 continue;
             }
@@ -130,11 +222,17 @@ mod linux {
                 continue;
             }
             if mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
-                report(rt.with_control_lock(|| rt.stop_daemon()));
+                log("WARN", "inotify event=disable_created; stopping tailscaled");
+                report(rt.with_control_lock(|| {
+                    rt.stop_daemon()?;
+                    log("INFO", "tailscaled stopped");
+                    Ok(())
+                }));
             } else if mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0 {
+                log("INFO", "inotify event=disable_removed; starting tailscaled");
                 report(rt.with_control_lock(|| {
                     if !rt.module.join("remove").exists() {
-                        start(rt)?;
+                        start_and_log(rt)?;
                     }
                     Ok(())
                 }));
@@ -167,6 +265,7 @@ mod linux {
 
     fn wait_for_boot(signal: BorrowedFd<'_>) -> io::Result<bool> {
         if boot_completed() {
+            log("INFO", "boot_completed already set");
             return Ok(true);
         }
         let timeout = env::var("TAILDROID_BOOT_TIMEOUT_SECS")
@@ -174,7 +273,12 @@ mod linux {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(180)
             .min(180);
-        let deadline = Instant::now() + Duration::from_secs(timeout);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(timeout);
+        log(
+            "INFO",
+            &format!("waiting for sys.boot_completed timeout={timeout}s"),
+        );
         let mut logcat = boot_command("logcat")
             .and_then(|mut cmd| {
                 cmd.args(["-b", "system", "-b", "events", "-T", "1"])
@@ -183,7 +287,7 @@ mod linux {
                     .spawn()
             })
             .map(BootLog)
-            .inspect_err(|error| eprintln!("Cannot start boot logcat: {error}"))
+            .inspect_err(|error| log("WARN", &format!("cannot start boot logcat: {error}")))
             .ok();
         let mut output = logcat.as_mut().and_then(|child| child.0.stdout.take());
         let mut buffer = [0_u8; 8192];
@@ -192,6 +296,13 @@ mod linux {
                 return Ok(false);
             }
             if boot_completed() {
+                log(
+                    "INFO",
+                    &format!(
+                        "boot_completed observed elapsed={:.1}s",
+                        started.elapsed().as_secs_f64()
+                    ),
+                );
                 return Ok(true);
             }
             let remaining = deadline.saturating_duration_since(Instant::now());

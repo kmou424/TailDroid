@@ -10,6 +10,31 @@ use std::{
     process::Command,
 };
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn local_timestamp() -> String {
+    use std::{mem::MaybeUninit, ptr};
+
+    const FALLBACK: &str = "1970/01/01 00:00:00";
+    // SAFETY: a null output pointer requests the current time as the return value only.
+    let now = unsafe { libc::time(ptr::null_mut()) };
+    let mut local = MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: now is initialized and local provides writable storage for the result.
+    if now == -1 || unsafe { libc::localtime_r(&now, local.as_mut_ptr()) }.is_null() {
+        return FALLBACK.into();
+    }
+    // SAFETY: a successful localtime_r initialized local.
+    let local = unsafe { local.assume_init() };
+    format!(
+        "{:04}/{:02}/{:02} {:02}:{:02}:{:02}",
+        local.tm_year + 1900,
+        local.tm_mon + 1,
+        local.tm_mday,
+        local.tm_hour,
+        local.tm_min,
+        local.tm_sec
+    )
+}
+
 pub(crate) fn private_umask() {
     // SAFETY: umask takes a mode value and is called at process startup.
     unsafe { libc::umask(0o077) };
