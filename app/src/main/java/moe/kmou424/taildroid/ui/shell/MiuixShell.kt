@@ -30,6 +30,7 @@ import moe.kmou424.taildroid.ui.component.LocalExternalBottomBar
 import moe.kmou424.taildroid.ui.component.bottombar.BottomBarMiuix
 import moe.kmou424.taildroid.ui.component.bottombar.NavigationRailMiuix
 import moe.kmou424.taildroid.ui.component.bottombar.Tab
+import moe.kmou424.taildroid.ui.component.miuix.LocalExternalPopupHost
 import moe.kmou424.taildroid.ui.component.miuix.supportsMiuixGlass
 import moe.kmou424.taildroid.ui.theme.AppThemeSettings
 import moe.kmou424.taildroid.ui.theme.MiuixTaildroidTheme
@@ -41,6 +42,7 @@ import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.rememberNavController
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 
 @Serializable
 private data class MiuixRoute(
@@ -89,66 +91,78 @@ internal fun MiuixShell(
         }
         val surface = MiuixTheme.colorScheme.surface
         Box(Modifier.fillMaxSize().background(surface)) {
-            NavDisplay(
-                navController = controller,
-                transition = NavTransitions.MiuixDefault,
-                effects = NavDisplayEffects(enableCornerClip = true, dimAmount = 0.3f, backdropColor = surface),
-            ) {
-                entry<MiuixRoute> { key ->
-                    if (key.route() == Route.Home) {
-                        BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val content: @Composable (Modifier) -> Unit = { modifier ->
-                                HorizontalPager(pager, modifier) { index ->
-                                    tabs(
-                                        Tab.entries[index],
-                                        pager.settledPage == index && pager.targetPage == index && controller.backStack.lastOrNull() == key,
-                                        select,
-                                        push,
-                                    )
+            CompositionLocalProvider(LocalExternalPopupHost provides true) {
+                NavDisplay(
+                    navController = controller,
+                    transition = NavTransitions.MiuixDefault,
+                    effects = NavDisplayEffects(enableCornerClip = true, dimAmount = 0.3f, backdropColor = surface),
+                ) {
+                    entry<MiuixRoute> { key ->
+                        if (key.route() == Route.Home) {
+                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                                val content: @Composable (Modifier) -> Unit = { modifier ->
+                                    HorizontalPager(pager, modifier) { index ->
+                                        tabs(
+                                            Tab.entries[index],
+                                            pager.settledPage == index &&
+                                                pager.targetPage == index &&
+                                                controller.backStack.lastOrNull() == key,
+                                            select,
+                                            push,
+                                        )
+                                    }
+                                }
+                                when {
+                                    maxWidth >= 600.dp ->
+                                        Row(Modifier.fillMaxSize()) {
+                                            NavigationRailMiuix(pager.currentPage, select)
+                                            content(Modifier.weight(1f))
+                                        }
+                                    appearance.floatingBottomBar -> {
+                                        val glass = supportsMiuixGlass()
+                                        val backdrop = if (glass) rememberLayerBackdrop() else null
+                                        val layer =
+                                            Modifier.fillMaxSize().let {
+                                                if (backdrop == null) it else it.layerBackdrop(backdrop)
+                                            }
+                                        CompositionLocalProvider(LocalBottomOverlay provides 85.dp) {
+                                            content(layer.background(surface))
+                                        }
+                                        BottomBarMiuix(
+                                            pager.currentPage,
+                                            select,
+                                            floating = true,
+                                            backdrop = backdrop,
+                                            modifier =
+                                                Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .navigationBarsPadding()
+                                                    .padding(start = 24.dp, end = 24.dp, bottom = 10.dp)
+                                                    .widthIn(max = 320.dp)
+                                                    .fillMaxWidth(),
+                                        )
+                                    }
+                                    else ->
+                                        Column(Modifier.fillMaxSize()) {
+                                            CompositionLocalProvider(LocalExternalBottomBar provides true) {
+                                                content(Modifier.weight(1f))
+                                            }
+                                            BottomBarMiuix(pager.currentPage, select, floating = false)
+                                        }
                                 }
                             }
-                            when {
-                                maxWidth >= 600.dp ->
-                                    Row(Modifier.fillMaxSize()) {
-                                        NavigationRailMiuix(pager.currentPage, select)
-                                        content(Modifier.weight(1f))
-                                    }
-                                appearance.floatingBottomBar -> {
-                                    val glass = supportsMiuixGlass()
-                                    val backdrop = if (glass) rememberLayerBackdrop() else null
-                                    val layer = Modifier.fillMaxSize().let { if (backdrop == null) it else it.layerBackdrop(backdrop) }
-                                    CompositionLocalProvider(LocalBottomOverlay provides 85.dp) { content(layer.background(surface)) }
-                                    BottomBarMiuix(
-                                        pager.currentPage,
-                                        select,
-                                        floating = true,
-                                        backdrop = backdrop,
-                                        modifier =
-                                            Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .navigationBarsPadding()
-                                                .padding(start = 24.dp, end = 24.dp, bottom = 10.dp)
-                                                .widthIn(max = 320.dp)
-                                                .fillMaxWidth(),
-                                    )
-                                }
-                                else ->
-                                    Column(Modifier.fillMaxSize()) {
-                                        CompositionLocalProvider(LocalExternalBottomBar provides true) { content(Modifier.weight(1f)) }
-                                        BottomBarMiuix(pager.currentPage, select, floating = false)
-                                    }
-                            }
+                        } else {
+                            destination(
+                                key.route(),
+                                controller.backStack.lastOrNull() == key,
+                                { if (controller.backStack.lastOrNull() == key) controller.pop() },
+                                push,
+                            )
                         }
-                    } else {
-                        destination(
-                            key.route(),
-                            controller.backStack.lastOrNull() == key,
-                            { if (controller.backStack.lastOrNull() == key) controller.pop() },
-                            push,
-                        )
                     }
                 }
             }
+            MiuixPopupUtils.MiuixPopupHost()
         }
     }
 }

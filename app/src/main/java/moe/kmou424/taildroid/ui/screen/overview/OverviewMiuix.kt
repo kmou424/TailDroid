@@ -206,6 +206,7 @@ private fun StatusCardMiuix(
                 enabled = state.heroActionEnabled,
                 cornerRadius = 16.dp,
                 minHeight = 48.dp,
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 colors =
                     palette.action?.let { buttonColors.copy(color = Color(it.background), contentColor = Color(it.foreground)) }
                         ?: buttonColors,
@@ -216,7 +217,7 @@ private fun StatusCardMiuix(
                         state.heroAction == HeroAction.Power -> Icon(MiuixTaildroidIcons.Power, null, Modifier.size(18.dp))
                         state.heroAction == HeroAction.SignIn -> Icon(MiuixTaildroidIcons.Lock, null, Modifier.size(18.dp))
                     }
-                    Text(stringResource(state.heroActionLabel))
+                    Text(stringResource(state.heroActionLabel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             state.authUrl?.let { auth ->

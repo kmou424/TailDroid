@@ -1,6 +1,7 @@
 package moe.kmou424.taildroid.ui.screen.overview
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -219,6 +220,7 @@ private fun StatusCardMaterial(
                 onClick = { state.performHeroAction(actions) },
                 enabled = state.heroActionEnabled,
                 shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 colors =
                     ButtonDefaults.buttonColors(
@@ -235,7 +237,7 @@ private fun StatusCardMaterial(
                         state.heroAction == HeroAction.Power -> Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
                         state.heroAction == HeroAction.SignIn -> Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp))
                     }
-                    Text(stringResource(state.heroActionLabel))
+                    Text(stringResource(state.heroActionLabel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             state.authUrl?.let { auth ->

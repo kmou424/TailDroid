@@ -48,10 +48,12 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 val LocalPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+internal val LocalExternalPopupHost = staticCompositionLocalOf { false }
 
 @Composable
 fun MiuixPageScaffold(
@@ -70,9 +72,13 @@ fun MiuixPageScaffold(
     val extraBottom = LocalBottomOverlay.current
     val navBottom = if (LocalExternalBottomBar.current) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val externalPopupHost = LocalExternalPopupHost.current
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
         Scaffold(
             contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+            popupHost = {
+                if (!externalPopupHost) MiuixPopupUtils.MiuixPopupHost()
+            },
             topBar = {
                 if (supportsMiuixGlass()) {
                     GlassTopAppBar(
