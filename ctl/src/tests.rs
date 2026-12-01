@@ -204,6 +204,16 @@ fn dns_mode_round_trips_as_write_only_config() {
 }
 
 #[test]
+fn legacy_config_with_dns_listener_defaults_to_kernel_dns() {
+    let f = Fixture::new();
+    fs::write(f.rt.config_path(), "DNS_LISTEN=127.0.0.1:1054\n").unwrap();
+
+    let config = f.rt.config().unwrap();
+    assert_eq!(&config["DNS_MODE"], "kernel");
+    assert_eq!(&config["DNS_LISTEN"], "127.0.0.1:1054");
+}
+
+#[test]
 fn effective_dns_mode_uses_userspace_when_either_mode_requires_it() {
     let mut config = Config::default();
     for (tun, dns, effective) in [
@@ -887,7 +897,7 @@ fn blocked_start_leaves_intent_and_failed_start_records_running() {
 }
 
 #[test]
-fn daemon_start_sets_effective_dns_mode_and_filters_dns_listener() {
+fn daemon_start_sets_saved_dns_mode_and_filters_dns_listener() {
     let f = Fixture::new();
     f.stub(
         "tailscaled",
@@ -900,20 +910,20 @@ exit 1"#,
         config.set("TUN_MODE", tun).unwrap();
         for dns in ["kernel", "userspace"] {
             config.set("DNS_MODE", dns).unwrap();
-            let effective = config.effective_dns_mode().to_owned();
             for listen in ["", "127.0.0.1:1054"] {
                 config.set("DNS_LISTEN", listen).unwrap();
                 config.write(&f.rt.config_path()).unwrap();
                 let result = f.rt.start_daemon().unwrap_err();
                 assert!(result.to_string().starts_with("tailscaled failed to start"));
-                let expected_listener = if effective == "userspace" && !listen.is_empty() {
-                    listen
-                } else {
-                    "unset"
-                };
+                let expected_listener =
+                    if config.effective_dns_mode() == "userspace" && !listen.is_empty() {
+                        listen
+                    } else {
+                        "unset"
+                    };
                 assert_eq!(
                     fs::read_to_string(f.rt.daemon_log()).unwrap(),
-                    format!("{effective}\n{expected_listener}\n"),
+                    format!("{dns}\n{expected_listener}\n"),
                     "{tun}/{dns} with DNS_LISTEN={listen:?}"
                 );
             }
