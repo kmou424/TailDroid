@@ -12,8 +12,14 @@ import java.nio.file.Files
 import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
 
-class TaildropReceivedReceiverTest {
+class TaildropArrivalProviderTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun exposesArrivalCallContract() {
+        assertEquals("moe.kmou424.taildroid.push", TaildropArrivalProvider.AUTHORITY)
+        assertEquals("notify_received", TaildropArrivalProvider.METHOD_NOTIFY_RECEIVED)
+    }
 
     @Test
     fun formatsSenderFallbackAndRelativeFolderInBothLanguages() {

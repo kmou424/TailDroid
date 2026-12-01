@@ -44,37 +44,43 @@ class RuntimeUiStateTest {
                 reboot = {},
                 toggleEnvironment = { expanded = true },
             )
-        val report = DoctorReport(listOf(DoctorCheck("tun", "TUN", "pass", "/dev/net/tun")))
+        val report = passingDoctorReport()
         val state = RuntimeUiState(RuntimeState(doctor = report))
         val section = state.environment(actions)
         val link = section.entries.single() as SettingEntry.Link
-        assertEquals(text(R.string.environment_ready, 2, 2), link.detail)
+        assertEquals(text(R.string.environment_ready, 6, 6), link.detail)
         link.click()
         assertTrue(expanded)
-        val badge =
+        val badges =
             state
                 .copy(expanded = true)
                 .environment(actions)
                 .entriesAfterHeader()
-                .first()
-        assertEquals(text(R.string.capability_tun), badge.title)
-        assertEquals(text(R.string.pass), badge.status)
-        assertNull(badge.click)
+                .dropLast(1)
+        assertEquals(
+            listOf(R.string.doctor_root, R.string.module_health, R.string.doctor_binary, R.string.doctor_routing, R.string.doctor_socket)
+                .map { text(it) },
+            badges.map { it.title },
+        )
+        for (badge in badges) {
+            assertEquals(text(R.string.pass), badge.status)
+            assertNull(badge.click)
+        }
     }
 
     @Test
     fun notificationCheckUpdatesPassCountsAndOnlyWarningOpensSettings() {
         var settingsOpened = 0
         val actions = environmentActions { settingsOpened++ }
-        val report = DoctorReport(List(7) { DoctorCheck("check_$it", "Check $it", "pass", "Ready") })
+        val report = passingDoctorReport()
         val denied = RuntimeUiState(RuntimeState(doctor = report, notificationsEnabled = false))
         val granted = denied.copy(runtime = denied.runtime.copy(notificationsEnabled = true))
 
-        for ((state, passed) in listOf(denied to 7, granted to 8)) {
+        for ((state, passed) in listOf(denied to 5, granted to 6)) {
             val link = state.environment(actions).entries.single() as SettingEntry.Link
-            assertEquals(text(R.string.environment_ready, passed, 8), link.detail)
+            assertEquals(text(R.string.environment_ready, passed, 6), link.detail)
             val checks = state.copy(expanded = true).environment(actions).entriesAfterHeader()
-            assertEquals(8, checks.size)
+            assertEquals(6, checks.size)
             assertEquals(text(R.string.doctor_notifications), checks.last().title)
         }
         val warning =
@@ -218,6 +224,9 @@ class RuntimeUiStateTest {
             RuntimeUiState(RuntimeState(moduleProbe = probe.copy(liveVersion = null, liveVersionCode = null))).moduleVersions,
         )
     }
+
+    private fun passingDoctorReport() =
+        DoctorReport(listOf("root", "module", "binary", "iptables", "socket").map { DoctorCheck(it, it, "pass", "Ready") })
 
     private fun environmentActions(openNotificationSettings: () -> Unit) =
         RuntimeActions(

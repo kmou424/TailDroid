@@ -1,72 +1,93 @@
 package moe.kmou424.taildroid.transfer
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
+import android.database.Cursor
 import android.media.MediaScannerConnection
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import moe.kmou424.taildroid.MainActivity
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.hasNotificationPermission
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
-internal object TaildropArrivalEvents {
-    private val _arrivals = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val arrivals = _arrivals.asSharedFlow()
+class TaildropArrivalProvider : ContentProvider() {
+    override fun onCreate() = true
 
-    fun notify(path: String) {
-        _arrivals.tryEmit(path)
-    }
-}
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor? = null
 
-class TaildropReceivedReceiver : BroadcastReceiver() {
-    override fun onReceive(
-        context: Context,
-        intent: Intent,
-    ) {
-        if (intent.action != ACTION_TAILDROP_RECEIVED) return
-        val path = runCatching { intent.getStringExtra(EXTRA_TAILDROP_PATH) }.getOrNull() ?: return
-        val file = validateTaildropPath(path) ?: return
-        val sender = runCatching { intent.getStringExtra(EXTRA_TAILDROP_SENDER) }.getOrNull()
-        val app = context.applicationContext
-        // Post during broadcast dispatch so a cgroup freezer cannot delay the alert behind the scan.
-        TaildropArrivalEvents.notify(file.path)
+    override fun getType(uri: Uri): String? = null
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ) = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ) = 0
+
+    override fun call(
+        method: String,
+        arg: String?,
+        extras: Bundle?,
+    ): Bundle? {
+        if (method != METHOD_NOTIFY_RECEIVED) return null
+        // ContentProvider.call does not enforce the manifest's provider permission.
+        val providerContext = context ?: return null
+        providerContext.enforceCallingPermission(Manifest.permission.DUMP, METHOD_NOTIFY_RECEIVED)
+        val path = arg ?: return null
+        val file = validateTaildropPath(path) ?: return null
+        val sender = extras?.getString(EXTRA_TAILDROP_SENDER)
+        val app = providerContext.applicationContext ?: return null
         try {
             if (app.hasNotificationPermission()) notifyArrival(AppLanguage.wrap(app), file, sender)
         } catch (_: SecurityException) {
             // Notification permission can be revoked during delivery.
         }
-        val result = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                withTimeoutOrNull(3_000L) {
-                    suspendCancellableCoroutine<Unit> { cont ->
-                        val resumed = AtomicBoolean(false)
-                        MediaScannerConnection.scanFile(app, arrayOf(file.path), null) { _, _ ->
-                            if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(Unit)
-                        }
-                    }
-                }
-            } catch (_: SecurityException) {
-                // Storage access can be revoked during delivery.
-            } finally {
-                result.finish()
-            }
+        app.contentResolver.notifyChange(ARRIVAL_URI, null)
+        try {
+            val scanned = CountDownLatch(1)
+            MediaScannerConnection.scanFile(app, arrayOf(file.path), null) { _, _ -> scanned.countDown() }
+            scanned.await(2_500L, TimeUnit.MILLISECONDS)
+        } catch (_: SecurityException) {
+            // Storage access can be revoked during delivery.
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
+        return Bundle.EMPTY
     }
 
     private fun notifyArrival(
@@ -107,14 +128,29 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        internal const val AUTHORITY = "moe.kmou424.taildroid.push"
+        internal val ARRIVAL_URI: Uri = Uri.parse("content://$AUTHORITY/arrivals")
+        internal const val METHOD_NOTIFY_RECEIVED = "notify_received"
         internal const val ACTION_OPEN_TAILDROP = "moe.kmou424.taildroid.ACTION_OPEN_TAILDROP"
         internal const val EXTRA_TAILDROP_PATH = "path"
         internal const val EXTRA_TAILDROP_SENDER = "sender"
 
-        private const val ACTION_TAILDROP_RECEIVED = "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED"
         private const val CHANNEL = "taildrop_received"
     }
 }
+
+internal fun Context.taildropArrivalFlow(): Flow<Unit> =
+    callbackFlow {
+        val observer =
+            object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    trySend(Unit)
+                }
+            }
+        contentResolver.registerContentObserver(TaildropArrivalProvider.ARRIVAL_URI, false, observer)
+        trySend(Unit)
+        awaitClose { contentResolver.unregisterContentObserver(observer) }
+    }
 
 internal fun taildropArrivalTitle(
     name: String,

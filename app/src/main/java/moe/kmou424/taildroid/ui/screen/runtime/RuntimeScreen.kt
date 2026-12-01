@@ -183,10 +183,8 @@ data class RuntimeUiState(
                                 "root" -> R.string.doctor_root
                                 "module" -> R.string.module_health
                                 "binary" -> R.string.doctor_binary
-                                "tun" -> R.string.capability_tun
                                 "iptables" -> R.string.doctor_routing
                                 "socket" -> R.string.doctor_socket
-                                "wireguard" -> R.string.doctor_wireguard
                                 else -> null
                             }
                         add(SettingEntry.Badge(title?.let { text(it) } ?: text(check.title), text(check.detail), text(label), tone))

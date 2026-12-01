@@ -24,7 +24,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -40,7 +39,7 @@ import moe.kmou424.taildroid.core.TailscaleOptions
 import moe.kmou424.taildroid.core.hasNotificationPermission
 import moe.kmou424.taildroid.core.markInitialNotificationPrompt
 import moe.kmou424.taildroid.core.openNotificationSettings
-import moe.kmou424.taildroid.transfer.TaildropArrivalEvents
+import moe.kmou424.taildroid.transfer.taildropArrivalFlow
 import moe.kmou424.taildroid.ui.component.bottombar.Tab
 import moe.kmou424.taildroid.ui.screen.about.AboutActions
 import moe.kmou424.taildroid.ui.screen.about.AboutScreen
@@ -199,10 +198,7 @@ internal fun TaildroidApp(
                 LaunchedEffect(lifecycle, active, state.taildropDir, state.module != null, taildropRefresh) {
                     if (active && state.module != null) {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                            TaildropArrivalEvents.arrivals
-                                .onSubscription { model.refreshRecentFiles() }
-                                .conflate()
-                                .collect { model.refreshRecentFiles() }
+                            context.taildropArrivalFlow().conflate().collect { model.refreshRecentFiles() }
                         }
                     }
                 }

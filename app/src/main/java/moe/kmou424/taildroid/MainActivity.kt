@@ -23,7 +23,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import moe.kmou424.taildroid.transfer.TaildropReceivedReceiver
+import moe.kmou424.taildroid.transfer.TaildropArrivalProvider
 import moe.kmou424.taildroid.ui.HomeRequest
 import moe.kmou424.taildroid.ui.TaildroidApp
 import moe.kmou424.taildroid.ui.component.bottombar.Tab
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
         val tab =
             when (intent.action) {
                 TileService.ACTION_QS_TILE_PREFERENCES -> Tab.Overview
-                TaildropReceivedReceiver.ACTION_OPEN_TAILDROP -> Tab.Taildrop
+                TaildropArrivalProvider.ACTION_OPEN_TAILDROP -> Tab.Taildrop
                 else -> return
             }
         homeRequest = HomeRequest((homeRequest?.id ?: 0) + 1, tab)
