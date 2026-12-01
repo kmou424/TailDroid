@@ -1,0 +1,1507 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TailDroid — Settings IA &amp; Decoupled Core Settings Prototype</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Roboto", "Noto Sans CJK SC", sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", "Roboto Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: var(--font-sans);
+    background: #0d111a;
+    color: #e6ebf5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 16px 48px;
+    gap: 16px;
+  }
+
+  .toolbar {
+    width: 100%;
+    max-width: 1220px;
+    background: rgba(22, 27, 38, 0.94);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px;
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .toolbar h1 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; margin-right: auto; }
+  .toolbar h1 span { color: #8ab4f8; font-weight: 500; font-size: 12px; margin-left: 8px; }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #94a3b8; }
+  .seg {
+    display: inline-flex; flex-wrap: wrap;
+    background: rgba(255,255,255,0.05);
+    padding: 3px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+  .seg button {
+    border: none; background: transparent; color: #94a3b8;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 7px; cursor: pointer;
+    transition: all .15s ease;
+  }
+  .seg button.active { background: #2c71e8; color: #fff; }
+
+  .presets {
+    width: 100%;
+    max-width: 1220px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .presets span { font-size: 12px; color: #94a3b8; margin-right: 4px; }
+  .preset-btn {
+    border: 1px solid rgba(138,180,248,0.28);
+    background: rgba(44,113,232,0.14);
+    color: #dbeafe;
+    font: inherit; font-size: 12px; font-weight: 600;
+    padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    transition: background .15s ease;
+  }
+  .preset-btn:hover { background: rgba(44,113,232,0.28); }
+  .preset-btn.recommended { border-color: rgba(74,222,128,0.4); background: rgba(22,163,74,0.18); color: #bbf7d0; }
+
+  .workspace {
+    width: 100%;
+    max-width: 1220px;
+    display: grid;
+    grid-template-columns: 396px 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 920px) {
+    .workspace { grid-template-columns: 1fr; justify-items: center; }
+  }
+
+  /* Theme tokens */
+  .phone[data-mode="miuix"][data-theme="light"] {
+    --bg: #f4f5f7; --card: #ffffff; --surface-alt: #eef0f4; --popup: #ffffff;
+    --fg: #111827; --muted: #64748b; --subtle: #7c8798; --divider: rgba(15,23,42,0.08);
+    --accent: #3482ff; --accent-fg: #ffffff; --accent-soft: rgba(52,130,255,0.12);
+    --icon-btn: rgba(15,23,42,0.06);
+    --hero-bg: linear-gradient(135deg, #1b7f4c 0%, #15623b 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.86); --hero-badge: rgba(255,255,255,0.18);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2;
+    --info-fg: #174ea6; --info-bg: #dce8ff;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6; --warn-border: rgba(180,83,9,0.22);
+    --err-fg: #93000a; --err-bg: #ffdad6;
+    --neu-fg: #334155; --neu-bg: #eceff4;
+    --switch-off: #cbd5e1;
+    --shadow-popup: 0 14px 36px rgba(15,23,42,0.18), 0 2px 8px rgba(15,23,42,0.08);
+  }
+  .phone[data-mode="miuix"][data-theme="dark"] {
+    --bg: #111318; --card: #1c1f26; --surface-alt: #252932; --popup: #232731;
+    --fg: #f1f5f9; --muted: #94a3b8; --subtle: #7f8ea3; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --accent-soft: rgba(76,147,255,0.16);
+    --icon-btn: rgba(255,255,255,0.08);
+    --hero-bg: linear-gradient(135deg, #144d31 0%, #0f3824 100%);
+    --hero-fg: #ecfdf5; --hero-sub: rgba(236,253,245,0.82); --hero-badge: rgba(255,255,255,0.12);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3);
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #272b33;
+    --switch-off: #3f4756;
+    --shadow-popup: 0 16px 40px rgba(0,0,0,0.55);
+  }
+  .phone[data-mode="miuix"][data-theme="amoled"] {
+    --bg: #000000; --card: #15171c; --surface-alt: #1f2229; --popup: #1e2128;
+    --fg: #f8fafc; --muted: #94a3b8; --subtle: #7c899c; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --accent-soft: rgba(76,147,255,0.16);
+    --icon-btn: rgba(255,255,255,0.09);
+    --hero-bg: linear-gradient(135deg, #12442b 0%, #0b2d1c 100%);
+    --hero-fg: #ecfdf5; --hero-sub: rgba(236,253,245,0.82); --hero-badge: rgba(255,255,255,0.12);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3);
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #23262c;
+    --switch-off: #3b4250;
+    --shadow-popup: 0 16px 40px rgba(0,0,0,0.75);
+  }
+  .phone[data-mode="material"][data-theme="light"] {
+    --bg: #f8f9ff; --card: #edf1fa; --surface-alt: #e3e8f5; --popup: #f3f5fc;
+    --fg: #191c22; --muted: #565e71; --subtle: #697287; --divider: transparent;
+    --accent: #3859a8; --accent-fg: #ffffff; --accent-soft: #d9e2ff;
+    --icon-btn: #dce2f9;
+    --hero-bg: linear-gradient(135deg, #2d4d99 0%, #233b7a 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.86); --hero-badge: rgba(255,255,255,0.18);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2;
+    --info-fg: #174ea6; --info-bg: #dce8ff;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6; --warn-border: rgba(180,83,9,0.22);
+    --err-fg: #93000a; --err-bg: #ffdad6;
+    --neu-fg: #334155; --neu-bg: #dfe5f2;
+    --switch-off: #d7dceb;
+    --shadow-popup: 0 10px 28px rgba(25,28,34,0.16);
+  }
+  .phone[data-mode="material"][data-theme="dark"] {
+    --bg: #111319; --card: #1d2028; --surface-alt: #272b36; --popup: #262a35;
+    --fg: #e2e5ef; --muted: #a1a9bd; --subtle: #8992a8; --divider: transparent;
+    --accent: #b0c6ff; --accent-fg: #0b2966; --accent-soft: rgba(176,198,255,0.16);
+    --icon-btn: rgba(176,198,255,0.14);
+    --hero-bg: linear-gradient(135deg, #233b75 0%, #192b57 100%);
+    --hero-fg: #edf2ff; --hero-sub: rgba(237,242,255,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3);
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #2a2f3b;
+    --switch-off: #353b4a;
+    --shadow-popup: 0 12px 32px rgba(0,0,0,0.55);
+  }
+  .phone[data-mode="material"][data-theme="amoled"] {
+    --bg: #000000; --card: #14171e; --surface-alt: #1f232d; --popup: #1e222c;
+    --fg: #eceff7; --muted: #a1a9bd; --subtle: #8992a8; --divider: transparent;
+    --accent: #b0c6ff; --accent-fg: #0b2966; --accent-soft: rgba(176,198,255,0.16);
+    --icon-btn: rgba(176,198,255,0.14);
+    --hero-bg: linear-gradient(135deg, #1d3266 0%, #14224a 100%);
+    --hero-fg: #edf2ff; --hero-sub: rgba(237,242,255,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524;
+    --info-fg: #a8c7fa; --info-bg: #172c4d;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3);
+    --err-fg: #ffb4ab; --err-bg: #42171b;
+    --neu-fg: #dce1ea; --neu-bg: #242833;
+    --switch-off: #303644;
+    --shadow-popup: 0 12px 32px rgba(0,0,0,0.75);
+  }
+
+  .phone {
+    width: 396px;
+    height: 820px;
+    border-radius: 44px;
+    background: var(--bg);
+    color: var(--fg);
+    border: 9px solid #1e2430;
+    box-shadow: 0 28px 64px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    user-select: none;
+  }
+  .statusbar {
+    height: 36px;
+    padding: 10px 24px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  .topbar {
+    height: 54px;
+    padding: 0 var(--gutter);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    position: relative;
+    z-index: 20;
+  }
+  .icon-btn {
+    width: 40px; height: 40px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    transition: background .15s ease;
+  }
+  .phone[data-mode="miuix"] .icon-btn { background: var(--icon-btn); }
+  .icon-btn.save-btn { background: var(--accent-soft); color: var(--accent); }
+  .topbar-title { font-size: 18px; font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-title.large { font-size: 24px; padding-left: 4px; }
+
+  .screen {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px var(--gutter) 28px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    scrollbar-width: none;
+  }
+  .screen > * { flex-shrink: 0; }
+  .screen::-webkit-scrollbar { display: none; }
+
+  /* Hero */
+  .hero {
+    background: var(--hero-bg);
+    color: var(--hero-fg);
+    border-radius: var(--hero-radius);
+    padding: 16px 18px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .hero-medallion {
+    width: 42px; height: 42px;
+    border-radius: 50%;
+    background: var(--hero-badge);
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .hero-medallion { border-radius: 14px; }
+  .hero-body { flex: 1; min-width: 0; }
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .hero-title { font-size: 16px; font-weight: 700; }
+  .hero-sub { font-size: 12px; color: var(--hero-sub); margin-top: 4px; line-height: 1.45; }
+  .hero-sub-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .status-tag {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 700;
+    padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  }
+  .status-tag.pos { background: var(--pos-bg); color: var(--pos-fg); }
+  .status-tag.neu { background: var(--neu-bg); color: var(--neu-fg); }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  /* Warning banner */
+  .unsaved-banner {
+    width: 100%;
+    border: 1px solid var(--warn-border);
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border-radius: 16px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+  }
+  .phone[data-mode="material"] .unsaved-banner { border-radius: 20px; }
+  .unsaved-title { font-size: 13.5px; font-weight: 700; }
+  .unsaved-body { font-size: 12px; margin-top: 4px; line-height: 1.48; white-space: pre-line; opacity: 0.92; }
+
+  /* Setting groups */
+  .section-title {
+    font-size: 12px; font-weight: 700;
+    color: var(--muted);
+    padding: 2px 4px 6px;
+  }
+  .phone[data-mode="material"] .section-title { color: var(--accent); }
+
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--row-gap);
+  }
+  .phone[data-mode="miuix"] .group {
+    background: var(--card);
+    border-radius: var(--radius);
+    overflow: visible;
+  }
+  .row-wrap { position: relative; }
+  .row {
+    width: 100%;
+    border: none;
+    background: var(--card);
+    color: var(--fg);
+    font: inherit;
+    padding: 13px 16px;
+    min-height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+    cursor: pointer;
+    position: relative;
+    transition: background .12s ease, opacity .18s ease;
+  }
+  .row.static { cursor: default; }
+  .row:hover:not(.disabled):not(.static) { background: var(--surface-alt); }
+  .row.disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .phone[data-mode="miuix"] .row-wrap:first-child > .row { border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); }
+  .phone[data-mode="miuix"] .row-wrap:last-child > .row { border-bottom-left-radius: var(--radius); border-bottom-right-radius: var(--radius); }
+  .phone[data-mode="miuix"] .row-wrap + .row-wrap::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 16px; right: 16px;
+    height: 1px;
+    background: var(--divider);
+    z-index: 2;
+  }
+  .phone[data-mode="material"] .row { border-radius: 4px; }
+  .phone[data-mode="material"] .row-wrap:first-child > .row { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  .phone[data-mode="material"] .row-wrap:last-child > .row { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+
+  .lead-icon {
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .lead-icon { width: 34px; height: 34px; border-radius: 10px; }
+  .lead-icon.neu { background: var(--neu-bg); color: var(--neu-fg); }
+
+  .row-text { flex: 1; min-width: 0; }
+  .row-title { font-size: 14.5px; font-weight: 600; line-height: 1.3; display: flex; align-items: center; gap: 6px; }
+  .row-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; white-space: pre-line; }
+  .row-sub.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .new-tag {
+    font-size: 10px; font-weight: 700;
+    padding: 1px 6px; border-radius: 999px;
+    background: var(--info-bg); color: var(--info-fg);
+  }
+
+  .row-val {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .row-val.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .phone[data-mode="material"] .row-val.pill {
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+  }
+  .row.disabled .row-val.pill { background: var(--neu-bg); color: var(--muted); }
+
+  /* Switch */
+  .sw {
+    width: 46px; height: 26px;
+    border-radius: 999px;
+    background: var(--switch-off);
+    position: relative;
+    flex-shrink: 0;
+    transition: background .18s ease;
+  }
+  .sw::after {
+    content: "";
+    position: absolute;
+    top: 3px; left: 3px;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform .18s cubic-bezier(.2,.9,.3,1);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.22);
+  }
+  .sw.on { background: var(--accent); }
+  .sw.on::after { transform: translateX(20px); }
+  .phone[data-mode="material"] .sw { width: 50px; height: 28px; border: 2px solid var(--muted); }
+  .phone[data-mode="material"] .sw::after { width: 16px; height: 16px; top: 4px; left: 4px; background: var(--muted); box-shadow: none; }
+  .phone[data-mode="material"] .sw.on { border-color: var(--accent); }
+  .phone[data-mode="material"] .sw.on::after { width: 20px; height: 20px; top: 2px; left: 2px; background: var(--accent-fg); transform: translateX(22px); }
+
+  /* Dropdown popup */
+  .dropdown {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 8px;
+    min-width: 196px;
+    background: var(--popup);
+    border-radius: 16px;
+    box-shadow: var(--shadow-popup);
+    border: 1px solid rgba(128,128,128,0.14);
+    padding: 6px;
+    z-index: 45;
+  }
+  .phone[data-mode="material"] .dropdown { border-radius: 14px; padding: 6px 0; }
+  .opt {
+    width: 100%; border: none; background: transparent; color: var(--fg);
+    font: inherit; padding: 10px 14px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    cursor: pointer; text-align: left; font-size: 13.5px; font-weight: 600;
+  }
+  .phone[data-mode="material"] .opt { border-radius: 0; padding: 11px 16px; }
+  .opt:hover { background: var(--surface-alt); }
+  .opt.selected { background: var(--accent-soft); color: var(--accent); }
+
+  /* Modal dialog */
+  .modal-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.48);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 60;
+  }
+  .modal {
+    width: 100%;
+    background: var(--popup);
+    color: var(--fg);
+    border-radius: 22px;
+    padding: 20px;
+    box-shadow: var(--shadow-popup);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal h3 { font-size: 16px; font-weight: 700; }
+  .modal p { font-size: 12.5px; color: var(--muted); line-height: 1.5; white-space: pre-line; }
+  .modal input {
+    width: 100%;
+    border: 1.5px solid rgba(128,128,128,0.28);
+    background: var(--surface-alt);
+    color: var(--fg);
+    border-radius: 12px;
+    padding: 11px 13px;
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    outline: none;
+  }
+  .modal input:focus { border-color: var(--accent); }
+  .modal-err { font-size: 12px; color: var(--err-fg); background: var(--err-bg); padding: 7px 10px; border-radius: 10px; }
+  .modal-actions { display: flex; gap: 8px; margin-top: 4px; }
+  .modal-actions.col { flex-direction: column; }
+  .btn {
+    flex: 1; border: none; border-radius: 14px; padding: 11px 14px;
+    font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    background: var(--surface-alt); color: var(--fg);
+  }
+  .phone[data-mode="material"] .btn { border-radius: 999px; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Right inspector */
+  .side { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+  .panel {
+    background: rgba(22, 27, 38, 0.92);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 16px;
+    padding: 16px 18px;
+  }
+  .panel h2 {
+    font-size: 13.5px; font-weight: 700; color: #f1f5f9;
+    margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .panel h2 span {
+    font-size: 11px; font-weight: 600; color: #93c5fd;
+    background: rgba(59,130,246,0.16); padding: 2px 8px; border-radius: 999px;
+  }
+  .panel p, .panel li { font-size: 12.5px; color: #cbd5e1; line-height: 1.55; }
+  .panel ul { padding-left: 16px; display: flex; flex-direction: column; gap: 5px; }
+  .code-box {
+    background: #0b0f17;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 11px;
+    padding: 11px 13px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #cbd5e1;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .k { color: #93c5fd; }
+  .v { color: #fde68a; }
+  .ok { color: #86efac; }
+  .warn-txt { color: #fdba74; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <h1>TailDroid — 设置信息架构重构（方案 A） <span>极简无废话界面</span></h1>
+  <div class="ctrl-group">
+    <span>页面</span>
+    <div class="seg" id="pageSeg">
+      <button class="active" data-page="settings">设置总览</button>
+      <button data-page="accounts">账号</button>
+      <button data-page="core">核心设置</button>
+      <button data-page="access">访问与安全</button>
+      <button data-page="status">守护进程与状态</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>风格</span>
+    <div class="seg" id="modeSeg">
+      <button class="active" data-mode="miuix">Miuix</button>
+      <button data-mode="material">Material 3</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>配色</span>
+    <div class="seg" id="themeSeg">
+      <button class="active" data-theme="light">浅色</button>
+      <button data-theme="dark">深色</button>
+      <button data-theme="amoled">AMOLED</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>语言</span>
+    <div class="seg" id="langSeg">
+      <button class="active" data-lang="zh">中文</button>
+      <button data-lang="en">EN</button>
+    </div>
+  </div>
+</div>
+
+<div class="presets">
+  <span>快速切换核心设置状态：</span>
+  <button class="preset-btn recommended" id="preTproxyOff">TUN + MagicDNS 关闭（置灰预览）</button>
+  <button class="preset-btn recommended" id="preTproxyFwd">TUN + 用户空间 MagicDNS (1054)</button>
+  <button class="preset-btn" id="preFullUserspace">用户空间 Tailnet（MagicDNS 模式自动锁定）</button>
+  <button class="preset-btn" id="preStandalone">TUN + 内核 MagicDNS（端口置灰）</button>
+</div>
+
+<div class="workspace">
+  <div class="phone" id="phone" data-mode="miuix" data-theme="light">
+    <div class="statusbar">
+      <span>12:48</span>
+      <span>5G  Wi-Fi  94%</span>
+    </div>
+    <div class="topbar" id="topbar"></div>
+    <div class="screen" id="screen"></div>
+    <div id="overlay"></div>
+  </div>
+
+  <div class="side">
+    <div class="panel">
+      <h2>方案 A 信息架构说明 <span>仅审阅用，不进 App</span></h2>
+      <ul>
+        <li><strong>5 个零重叠分组：</strong>
+          <code>个性化</code>（外观） /
+          <code>连接与核心</code>（账号、核心设置、访问与安全） /
+          <code>流量路由</code>（出口节点、分应用代理、子网路由） /
+          <code>服务与诊断</code>（守护进程与状态、网络检测、日志） /
+          <code>关于</code>（关于 TailDroid）。
+        </li>
+        <li><strong>所有页面均可从「设置总览」直接点击进入：</strong>
+          点左侧 <code>账号</code> 可编辑 Headscale 自定义控制服务器；点 <code>核心设置</code> 可实操 MagicDNS 置灰、下拉、端口编辑和草稿重启；点 <code>访问与安全</code> 查看精简后的入站权限页；点 <code>守护进程与状态</code> 查看纯只读运维诊断页。
+        </li>
+        <li><strong>界面零多余解释：</strong>常规开关与下拉项只留标题与值，仅在用户空间 Tailnet 锁定 MagicDNS 模式时保留一行极简原因。</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <h2>实时配置与内核生效预览 <span>runtime.conf &amp; tailscaled</span></h2>
+      <div class="code-box" id="inspector"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const I18N = {
+  zh: {
+    settingsTitle: "设置",
+    accountsTitle: "账号",
+    coreTitle: "核心设置",
+    accessTitle: "访问与安全",
+    statusTitle: "守护进程与状态",
+    secPersonal: "个性化",
+    appearance: "外观",
+    appearanceSub: "Miuix，跟随系统",
+    secConnectionCore: "连接与核心",
+    accounts: "账号",
+    coreEntry: "核心设置",
+    accessEntry: "访问与安全",
+    secRouting: "流量路由",
+    exitNode: "出口节点",
+    none: "无",
+    splitTunnel: "分应用代理",
+    on: "开启",
+    off: "关闭",
+    subnets: "子网路由",
+    subnetsSub: "接受：是，通告：无",
+    secService: "服务与诊断",
+    daemonStatus: "守护进程与状态",
+    daemonStatusSub: "tailscaled v1.96.4（运行中）",
+    netcheck: "网络检测",
+    logs: "日志",
+    secAbout: "关于",
+    about: "关于 TailDroid",
+    // Accounts
+    activeAccount: "当前",
+    secControlServer: "控制服务器",
+    controlServer: "自定义控制服务器",
+    controlServerHint: "https://headscale.example.com",
+    defaultControlServer: "默认 (Tailscale)",
+    // Core Settings
+    secStartup: "启动",
+    autoStart: "开机自动启动",
+    secTailnet: "Tailnet",
+    tailnetMode: "Tailnet 模式",
+    kernelTun: "TUN",
+    userspace: "用户空间",
+    localProxy: "本地代理",
+    secMagicDns: "MagicDNS",
+    magicDns: "MagicDNS",
+    magicDnsMode: "MagicDNS 模式",
+    dnsKernel: "内核",
+    dnsUserspace: "用户空间",
+    dnsLockedReason: "需要 TUN 模式",
+    magicDnsForwarder: "MagicDNS 转发",
+    // Draft & dialogs
+    unsavedTitle: "有未保存的更改",
+    unsavedHint: "点击右上角保存并重启生效",
+    saveConfirmTitle: "保存并重启？",
+    saveConfirmBody: "以下更改将在重启 tailscaled 后生效：",
+    leaveTitle: "放弃未保存的更改？",
+    saveAndRestart: "保存并重启",
+    discard: "放弃更改",
+    keepEditing: "继续编辑",
+    save: "保存",
+    cancel: "取消",
+    loopbackPlaceholder: "127.0.0.1:1054",
+    proxyPlaceholder: "127.0.0.1:1099",
+    loopbackHint: "留空关闭。仅允许 127.0.0.1:<端口> 或 [::1]:<端口>。",
+    errLoopback: "格式无效，请使用 127.0.0.1:<端口> 或 [::1]:<端口>。",
+    errOverlap: "不能与另一个本地监听地址使用相同端口。",
+    // Access & Security
+    secInboundAccess: "入站访问",
+    ssh: "Tailscale SSH",
+    shieldsUp: "屏蔽入站连接",
+    // Daemon & Status
+    daemonRunning: "守护进程运行中",
+    socketReady: "LocalAPI 就绪",
+    runningTag: "运行中",
+    secSession: "会话与待机",
+    sessionTraffic: "会话流量",
+    standbyMode: "待机模式",
+    standbyStandard: "标准（常驻）",
+    secCaps: "设备能力",
+    capTun: "Kernel TUN",
+    capWg: "Kernel WireGuard",
+    capSplit: "UID 分应用代理",
+    capHot: "热重载",
+    capIpv6: "IPv6 全局路由",
+    capKa: "SocketKeepalive 卸载",
+    supported: "支持",
+    unsupported: "不支持",
+    kaSlots: "Wi-Fi 4，蜂窝 2",
+    secReadiness: "环境检查",
+    readinessSub: "全部 6 项检查已通过",
+    tagNew: "新",
+    tagRenamed: "改名",
+    tagMoved: "含 Headscale",
+  },
+  en: {
+    settingsTitle: "Settings",
+    accountsTitle: "Accounts",
+    coreTitle: "Core Settings",
+    accessTitle: "Access & Security",
+    statusTitle: "Daemon & Status",
+    secPersonal: "Personalization",
+    appearance: "Appearance",
+    appearanceSub: "Miuix, System",
+    secConnectionCore: "Connection & Core",
+    accounts: "Accounts",
+    coreEntry: "Core Settings",
+    accessEntry: "Access & Security",
+    secRouting: "Traffic & Routing",
+    exitNode: "Exit Node",
+    none: "None",
+    splitTunnel: "Split Tunneling",
+    on: "On",
+    off: "Off",
+    subnets: "Subnet Routes",
+    subnetsSub: "Accept: Yes, Advertise: None",
+    secService: "Service & Diagnostics",
+    daemonStatus: "Daemon & Status",
+    daemonStatusSub: "tailscaled v1.96.4 (Running)",
+    netcheck: "Netcheck",
+    logs: "Logs",
+    secAbout: "About",
+    about: "About TailDroid",
+    // Accounts
+    activeAccount: "Active",
+    secControlServer: "Control Server",
+    controlServer: "Custom control server",
+    controlServerHint: "https://headscale.example.com",
+    defaultControlServer: "Default (Tailscale)",
+    // Core Settings
+    secStartup: "Startup",
+    autoStart: "Auto-start on boot",
+    secTailnet: "Tailnet",
+    tailnetMode: "Tailnet mode",
+    kernelTun: "TUN",
+    userspace: "Userspace",
+    localProxy: "Local proxy",
+    secMagicDns: "MagicDNS",
+    magicDns: "MagicDNS",
+    magicDnsMode: "MagicDNS mode",
+    dnsKernel: "Kernel",
+    dnsUserspace: "Userspace",
+    dnsLockedReason: "Requires TUN mode",
+    magicDnsForwarder: "MagicDNS forwarder",
+    // Draft & dialogs
+    unsavedTitle: "Unsaved changes",
+    unsavedHint: "Tap Save to apply and restart daemon",
+    saveConfirmTitle: "Save and restart?",
+    saveConfirmBody: "Changes will apply after restarting tailscaled:",
+    leaveTitle: "Discard unsaved changes?",
+    saveAndRestart: "Save & restart",
+    discard: "Discard",
+    keepEditing: "Keep editing",
+    save: "Save",
+    cancel: "Cancel",
+    loopbackPlaceholder: "127.0.0.1:1054",
+    proxyPlaceholder: "127.0.0.1:1099",
+    loopbackHint: "Leave empty to disable. Use 127.0.0.1:<port> or [::1]:<port>.",
+    errLoopback: "Use 127.0.0.1:<port> or [::1]:<port>.",
+    errOverlap: "Must not match the other local listener.",
+    // Access & Security
+    secInboundAccess: "Inbound Access",
+    ssh: "Tailscale SSH",
+    shieldsUp: "Shields up",
+    // Daemon & Status
+    daemonRunning: "Daemon Running",
+    socketReady: "LocalAPI ready",
+    runningTag: "Running",
+    secSession: "Session & Standby",
+    sessionTraffic: "Session traffic",
+    standbyMode: "Standby mode",
+    standbyStandard: "Standard (Always-On)",
+    secCaps: "Device Capabilities",
+    capTun: "Kernel TUN",
+    capWg: "Kernel WireGuard",
+    capSplit: "UID Split Tunneling",
+    capHot: "Live Hot-Reload",
+    capIpv6: "IPv6 Global",
+    capKa: "SocketKeepalive Offload",
+    supported: "Supported",
+    unsupported: "Unsupported",
+    kaSlots: "Wi-Fi 4, Cellular 2",
+    secReadiness: "Environment Readiness",
+    readinessSub: "All 6 checks passed",
+    tagNew: "New",
+    tagRenamed: "Renamed",
+    tagMoved: "+ Headscale",
+  },
+};
+
+const state = {
+  page: "settings",
+  mode: "miuix",
+  theme: "light",
+  lang: "zh",
+  openMenu: null,
+  dialog: null,
+  saved: {
+    autoStart: true,
+    tunMode: "kernel",
+    proxyListen: "",
+    acceptDns: false,
+    dnsMode: "userspace",
+    dnsListen: "127.0.0.1:1054",
+    ssh: false,
+    shieldsUp: false,
+    controlUrl: "",
+  },
+  draft: {
+    tunMode: "kernel",
+    proxyListen: "",
+    dnsMode: "userspace",
+    dnsListen: "127.0.0.1:1054",
+  },
+};
+
+function t(k) { return I18N[state.lang][k]; }
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function effectiveDnsMode(tunMode, dnsMode) {
+  return tunMode === "userspace" ? "userspace" : dnsMode;
+}
+
+function pendingChanges() {
+  const out = [];
+  if (state.draft.tunMode !== state.saved.tunMode) {
+    out.push(`${t("tailnetMode")}: ${state.saved.tunMode === "kernel" ? t("kernelTun") : t("userspace")} -> ${state.draft.tunMode === "kernel" ? t("kernelTun") : t("userspace")}`);
+  }
+  if (state.draft.proxyListen !== state.saved.proxyListen) {
+    out.push(`${t("localProxy")}: ${state.saved.proxyListen || t("off")} -> ${state.draft.proxyListen || t("off")}`);
+  }
+  if (state.draft.dnsMode !== state.saved.dnsMode) {
+    out.push(`${t("magicDnsMode")}: ${state.saved.dnsMode === "kernel" ? t("dnsKernel") : t("dnsUserspace")} -> ${state.draft.dnsMode === "kernel" ? t("dnsKernel") : t("dnsUserspace")}`);
+  }
+  if (state.draft.dnsListen !== state.saved.dnsListen) {
+    out.push(`${t("magicDnsForwarder")}: ${state.saved.dnsListen || t("off")} -> ${state.draft.dnsListen || t("off")}`);
+  }
+  return out;
+}
+
+function validateLoopback(raw) {
+  const v = raw.trim();
+  if (!v) return { ok: true, value: "" };
+  const m = v.match(/^(127\.0\.0\.1|\[::1\]):(\d{1,5})$/);
+  if (!m) return { ok: false, error: t("errLoopback") };
+  const port = Number(m[2]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: t("errLoopback") };
+  return { ok: true, value: `${m[1]}:${port}` };
+}
+
+const ICONS = {
+  back: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+  check: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`,
+  more: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>`,
+  plus: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  chev: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`,
+  chevDown: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`,
+  warn: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+  palette: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1" fill="currentColor"/><circle cx="15" cy="10" r="1" fill="currentColor"/><circle cx="12" cy="15" r="1" fill="currentColor"/></svg>`,
+  user: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 14.5-4 16 0"/></svg>`,
+  sliders: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="currentColor"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2" fill="currentColor"/></svg>`,
+  globe: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>`,
+  split: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 3h5v5M8 3H3v5M12 21v-8l8-8M12 13L4 5"/></svg>`,
+  route: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M9 18h4a4 4 0 0 0 0-8h-2a4 4 0 0 1 0-8h4"/></svg>`,
+  shield: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></svg>`,
+  chip: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>`,
+  pulse: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>`,
+  log: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>`,
+  info: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>`,
+};
+
+function renderTopbar() {
+  const topbar = document.getElementById("topbar");
+  const dirty = pendingChanges().length > 0;
+  if (state.page === "settings") {
+    topbar.innerHTML = `<div class="topbar-title large">${t("settingsTitle")}</div>`;
+    return;
+  }
+  const titleMap = {
+    accounts: t("accountsTitle"),
+    core: t("coreTitle"),
+    access: t("accessTitle"),
+    status: t("statusTitle"),
+  };
+  let actions = "";
+  if (state.page === "accounts") {
+    actions = `<button class="icon-btn" title="Add">${ICONS.plus}</button><button class="icon-btn" title="More">${ICONS.more}</button>`;
+  } else if (state.page === "core" && dirty) {
+    actions = `<button class="icon-btn save-btn" id="btnSaveTop" title="${t("save")}">${ICONS.check}</button>`;
+  } else if (state.page === "status") {
+    actions = `<button class="icon-btn" title="More">${ICONS.more}</button>`;
+  }
+  topbar.innerHTML = `
+    <button class="icon-btn" id="btnBack" title="Back">${ICONS.back}</button>
+    <div class="topbar-title">${titleMap[state.page]}</div>
+    ${actions}
+  `;
+  document.getElementById("btnBack").onclick = () => {
+    state.openMenu = null;
+    if (state.page === "core" && pendingChanges().length > 0) {
+      state.dialog = { type: "leave" };
+      render();
+    } else {
+      navigateTo("settings");
+    }
+  };
+  const saveBtn = document.getElementById("btnSaveTop");
+  if (saveBtn) {
+    saveBtn.onclick = () => {
+      state.openMenu = null;
+      state.dialog = { type: "save" };
+      render();
+    };
+  }
+}
+
+function settingsRow({ id, icon, title, sub, tag, accent = true, clickable = true }) {
+  return `
+    <div class="row-wrap">
+      <button class="row ${clickable ? "" : "static"}" ${id ? `id="${id}"` : ""}>
+        <span class="lead-icon ${accent ? "" : "neu"}">${icon}</span>
+        <div class="row-text">
+          <div class="row-title">${title}${tag ? `<span class="new-tag">${tag}</span>` : ""}</div>
+          ${sub ? `<div class="row-sub">${sub}</div>` : ""}
+        </div>
+        <span class="row-val">${ICONS.chev}</span>
+      </button>
+    </div>
+  `;
+}
+
+function coreSummary() {
+  const tun = state.saved.tunMode === "userspace" ? t("userspace") : t("kernelTun");
+  const effDns = effectiveDnsMode(state.saved.tunMode, state.saved.dnsMode);
+  const dns = !state.saved.acceptDns
+    ? t("off")
+    : (effDns === "kernel" ? t("dnsKernel") : t("dnsUserspace"));
+  const colon = state.lang === "zh" ? "：" : ": ";
+  return `Tailnet${colon}${tun}\nMagicDNS${colon}${dns}`;
+}
+
+function renderSettingsScreen() {
+  const coreSub = coreSummary();
+  const accountSub = state.saved.controlUrl ? state.saved.controlUrl : "kmou424@github";
+  return `
+    <div>
+      <div class="section-title">${t("secPersonal")}</div>
+      <div class="group">
+        ${settingsRow({ icon: ICONS.palette, title: t("appearance"), sub: t("appearanceSub"), clickable: false })}
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secConnectionCore")}</div>
+      <div class="group">
+        ${settingsRow({ id: "goAccounts", icon: ICONS.user, title: t("accounts"), sub: esc(accountSub), tag: t("tagMoved") })}
+        ${settingsRow({ id: "goCore", icon: ICONS.sliders, title: t("coreEntry"), sub: coreSub, tag: t("tagNew") })}
+        ${settingsRow({ id: "goAccess", icon: ICONS.shield, title: t("accessEntry"), tag: t("tagRenamed") })}
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secRouting")}</div>
+      <div class="group">
+        ${settingsRow({ icon: ICONS.globe, title: t("exitNode"), sub: t("none"), clickable: false })}
+        ${settingsRow({ icon: ICONS.split, title: t("splitTunnel"), sub: t("off"), clickable: false })}
+        ${settingsRow({ icon: ICONS.route, title: t("subnets"), sub: t("subnetsSub"), clickable: false })}
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secService")}</div>
+      <div class="group">
+        ${settingsRow({ id: "goStatus", icon: ICONS.chip, title: t("daemonStatus"), sub: t("daemonStatusSub"), tag: t("tagRenamed"), accent: false })}
+        ${settingsRow({ icon: ICONS.pulse, title: t("netcheck"), accent: false, clickable: false })}
+        ${settingsRow({ icon: ICONS.log, title: t("logs"), accent: false, clickable: false })}
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secAbout")}</div>
+      <div class="group">
+        ${settingsRow({ icon: ICONS.info, title: t("about"), sub: "v0.1.0", accent: false, clickable: false })}
+      </div>
+    </div>
+  `;
+}
+
+function renderAccountsScreen() {
+  const controlSub = state.saved.controlUrl || t("defaultControlServer");
+  return `
+    <div class="group">
+      <div class="row-wrap">
+        <div class="row static">
+          <span class="lead-icon">${ICONS.user}</span>
+          <div class="row-text">
+            <div class="row-title">kmou424@github</div>
+            <div class="row-sub">tailcdca3.ts.net</div>
+          </div>
+          <span class="status-tag pos"><span class="status-dot"></span>${t("activeAccount")}</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secControlServer")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <button class="row" id="rowControlServer">
+            <div class="row-text">
+              <div class="row-title">${t("controlServer")}</div>
+              <div class="row-sub ${state.saved.controlUrl ? "mono" : ""}">${esc(controlSub)}</div>
+            </div>
+            <span class="row-val">${ICONS.chev}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCoreScreen() {
+  const dirty = pendingChanges();
+  const effDns = effectiveDnsMode(state.draft.tunMode, state.draft.dnsMode);
+  const magicOn = state.saved.acceptDns;
+  const dnsModeLocked = magicOn && state.draft.tunMode === "userspace";
+  const dnsModeEnabled = magicOn && !dnsModeLocked;
+  const dnsFwdEnabled = magicOn && effDns === "userspace";
+
+  const tunLabel = state.draft.tunMode === "kernel" ? t("kernelTun") : t("userspace");
+  const dnsModeLabel = effDns === "kernel" ? t("dnsKernel") : t("dnsUserspace");
+  const proxyVal = state.draft.proxyListen || t("off");
+  const dnsFwdVal = state.draft.dnsListen || t("off");
+
+  return `
+    ${dirty.length > 0 ? `
+      <button class="unsaved-banner" id="bannerUnsaved">
+        <span style="margin-top:1px;flex-shrink:0;">${ICONS.warn}</span>
+        <div>
+          <div class="unsaved-title">${t("unsavedTitle")}</div>
+          <div class="unsaved-body">${esc(dirty.join("\n"))}\n${t("unsavedHint")}</div>
+        </div>
+      </button>
+    ` : ""}
+
+    <div>
+      <div class="section-title">${t("secStartup")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <button class="row" id="rowAutoStart">
+            <div class="row-text"><div class="row-title">${t("autoStart")}</div></div>
+            <div class="sw ${state.saved.autoStart ? "on" : ""}"></div>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secTailnet")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <button class="row" id="rowTunMode">
+            <div class="row-text"><div class="row-title">${t("tailnetMode")}</div></div>
+            <span class="row-val pill">${tunLabel} ${ICONS.chevDown}</span>
+          </button>
+          ${state.openMenu === "tun" ? `
+            <div class="dropdown">
+              <button class="opt ${state.draft.tunMode === "kernel" ? "selected" : ""}" data-set-tun="kernel">
+                <span>${t("kernelTun")}</span>${state.draft.tunMode === "kernel" ? ICONS.check : ""}
+              </button>
+              <button class="opt ${state.draft.tunMode === "userspace" ? "selected" : ""}" data-set-tun="userspace">
+                <span>${t("userspace")}</span>${state.draft.tunMode === "userspace" ? ICONS.check : ""}
+              </button>
+            </div>
+          ` : ""}
+        </div>
+
+        <div class="row-wrap">
+          <button class="row" id="rowProxyListen">
+            <div class="row-text"><div class="row-title">${t("localProxy")}</div></div>
+            <span class="row-val ${state.draft.proxyListen ? "mono" : ""}">${esc(proxyVal)} ${ICONS.chev}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secMagicDns")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <button class="row" id="rowMagicDns">
+            <div class="row-text"><div class="row-title">${t("magicDns")}</div></div>
+            <div class="sw ${magicOn ? "on" : ""}"></div>
+          </button>
+        </div>
+
+        <div class="row-wrap">
+          <button class="row ${dnsModeEnabled ? "" : "disabled"}" id="rowDnsMode" ${dnsModeEnabled ? "" : "disabled"}>
+            <div class="row-text">
+              <div class="row-title">${t("magicDnsMode")}</div>
+              ${dnsModeLocked ? `<div class="row-sub">${t("dnsLockedReason")}</div>` : ""}
+            </div>
+            <span class="row-val pill">${dnsModeLabel} ${ICONS.chevDown}</span>
+          </button>
+          ${state.openMenu === "dns" && dnsModeEnabled ? `
+            <div class="dropdown">
+              <button class="opt ${state.draft.dnsMode === "kernel" ? "selected" : ""}" data-set-dns="kernel">
+                <span>${t("dnsKernel")}</span>${state.draft.dnsMode === "kernel" ? ICONS.check : ""}
+              </button>
+              <button class="opt ${state.draft.dnsMode === "userspace" ? "selected" : ""}" data-set-dns="userspace">
+                <span>${t("dnsUserspace")}</span>${state.draft.dnsMode === "userspace" ? ICONS.check : ""}
+              </button>
+            </div>
+          ` : ""}
+        </div>
+
+        <div class="row-wrap">
+          <button class="row ${dnsFwdEnabled ? "" : "disabled"}" id="rowDnsListen" ${dnsFwdEnabled ? "" : "disabled"}>
+            <div class="row-text"><div class="row-title">${t("magicDnsForwarder")}</div></div>
+            <span class="row-val ${state.draft.dnsListen ? "mono" : ""}">${esc(dnsFwdVal)} ${ICONS.chev}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAccessScreen() {
+  return `
+    <div>
+      <div class="section-title">${t("secInboundAccess")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <button class="row" id="rowSsh">
+            <div class="row-text"><div class="row-title">${t("ssh")}</div></div>
+            <div class="sw ${state.saved.ssh ? "on" : ""}"></div>
+          </button>
+        </div>
+        <div class="row-wrap">
+          <button class="row" id="rowShields">
+            <div class="row-text"><div class="row-title">${t("shieldsUp")}</div></div>
+            <div class="sw ${state.saved.shieldsUp ? "on" : ""}"></div>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderStatusScreen() {
+  const capRow = (label, val, ok) => `
+    <div class="row-wrap">
+      <div class="row static">
+        <div class="row-text"><div class="row-title">${label}</div></div>
+        <span class="status-tag ${ok ? "pos" : "neu"}">${val}</span>
+      </div>
+    </div>
+  `;
+  return `
+    <div class="hero">
+      <div class="hero-medallion">${ICONS.chip}</div>
+      <div class="hero-body">
+        <div class="hero-top">
+          <div class="hero-title">${t("daemonRunning")}</div>
+          <span class="status-tag pos"><span class="status-dot"></span>${t("runningTag")}</span>
+        </div>
+        <div class="hero-sub">
+          <span class="hero-sub-mono">v1.96.4 (PID 4821)</span><br/>
+          ${t("socketReady")}
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secSession")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <div class="row static">
+            <div class="row-text"><div class="row-title">${t("sessionTraffic")}</div></div>
+            <span class="row-val mono">↓ 48.2 MB  ↑ 12.6 MB</span>
+          </div>
+        </div>
+        <div class="row-wrap">
+          <div class="row static">
+            <div class="row-text"><div class="row-title">${t("standbyMode")}</div></div>
+            <span class="row-val">${t("standbyStandard")}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secCaps")}</div>
+      <div class="group">
+        ${capRow(t("capTun"), t("supported"), true)}
+        ${capRow(t("capWg"), t("unsupported"), false)}
+        ${capRow(t("capSplit"), t("supported"), true)}
+        ${capRow(t("capHot"), t("supported"), true)}
+        ${capRow(t("capIpv6"), t("supported"), true)}
+        ${capRow(t("capKa"), t("kaSlots"), true)}
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("secReadiness")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <div class="row static">
+            <div class="row-text">
+              <div class="row-title">${t("secReadiness")}</div>
+              <div class="row-sub">${t("readinessSub")}</div>
+            </div>
+            <span class="row-val">${ICONS.chevDown}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderOverlay() {
+  const overlay = document.getElementById("overlay");
+  if (!state.dialog) { overlay.innerHTML = ""; return; }
+
+  if (state.dialog.type === "edit") {
+    const isProxy = state.dialog.field === "proxy";
+    const isControl = state.dialog.field === "control";
+    const title = isControl ? t("controlServer") : (isProxy ? t("localProxy") : t("magicDnsForwarder"));
+    const placeholder = isControl ? t("controlServerHint") : (isProxy ? t("proxyPlaceholder") : t("loopbackPlaceholder"));
+    const helper = isControl ? "" : `<p>${t("loopbackHint")}</p>`;
+    const errHtml = state.dialog.error ? `<div class="modal-err">${esc(state.dialog.error)}</div>` : "";
+    overlay.innerHTML = `
+      <div class="modal-scrim" id="scrim">
+        <div class="modal">
+          <h3>${title}</h3>
+          ${helper}
+          <input id="editInput" type="text" value="${esc(state.dialog.value)}" placeholder="${placeholder}" />
+          ${errHtml}
+          <div class="modal-actions">
+            <button class="btn" id="btnCancel">${t("cancel")}</button>
+            <button class="btn primary" id="btnConfirm">${t("save")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const input = document.getElementById("editInput");
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    document.getElementById("scrim").onclick = (e) => { if (e.target.id === "scrim") { state.dialog = null; render(); } };
+    document.getElementById("btnCancel").onclick = () => { state.dialog = null; render(); };
+    document.getElementById("btnConfirm").onclick = () => {
+      if (isControl) {
+        state.saved.controlUrl = input.value.trim();
+        state.dialog = null;
+        render();
+        return;
+      }
+      const check = validateLoopback(input.value);
+      if (!check.ok) {
+        state.dialog = { ...state.dialog, value: input.value, error: check.error };
+        render();
+        return;
+      }
+      const other = isProxy ? state.draft.dnsListen : state.draft.proxyListen;
+      if (check.value && other && check.value === other) {
+        state.dialog = { ...state.dialog, value: input.value, error: t("errOverlap") };
+        render();
+        return;
+      }
+      if (isProxy) state.draft.proxyListen = check.value;
+      else state.draft.dnsListen = check.value;
+      state.dialog = null;
+      render();
+    };
+    return;
+  }
+
+  if (state.dialog.type === "save" || state.dialog.type === "leave") {
+    const isLeave = state.dialog.type === "leave";
+    const changes = pendingChanges().join("\n");
+    overlay.innerHTML = `
+      <div class="modal-scrim" id="scrim">
+        <div class="modal">
+          <h3>${isLeave ? t("leaveTitle") : t("saveConfirmTitle")}</h3>
+          <p>${t("saveConfirmBody")}\n\n${esc(changes)}</p>
+          <div class="modal-actions ${isLeave ? "col" : ""}">
+            <button class="btn primary" id="btnApply">${t("saveAndRestart")}</button>
+            ${isLeave ? `<button class="btn" id="btnDiscard">${t("discard")}</button>` : ""}
+            <button class="btn" id="btnKeep">${isLeave ? t("keepEditing") : t("cancel")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.getElementById("scrim").onclick = (e) => { if (e.target.id === "scrim") { state.dialog = null; render(); } };
+    document.getElementById("btnKeep").onclick = () => { state.dialog = null; render(); };
+    document.getElementById("btnApply").onclick = () => {
+      state.saved.tunMode = state.draft.tunMode;
+      state.saved.proxyListen = state.draft.proxyListen;
+      state.saved.dnsMode = state.draft.dnsMode;
+      state.saved.dnsListen = state.draft.dnsListen;
+      state.dialog = null;
+      if (isLeave) navigateTo("settings");
+      else render();
+    };
+    const disc = document.getElementById("btnDiscard");
+    if (disc) {
+      disc.onclick = () => {
+        state.draft.tunMode = state.saved.tunMode;
+        state.draft.proxyListen = state.saved.proxyListen;
+        state.draft.dnsMode = state.saved.dnsMode;
+        state.draft.dnsListen = state.saved.dnsListen;
+        state.dialog = null;
+        navigateTo("settings");
+      };
+    }
+  }
+}
+
+function renderInspector() {
+  const effDns = effectiveDnsMode(state.saved.tunMode, state.saved.dnsMode);
+  const dnsHijack = state.saved.tunMode === "kernel" && state.saved.acceptDns && effDns === "kernel";
+  const dnsFwdLive = state.saved.acceptDns && effDns === "userspace" && Boolean(state.saved.dnsListen);
+  const dirty = pendingChanges();
+
+  const lines = [
+    `<span class="k"># /data/adb/taildroid/runtime.conf</span>`,
+    `AUTO_START=<span class="v">${state.saved.autoStart ? 1 : 0}</span>`,
+    `TUN_MODE=<span class="v">${state.saved.tunMode}</span>`,
+    `DNS_MODE=<span class="v">${state.saved.dnsMode}</span>`,
+    `PROXY_LISTEN=<span class="v">"${esc(state.saved.proxyListen)}"</span>`,
+    `DNS_LISTEN=<span class="v">"${esc(state.saved.dnsListen)}"</span>`,
+    ``,
+    `<span class="k"># Live Tailscale Preferences</span>`,
+    `AcceptDNS (MagicDNS): <span class="v">${state.saved.acceptDns}</span>`,
+    `ControlURL:           <span class="v">${esc(state.saved.controlUrl || "default")}</span>`,
+    `SSH / ShieldsUp:      <span class="v">${state.saved.ssh} / ${state.saved.shieldsUp}</span>`,
+    ``,
+    `<span class="k"># Effective Kernel &amp; Daemon State</span>`,
+    `Data plane:      ${state.saved.tunMode === "kernel" ? `<span class="ok">tailscale0 + pref 12500 table 52</span>` : `<span class="v">userspace-networking</span>`}`,
+    `TAILDROID_DNS_MODE:   <span class="v">${effDns}</span>`,
+    `ts-android-dns NAT:   ${dnsHijack ? `<span class="warn-txt">ACTIVE (hijacks port 53)</span>` : `<span class="ok">SKIPPED (TPROXY-safe)</span>`}`,
+    `TAILDROID_DNS_LISTEN: ${dnsFwdLive ? `<span class="ok">${esc(state.saved.dnsListen)} (UDP+TCP)</span>` : `<span class="v">not bound</span>`}`,
+  ];
+  if (dirty.length > 0) {
+    lines.push(``, `<span class="warn-txt"># Staged draft (${dirty.length} pending restart)</span>`);
+    dirty.forEach((d) => lines.push(`<span class="warn-txt">  • ${esc(d)}</span>`));
+  }
+  document.getElementById("inspector").innerHTML = lines.join("\n");
+}
+
+function bindEvents() {
+  if (state.page === "settings") {
+    document.getElementById("goAccounts").onclick = () => navigateTo("accounts");
+    document.getElementById("goCore").onclick = () => navigateTo("core");
+    document.getElementById("goAccess").onclick = () => navigateTo("access");
+    document.getElementById("goStatus").onclick = () => navigateTo("status");
+  }
+  if (state.page === "accounts") {
+    document.getElementById("rowControlServer").onclick = () => {
+      state.dialog = { type: "edit", field: "control", value: state.saved.controlUrl, error: "" };
+      render();
+    };
+  }
+  if (state.page === "core") {
+    const banner = document.getElementById("bannerUnsaved");
+    if (banner) banner.onclick = () => { state.dialog = { type: "save" }; render(); };
+    document.getElementById("rowAutoStart").onclick = () => {
+      state.openMenu = null;
+      state.saved.autoStart = !state.saved.autoStart;
+      render();
+    };
+    document.getElementById("rowTunMode").onclick = (e) => {
+      e.stopPropagation();
+      state.openMenu = state.openMenu === "tun" ? null : "tun";
+      render();
+    };
+    document.querySelectorAll("[data-set-tun]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        state.draft.tunMode = btn.dataset.setTun;
+        state.openMenu = null;
+        render();
+      };
+    });
+    document.getElementById("rowProxyListen").onclick = () => {
+      state.openMenu = null;
+      state.dialog = { type: "edit", field: "proxy", value: state.draft.proxyListen, error: "" };
+      render();
+    };
+    document.getElementById("rowMagicDns").onclick = () => {
+      state.openMenu = null;
+      state.saved.acceptDns = !state.saved.acceptDns;
+      render();
+    };
+    const rowDnsMode = document.getElementById("rowDnsMode");
+    if (rowDnsMode && !rowDnsMode.disabled) {
+      rowDnsMode.onclick = (e) => {
+        e.stopPropagation();
+        state.openMenu = state.openMenu === "dns" ? null : "dns";
+        render();
+      };
+    }
+    document.querySelectorAll("[data-set-dns]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        state.draft.dnsMode = btn.dataset.setDns;
+        state.openMenu = null;
+        render();
+      };
+    });
+    const rowDnsListen = document.getElementById("rowDnsListen");
+    if (rowDnsListen && !rowDnsListen.disabled) {
+      rowDnsListen.onclick = () => {
+        state.openMenu = null;
+        state.dialog = { type: "edit", field: "dns", value: state.draft.dnsListen, error: "" };
+        render();
+      };
+    }
+  }
+  if (state.page === "access") {
+    document.getElementById("rowSsh").onclick = () => { state.saved.ssh = !state.saved.ssh; render(); };
+    document.getElementById("rowShields").onclick = () => { state.saved.shieldsUp = !state.saved.shieldsUp; render(); };
+  }
+}
+
+function navigateTo(page) {
+  state.page = page;
+  state.openMenu = null;
+  document.querySelectorAll("#pageSeg button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.page === page);
+  });
+  render();
+}
+
+function render() {
+  const phone = document.getElementById("phone");
+  phone.dataset.mode = state.mode;
+  phone.dataset.theme = state.theme;
+  renderTopbar();
+  const screen = document.getElementById("screen");
+  if (state.page === "settings") screen.innerHTML = renderSettingsScreen();
+  else if (state.page === "accounts") screen.innerHTML = renderAccountsScreen();
+  else if (state.page === "core") screen.innerHTML = renderCoreScreen();
+  else if (state.page === "access") screen.innerHTML = renderAccessScreen();
+  else screen.innerHTML = renderStatusScreen();
+  renderOverlay();
+  renderInspector();
+  bindEvents();
+}
+
+function bindSeg(id, prop) {
+  document.querySelectorAll(`#${id} button`).forEach((btn) => {
+    btn.onclick = () => {
+      if (prop === "page") {
+        navigateTo(btn.dataset.page);
+        return;
+      }
+      document.querySelectorAll(`#${id} button`).forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state[prop] = btn.dataset[prop];
+      state.openMenu = null;
+      render();
+    };
+  });
+}
+
+bindSeg("pageSeg", "page");
+bindSeg("modeSeg", "mode");
+bindSeg("themeSeg", "theme");
+bindSeg("langSeg", "lang");
+
+function applyPreset(p) {
+  Object.assign(state.saved, p);
+  state.draft.tunMode = state.saved.tunMode;
+  state.draft.proxyListen = state.saved.proxyListen;
+  state.draft.dnsMode = state.saved.dnsMode;
+  state.draft.dnsListen = state.saved.dnsListen;
+  state.openMenu = null;
+  state.dialog = null;
+  navigateTo("core");
+}
+
+document.getElementById("preTproxyOff").onclick = () => applyPreset({ tunMode: "kernel", proxyListen: "", acceptDns: false, dnsMode: "userspace", dnsListen: "127.0.0.1:1054" });
+document.getElementById("preTproxyFwd").onclick = () => applyPreset({ tunMode: "kernel", proxyListen: "", acceptDns: true, dnsMode: "userspace", dnsListen: "127.0.0.1:1054" });
+document.getElementById("preFullUserspace").onclick = () => applyPreset({ tunMode: "userspace", proxyListen: "127.0.0.1:1099", acceptDns: true, dnsMode: "kernel", dnsListen: "127.0.0.1:1054" });
+document.getElementById("preStandalone").onclick = () => applyPreset({ tunMode: "kernel", proxyListen: "", acceptDns: true, dnsMode: "kernel", dnsListen: "127.0.0.1:1054" });
+
+document.addEventListener("click", () => {
+  if (state.openMenu) { state.openMenu = null; render(); }
+});
+
+render();
+</script>
+</body>
+</html>
