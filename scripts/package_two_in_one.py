@@ -30,6 +30,12 @@ PAYLOAD_ENTRIES = (
     "THIRD_PARTY_NOTICES.txt",
 )
 APPLICATION_ID = "moe.kmou424.taildroid"
+MODULE_VERSION_CODE_KEY = f"{APPLICATION_ID}.MODULE_VERSION_CODE"
+MODULE_VERSION_NAME_KEY = f"{APPLICATION_ID}.MODULE_VERSION_NAME"
+XMLTREE_ANDROID_ATTRIBUTE = re.compile(
+    r"A: (?:android|http://schemas\.android\.com/apk/res/android):(name|value)(?:\(0x[0-9a-fA-F]+\))?=(.*)",
+)
+XMLTREE_STRING = re.compile(r'"([^"]*)"(?: \(Raw: "[^"]*"\))?')
 DETERMINISTIC_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 EXECUTABLES = frozenset(PAYLOAD_ENTRIES) - {
     "module.prop", "META-INF/com/google/android/updater-script", "THIRD_PARTY_NOTICES.txt",
@@ -53,11 +59,77 @@ def read_apk_version(root: Path, apk: Path) -> tuple[int, str]:
     return parse_aapt2_badging(toolchain.run_checked([aapt2, "dump", "badging", apk], capture=True))
 
 
-def render_module_prop(template_text: str, version_name: str, version_code: int) -> bytes:
+def parse_aapt2_manifest_module_version(xmltree_output: str) -> tuple[int, str]:
+    """Read the two literal Root module version fields in application metadata."""
+    elements: list[tuple[int, str]] = []
+    entries: list[tuple[tuple[str, ...], list[tuple[str, str]]]] = []
+    attributes = None
+    for line in xmltree_output.splitlines():
+        content = line.lstrip()
+        indent = len(line) - len(content)
+        if element := re.match(r"E: (\S+)", content):
+            while elements and elements[-1][0] >= indent:
+                elements.pop()
+            tag = element[1]
+            elements.append((indent, tag))
+            attributes = [] if tag == "meta-data" else None
+            if attributes is not None:
+                entries.append((tuple(tag for _, tag in elements), attributes))
+        elif attributes is not None and indent > elements[-1][0]:
+            if attribute := XMLTREE_ANDROID_ATTRIBUTE.fullmatch(content):
+                attributes.append((attribute[1], attribute[2]))
+
+    expected = {MODULE_VERSION_CODE_KEY, MODULE_VERSION_NAME_KEY}
+    values: dict[str, str] = {}
+    for path, attributes in entries:
+        names = [value for key, value in attributes if key == "name"]
+        for name in names:
+            decoded_name = XMLTREE_STRING.fullmatch(name)
+            if decoded_name is None or (key := decoded_name[1]) not in expected:
+                continue
+            if path != ("manifest", "application", "meta-data"):
+                raise ValueError(f"APK manifest {key} must be direct application metadata.")
+            if len(names) != 1 or key in values:
+                raise ValueError(f"Duplicate APK manifest metadata: {key}.")
+            literals = [value for attribute, value in attributes if attribute == "value"]
+            if len(literals) != 1:
+                raise ValueError(f"APK manifest {key} must declare exactly one android:value.")
+            values[key] = literals[0]
+    if missing := expected - values.keys():
+        raise ValueError(f"Missing APK manifest metadata: {', '.join(sorted(missing))}.")
+
+    code = values[MODULE_VERSION_CODE_KEY]
+    if re.fullmatch(r"0x[0-9a-fA-F]+|[0-9]+", code) is None:
+        raise ValueError(f"Invalid APK manifest MODULE_VERSION_CODE: {code!r}.")
+    version_code = int(code, 16 if code.startswith("0x") else 10)
+    if not 0 < version_code <= 2**31 - 1:
+        raise ValueError(f"Invalid APK manifest MODULE_VERSION_CODE: {code!r}.")
+
+    name = XMLTREE_STRING.fullmatch(values[MODULE_VERSION_NAME_KEY])
+    if name is None or not toolchain.valid_apk_name_part(name[1]):
+        raise ValueError(f"Invalid APK manifest MODULE_VERSION_NAME: {values[MODULE_VERSION_NAME_KEY]!r}.")
+    return version_code, name[1]
+
+
+def read_apk_module_version(root: Path, apk: Path) -> tuple[int, str]:
+    aapt2 = toolchain.find_build_tool(root, "aapt2")
+    output = toolchain.run_checked([aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk], capture=True)
+    return parse_aapt2_manifest_module_version(output)
+
+
+def render_module_prop(
+    template_text: str, version_name: str, version_code: int, app_version_code: int | None = None,
+) -> bytes:
     if not toolchain.valid_apk_name_part(version_name) or type(version_code) is not int or version_code < 0:
         raise ValueError("Invalid module version metadata.")
+    if app_version_code is None:
+        app_version_code = version_code
+    if type(app_version_code) is not int or app_version_code < 0:
+        raise ValueError("Invalid Companion app version code.")
     return template_text.replace("@MODULE_VERSION@", version_name).replace(
         "@MODULE_VERSION_CODE@", str(version_code),
+    ).replace(
+        "@APP_VERSION_CODE@", str(app_version_code),
     ).encode("utf-8")
 
 
@@ -101,14 +173,15 @@ def inject_payload(source_apk: Path, target_apk: Path, payload: Mapping[str, byt
                 target.writestr(entry, data)
 
 
-def payload_files(root: Path, code: int, name: str) -> dict[str, bytes]:
+def payload_files(root: Path, module_code: int, module_name: str, app_code: int | None = None) -> dict[str, bytes]:
     module = root / "module"
     inputs = {
         "bin/tailscaled": toolchain.tailscaled_output(root),
         "bin/taildroid-ctl": toolchain.ctl_output(root),
         "THIRD_PARTY_NOTICES.txt": root / "THIRD_PARTY_NOTICES.md",
     }
-    payload = {"module.prop": render_module_prop((module / "module.prop.in").read_text(), name, code)}
+    template = (module / "module.prop.in").read_text(encoding="utf-8")
+    payload = {"module.prop": render_module_prop(template, module_name, module_code, app_code)}
     for entry in PAYLOAD_ENTRIES[1:]:
         payload[entry] = inputs.get(entry, module / entry).read_bytes()
     return payload
@@ -162,9 +235,10 @@ def package_two_in_one(
     source = app_apk or toolchain.app_apk(root, profile)
     if not source.is_file():
         raise FileNotFoundError(f"Companion APK not found: {source}")
-    code, name = read_apk_version(root, source)
-    output = toolchain.two_in_one_apk(root, profile, name, suffix)
-    payload = payload_files(root, code, name)
+    app_code, app_name = read_apk_version(root, source)
+    module_code, module_name = read_apk_module_version(root, source)
+    output = toolchain.two_in_one_apk(root, profile, app_name, suffix)
+    payload = payload_files(root, module_code, module_name, app_code)
     keystore, store_password, alias, key_password = signing_credentials(root, profile)
     zipalign = toolchain.find_build_tool(root, "zipalign")
     signer = toolchain.find_build_tool(root, "apksigner")

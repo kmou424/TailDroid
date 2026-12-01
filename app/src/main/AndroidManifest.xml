@@ -15,6 +15,13 @@
         android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.TailDroid">
+        <meta-data
+            android:name="moe.kmou424.taildroid.MODULE_VERSION_CODE"
+            android:value="${taildroidModuleVersionCode}" />
+        <!-- Keep numeric version names typed as strings in the compiled manifest. -->
+        <meta-data
+            android:name="moe.kmou424.taildroid.MODULE_VERSION_NAME"
+            android:value="\${taildroidModuleVersionName}" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

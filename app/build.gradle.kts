@@ -17,10 +17,23 @@ plugins {
     alias(libs.plugins.aboutlibraries)
 }
 
+private object Versioning {
+    const val MODULE_VERSION_CODE_OFFSET = 1000
+    val MODULE_RUNTIME_PATHS = arrayOf("ctl", "module", "third_party/tailscale", "scripts/build_ctl.py", "scripts/build_tailscale.py")
+    val APP_RUNTIME_PATHS = arrayOf("app", *MODULE_RUNTIME_PATHS)
+}
+
 data class AppVersion(
-    val name: String,
-    val code: Int,
-) : Serializable
+    val count: Int,
+    private val tag: String,
+    private val dirtyRuntime: Boolean,
+    private val moduleCount: Int,
+    private val dirtyModule: Boolean,
+) : Serializable {
+    val appVersionName: String get() = if (dirtyRuntime) "$tag-dirty" else tag
+    val moduleVersionCode: Int get() = Versioning.MODULE_VERSION_CODE_OFFSET + moduleCount
+    val moduleVersionName: String get() = if (dirtyModule) "$tag-dirty" else tag
+}
 
 interface VersionParameters : ValueSourceParameters {
     val repository: DirectoryProperty
@@ -31,10 +44,17 @@ abstract class AppVersionSource : ValueSource<AppVersion, VersionParameters> {
     abstract val exec: ExecOperations
 
     override fun obtain(): AppVersion {
-        val name = git("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0")?.removePrefix("v") ?: "0.1.0"
-        val code = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
-        return AppVersion(name, code)
+        val shallow = git("rev-parse", "--is-shallow-repository") == "true"
+        return AppVersion(
+            count = if (shallow) 1 else git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1,
+            tag = git("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0")?.removePrefix("v") ?: "0.1.0",
+            dirtyRuntime = isDirty(*Versioning.APP_RUNTIME_PATHS),
+            moduleCount = git("rev-list", "--count", "HEAD", "--", *Versioning.MODULE_RUNTIME_PATHS)?.toIntOrNull() ?: 1,
+            dirtyModule = isDirty(*Versioning.MODULE_RUNTIME_PATHS),
+        )
     }
+
+    private fun isDirty(vararg paths: String): Boolean = git("status", "--porcelain", "--untracked-files=normal", "--", *paths) != null
 
     private fun git(vararg args: String): String? {
         val output = ByteArrayOutputStream()
@@ -61,12 +81,17 @@ android {
     buildToolsVersion = "36.1.0"
 
     defaultConfig {
+        val v = appVersion.get()
         applicationId = namespace
         minSdk = 31
         targetSdk = 37
-        versionName = appVersion.get().name
-        versionCode = appVersion.get().code
+        versionName = v.appVersionName
+        versionCode = v.count
         buildConfigField("boolean", "ALLOW_SELF_MODULE_INSTALL", "true")
+        buildConfigField("int", "MODULE_VERSION_CODE", v.moduleVersionCode.toString())
+        buildConfigField("String", "MODULE_VERSION_NAME", "\"${v.moduleVersionName}\"")
+        manifestPlaceholders["taildroidModuleVersionCode"] = v.moduleVersionCode.toString()
+        manifestPlaceholders["taildroidModuleVersionName"] = v.moduleVersionName
         ndk { abiFilters += "arm64-v8a" }
     }
 

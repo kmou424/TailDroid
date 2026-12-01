@@ -191,13 +191,91 @@ class PackagingTests(TempTest):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 packaging.parse_aapt2_badging(output)
 
+    @staticmethod
+    def xmltree_metadata(key: str, value: str, indent: str = "      ") -> str:
+        name = f'"{packaging.APPLICATION_ID}.{key}"'
+        return (
+            f"{indent}E: meta-data (line=14)\n"
+            f"{indent}  A: http://schemas.android.com/apk/res/android:name(0x01010003)={name} (Raw: {name})\n"
+            f"{indent}  A: http://schemas.android.com/apk/res/android:value(0x01010024)={value}\n"
+        )
+
+    def test_manifest_module_version_accepts_decimal_and_hex(self) -> None:
+        for code, expected in (("1042", 1042), ("0x412", 1042), ("0x7fffffff", 2**31 - 1)):
+            with self.subTest(code=code):
+                output = (
+                    "N: android=http://schemas.android.com/apk/res/android (line=2)\n"
+                    "  E: manifest (line=2)\n    E: application (line=10)\n"
+                    + self.xmltree_metadata("MODULE_VERSION_CODE", code)
+                    + self.xmltree_metadata("MODULE_VERSION_NAME", '"1.2.3-dirty" (Raw: "1.2.3-dirty")')
+                )
+                self.assertEqual(packaging.parse_aapt2_manifest_module_version(output), (expected, "1.2.3-dirty"))
+
+    def test_manifest_module_version_rejects_missing_duplicate_and_misplaced_metadata(self) -> None:
+        manifest = "  E: manifest (line=2)\n"
+        app = manifest + "    E: application (line=10)\n"
+        code = self.xmltree_metadata("MODULE_VERSION_CODE", "1042")
+        name = self.xmltree_metadata("MODULE_VERSION_NAME", '"1.2.3"')
+        for output, error in (
+            (app + code, "Missing.*MODULE_VERSION_NAME"),
+            (app + name, "Missing.*MODULE_VERSION_CODE"),
+            (app + code + name + code, "Duplicate.*MODULE_VERSION_CODE"),
+            (app + code + name + name, "Duplicate.*MODULE_VERSION_NAME"),
+            (app + code + name.replace("android:value", "android:resource"), "MODULE_VERSION_NAME.*android:value"),
+            (app + name + "      E: activity (line=12)\n"
+             + self.xmltree_metadata("MODULE_VERSION_CODE", "1042", "        "), "direct application metadata"),
+            (manifest + self.xmltree_metadata("MODULE_VERSION_CODE", "1042", "    ")
+             + "    E: application (line=10)\n" + name, "direct application metadata"),
+            (app + code + name + "      E: service (line=24)\n"
+             + self.xmltree_metadata("MODULE_VERSION_NAME", '"unrelated"', "        "), "direct application metadata"),
+        ):
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, error):
+                packaging.parse_aapt2_manifest_module_version(output)
+
+    def test_manifest_module_version_rejects_invalid_values(self) -> None:
+        app = "  E: manifest (line=2)\n    E: application (line=10)\n"
+        for code in ("0", "-1", "2147483648", "0x80000000", "0x", '"1042"', "@0x7f010001"):
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, "Invalid.*MODULE_VERSION_CODE"):
+                packaging.parse_aapt2_manifest_module_version(
+                    app + self.xmltree_metadata("MODULE_VERSION_CODE", code)
+                    + self.xmltree_metadata("MODULE_VERSION_NAME", '"1.2.3"'),
+                )
+        for name in ('""', '"1.2.3 bad"', '"1..2"', "@0x7f010001"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Invalid.*MODULE_VERSION_NAME"):
+                packaging.parse_aapt2_manifest_module_version(
+                    app + self.xmltree_metadata("MODULE_VERSION_CODE", "1042")
+                    + self.xmltree_metadata("MODULE_VERSION_NAME", name),
+                )
+
+    def test_read_apk_module_version_dumps_compiled_manifest(self) -> None:
+        apk = self.root / "source.apk"
+        output = (
+            "  E: manifest (line=2)\n    E: application (line=10)\n"
+            + self.xmltree_metadata("MODULE_VERSION_CODE", "1042")
+            + self.xmltree_metadata("MODULE_VERSION_NAME", '"1.2.3"')
+        )
+        with (
+            patch.object(toolchain, "find_build_tool", return_value="aapt2") as find,
+            patch.object(toolchain, "run_checked", return_value=output) as run,
+        ):
+            self.assertEqual(packaging.read_apk_module_version(self.root, apk), (1042, "1.2.3"))
+        find.assert_called_once_with(self.root, "aapt2")
+        run.assert_called_once_with(["aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", apk], capture=True)
+
     def test_render_module_prop(self) -> None:
-        self.assertEqual(packaging.render_module_prop(TEMPLATE, "1.2.3", 42).decode(), (
-            "id=taildroid\nname=TailDroid\nversion=1.2.3\nversionCode=42\nauthor=kmou424\n"
+        self.assertEqual(packaging.render_module_prop(TEMPLATE, "1.2.3", 1042, 42).decode(), (
+            "id=taildroid\nname=TailDroid\nversion=1.2.3\nversionCode=1042\nappVersionCode=42\nauthor=kmou424\n"
             "description=Tailscale root module and Companion app for Android\n"
         ))
+        self.assertIn(b"\nversionCode=42\nappVersionCode=42\n", packaging.render_module_prop(TEMPLATE, "1.2.3", 42))
         with self.assertRaises(ValueError):
             packaging.render_module_prop(TEMPLATE, "1\nid=other", 42)
+        for code in (-1, True, 1.5, "42"):
+            with self.subTest(code=code):
+                with self.assertRaisesRegex(ValueError, "Invalid module version"):
+                    packaging.render_module_prop(TEMPLATE, "1.2.3", code)
+                with self.assertRaisesRegex(ValueError, "Invalid Companion app version"):
+                    packaging.render_module_prop(TEMPLATE, "1.2.3", 1042, code)
 
     def test_signing_entry_scope(self) -> None:
         for name in ("meta-inf/cert.sf", "META-INF/MANIFEST.MF", "META-INF/CERT.RSA", "META-INF/SIG-TEST"):
@@ -233,8 +311,9 @@ class PackagingTests(TempTest):
         ctl.write_bytes(elf_fixture())
         (self.root / "module").symlink_to(MODULE, target_is_directory=True)
         (self.root / "THIRD_PARTY_NOTICES.md").write_bytes(b"notice")
-        payload = packaging.payload_files(self.root, 1, "1.0.0")
+        payload = packaging.payload_files(self.root, 1042, "1.2.3", 42)
         self.assertEqual(tuple(payload), packaging.PAYLOAD_ENTRIES)
+        self.assertEqual(verifier.read_module_version(payload["module.prop"]), (1042, "1.2.3", 42))
         self.assertEqual(payload["bin/tailscaled"], b"arm64")
         self.assertEqual(payload["bin/taildroid-ctl"], elf_fixture())
         self.assertEqual(payload["THIRD_PARTY_NOTICES.txt"], b"notice")
@@ -271,7 +350,8 @@ class PackagingTests(TempTest):
                 toolchain.apk_idsig(command[-2]).touch()
 
         with (
-            patch.object(packaging, "read_apk_version", return_value=(1, "1.0.0")),
+            patch.object(packaging, "read_apk_version", return_value=(42, "1.0.0")),
+            patch.object(packaging, "read_apk_module_version", return_value=(1042, "1.2.3")),
             patch.object(packaging, "signing_credentials", return_value=(source, "", "", "")),
             patch.object(packaging, "verify_alignment_and_signature"),
             patch.object(verifier, "verify_locales") as verify_locales,
@@ -283,6 +363,7 @@ class PackagingTests(TempTest):
                     archive.writestr("assets/fixture", contents)
                 if contents == b"valid":
                     self.assertEqual(packaging.package_two_in_one(self.root, profile="debug", app_apk=source), output)
+                    self.assertEqual(verifier.audit_zip(output), (1042, "1.2.3", 42))
                     published = output.read_bytes()
                     verify_locales.side_effect = ValueError("missing APK string configurations: zh")
                     with self.assertRaisesRegex(ValueError, "missing APK string configurations: zh"):
@@ -365,7 +446,7 @@ class VerifierTests(TempTest):
         apk = self.root / "TailDroid-1.0.0.apk"
         data = dict.fromkeys(packaging.PAYLOAD_ENTRIES, b"data")
         data.update({
-            "module.prop": packaging.render_module_prop(TEMPLATE, "1.0.0", 1),
+            "module.prop": packaging.render_module_prop(TEMPLATE, "2.0.0", 1042, 42),
             "bin/tailscaled": elf_fixture(interpreter=True), "bin/taildroid-ctl": elf_fixture(),
         })
         data.update(extra or {})
@@ -388,7 +469,9 @@ class VerifierTests(TempTest):
                 verifier.elf_load_alignments(data)
 
     def test_zip_audits_arm64_libraries(self) -> None:
-        self.assertEqual(verifier.audit_zip(self.write_apk({"lib/arm64-v8a/libtest.so": elf_fixture()})), (1, "1.0.0"))
+        self.assertEqual(
+            verifier.audit_zip(self.write_apk({"lib/arm64-v8a/libtest.so": elf_fixture()})), (1042, "2.0.0", 42),
+        )
         for extra, error in (
             ({"lib/x86_64/libhost.so": elf_fixture(machine=62)}, "path or ABI"),
             ({"lib/arm64-v8a/libtest.so": elf_fixture(alignment=4096)}, "PT_LOAD alignment"),
@@ -408,7 +491,7 @@ class VerifierTests(TempTest):
     def test_zip_distinguishes_universal_mach_o_from_java_classes(self) -> None:
         for header in (b"\xca\xfe\xba\xbe\x00\x00\x00\x2d", b"\xca\xfe\xba\xbe\xff\xff\x00\x41"):
             with self.subTest(header=header):
-                self.assertEqual(verifier.audit_zip(self.write_apk({"assets/fixture": header})), (1, "1.0.0"))
+                self.assertEqual(verifier.audit_zip(self.write_apk({"assets/fixture": header})), (1042, "2.0.0", 42))
         for magic, count in (
             (b"\xca\xfe\xba\xbe", b"\x00\x00\x00\x01"),
             (b"\xbe\xba\xfe\xca", b"\x00\x00\x00\x10"),
@@ -427,22 +510,50 @@ class VerifierTests(TempTest):
         with self.assertRaisesRegex(ValueError, "duplicate ZIP entry"):
             verifier.audit_zip(apk)
 
-    def test_sha256_and_version_consistency(self) -> None:
+    def test_module_prop_and_zip_audit_reject_invalid_versions(self) -> None:
+        prop = packaging.render_module_prop(TEMPLATE, "2.0.0", 1042, 42)
+        for field, replacement, error in (
+            (b"appVersionCode=42\n", b"", "appVersionCode"),
+            (b"appVersionCode=42\n", b"appVersionCode=-1\n", "appVersionCode"),
+            (b"appVersionCode=42\n", b"appVersionCode=foo\n", "appVersionCode"),
+            (b"appVersionCode=42\n", b"appVersionCode=42\nappVersionCode=42\n", "duplicate.*appVersionCode"),
+            (b"versionCode=1042\n", b"versionCode=-1\n", "versionCode"),
+            (b"version=2.0.0\n", b"version=\n", "version"),
+        ):
+            with self.subTest(replacement=replacement):
+                invalid = prop.replace(field, replacement)
+                with self.assertRaisesRegex(ValueError, error):
+                    verifier.read_module_version(invalid)
+                with self.assertRaisesRegex(ValueError, error):
+                    verifier.audit_zip(self.write_apk({"module.prop": invalid}))
+
+    def test_verify_compares_module_and_app_versions_independently(self) -> None:
         apk = self.write_apk()
         sidecar = toolchain.apk_sha256(apk)
         sidecar.write_text(f"{toolchain.sha256_digest(apk)}  {apk.name}\n", encoding="ascii")
         with (
-            patch.object(packaging, "read_apk_version", return_value=(1, "1.0.0")) as version,
+            patch.object(packaging, "read_apk_version", return_value=(42, "1.0.0")),
+            patch.object(packaging, "read_apk_module_version", return_value=(1042, "2.0.0")),
             patch.object(packaging, "verify_alignment_and_signature") as tools,
             patch.object(verifier, "verify_locales") as locales,
-            patch("builtins.print"),
+            patch("builtins.print") as report,
         ):
             verifier.verify(self.root, apk)
             tools.assert_called_once_with(self.root, apk)
             locales.assert_called_once_with(self.root, apk)
-            version.return_value = (2, "2.0.0")
-            with self.assertRaisesRegex(ValueError, "differs from APK metadata"):
-                verifier.verify(self.root, apk)
+            report.assert_called_once_with(
+                f"Verified {apk} ({apk.stat().st_size} bytes, app 1.0.0 (42), module 2.0.0 (1042))",
+            )
+            for code, name, app_code, error in (
+                (1043, "2.0.0", 42, "differs from APK manifest metadata"),
+                (1042, "2.1.0", 42, "differs from APK manifest metadata"),
+                (1042, "2.0.0", 43, "appVersionCode 43 differs from APK versionCode 42"),
+            ):
+                with self.subTest(code=code, name=name, app_code=app_code), self.assertRaisesRegex(ValueError, error):
+                    prop = packaging.render_module_prop(TEMPLATE, name, code, app_code)
+                    self.write_apk({"module.prop": prop})
+                    sidecar.write_text(f"{toolchain.sha256_digest(apk)}  {apk.name}\n", encoding="ascii")
+                    verifier.verify(self.root, apk)
         sidecar.write_text(f"{'0' * 64}  {apk.name}\n", encoding="ascii")
         with self.assertRaisesRegex(ValueError, "SHA-256 sidecar does not match"):
             verifier.verify_sha256(apk)
@@ -1336,42 +1447,73 @@ class ServiceTests(TempTest):
 
 
 class CustomizeTests(TempTest):
-    def test_bootmode_aborts_on_package_manager_failure(self) -> None:
-        mod = self.root / "module"
-        (mod / "bin").mkdir(parents=True)
-        ctl = mod / "bin/taildroid-ctl"
+    def setUp(self) -> None:
+        super().setUp()
+        self.mod = self.root / "module"
+        (self.mod / "bin").mkdir(parents=True)
+        ctl = self.mod / "bin/taildroid-ctl"
         ctl.write_text("#!/bin/sh\necho AUTO_START=true\n")
         ctl.chmod(0o755)
-        archive = self.root / "fixture.apk"
-        archive.touch()
-        installer = self.root / "customize.sh"
-        installer.write_text((MODULE / "customize.sh").read_text().replace("/data/adb/taildroid", str(self.root / "data")))
+        self.archive = self.root / "fixture.apk"
+        self.archive.touch()
+        self.installer = self.root / "customize.sh"
+        self.installer.write_text(
+            (MODULE / "customize.sh").read_text().replace("/data/adb/taildroid", str(self.root / "data")),
+        )
+
+    def run_installer(
+        self, *, status: str = "0", output: str = "Success", installed: str = "",
+    ) -> subprocess.CompletedProcess[str]:
         wrapper = """
             ui_print() { printf '%s\\n' "$*"; }
             abort() { printf '%s\\n' "$*" >&2; exit 1; }
             unzip() { :; }
             set_perm_recursive() { :; }
             set_perm() { :; }
-            pidof() { return 1; }
+            pidof() { [ -n "$INSTALLED_VERSION" ]; }
+            dumpsys() {
+                case "$1" in
+                    package) printf '    versionCode=%s minSdk=31\\n' "$INSTALLED_VERSION" ;;
+                    activity) printf '  topResumedActivity=ActivityRecord{1 u0 moe.kmou424.taildroid/.MainActivity}\\n' ;;
+                esac
+            }
             pm() { printf '%s\\n' "$PM_OUTPUT"; return "$PM_STATUS"; }
             . "$1"
         """
+        return subprocess.run(
+            ["sh", "-c", wrapper, "installer", str(self.installer)],
+            env={
+                **os.environ, "MODPATH": str(self.mod), "ZIPFILE": str(self.archive),
+                "BOOTMODE": "true", "PM_STATUS": status, "PM_OUTPUT": output, "INSTALLED_VERSION": installed,
+            },
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def test_bootmode_aborts_on_package_manager_failure(self) -> None:
         for status, output, expected in (("0", "Success", 0), ("0", "Failure", 1), ("1", "Success", 1)):
             with self.subTest(status=status, output=output):
-                result = subprocess.run(
-                    ["sh", "-c", wrapper, "installer", str(installer)],
-                    env={
-                        **os.environ, "MODPATH": str(mod), "ZIPFILE": str(archive),
-                        "BOOTMODE": "true", "PM_STATUS": status, "PM_OUTPUT": output,
-                    },
-                    capture_output=True, text=True, timeout=10,
-                )
+                result = self.run_installer(status=status, output=output)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
                     self.assertIn(f"! Companion app install failed: {output}", result.stderr)
                     self.assertNotIn("TailDroid installed", result.stdout)
                 else:
                     self.assertIn("Companion app installed", result.stdout)
+
+    def test_foreground_app_self_reinstall_uses_app_version_code_with_legacy_fallback(self) -> None:
+        for prop, skips_reinstall in (
+            (b"versionCode=1042\nappVersionCode= 42 \r\nappVersionCode=99\n", True),
+            (b"versionCode= 42 \r\n", True),
+            (b"versionCode=42\nappVersionCode=43\n", False),
+            (b"versionCode=42\nappVersionCode=\n", False),
+            (b"versionCode=1042\n", False),
+        ):
+            with self.subTest(prop=prop):
+                (self.mod / "module.prop").write_bytes(prop)
+                result = self.run_installer(installed="42")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("at version 42; skipping self-reinstall" in result.stdout, skips_reinstall)
+                self.assertEqual("Companion app installed" in result.stdout, not skips_reinstall)
 
 
 class ShellSyntaxTests(unittest.TestCase):

@@ -96,7 +96,7 @@ def elf_load_alignments(data: bytes, *, require_static: bool = False) -> list[in
     return alignments
 
 
-def read_module_version(data: bytes) -> tuple[int, str]:
+def read_module_version(data: bytes) -> tuple[int, str, int]:
     fields: dict[str, str] = {}
     for line in data.decode("utf-8").splitlines():
         key, _, value = line.partition("=")
@@ -104,12 +104,16 @@ def read_module_version(data: bytes) -> tuple[int, str]:
             raise ValueError(f"duplicate module.prop key: {key}")
         fields[key] = value
     code, version = fields.get("versionCode", ""), fields.get("version", "")
-    if fields.get("id") != "taildroid" or not re.fullmatch(r"[0-9]+", code) or not version:
+    if (fields.get("id") != "taildroid" or not re.fullmatch(r"[0-9]+", code)
+            or not toolchain.valid_apk_name_part(version)):
         raise ValueError("module.prop lacks a valid TailDroid id, versionCode, or version")
-    return int(code), version
+    app_code = fields.get("appVersionCode", "")
+    if re.fullmatch(r"[0-9]+", app_code) is None:
+        raise ValueError("module.prop lacks a valid appVersionCode")
+    return int(code), version, int(app_code)
 
 
-def audit_zip(apk: Path) -> tuple[int, str]:
+def audit_zip(apk: Path) -> tuple[int, str, int]:
     """Verify the ZIP inventory and native binaries, then return module version metadata."""
     required = set(packaging.PAYLOAD_ENTRIES)
     with zipfile.ZipFile(apk) as archive:
@@ -175,13 +179,18 @@ def verify(root: Path, apk: Path) -> None:
     if not apk.name.startswith("TailDroid-") or apk.suffix != ".apk":
         raise ValueError(f"Expected a TailDroid-*.apk: {apk.name}")
     verify_sha256(apk)
-    module_version = audit_zip(apk)
-    apk_version = packaging.read_apk_version(root, apk)
-    if module_version != apk_version:
-        raise ValueError(f"module.prop version {module_version!r} differs from APK metadata {apk_version!r}")
+    module_code, module_name, module_app_code = audit_zip(apk)
+    app_code, app_name = packaging.read_apk_version(root, apk)
+    apk_module_version = packaging.read_apk_module_version(root, apk)
+    if (module_code, module_name) != apk_module_version:
+        raise ValueError(
+            f"module.prop version {(module_code, module_name)!r} differs from APK manifest metadata {apk_module_version!r}"
+        )
+    if module_app_code != app_code:
+        raise ValueError(f"module.prop appVersionCode {module_app_code} differs from APK versionCode {app_code}")
     verify_locales(root, apk)
     packaging.verify_alignment_and_signature(root, apk)
-    print(f"Verified {apk} ({apk.stat().st_size} bytes, version {apk_version[1]})")
+    print(f"Verified {apk} ({apk.stat().st_size} bytes, app {app_name} ({app_code}), module {module_name} ({module_code}))")
 
 
 def main() -> int:

@@ -30,7 +30,14 @@ init_runtime || abort "Unable to initialize TailDroid runtime"
 is_companion_self_reinstall() {
   pkg=moe.kmou424.taildroid
   pidof "$pkg" >/dev/null 2>&1 || return 1
-  archive_ver=$(sed -n 's/^versionCode=//p' "$MODPATH/module.prop") || return 1
+  archive_ver=$(sed -n '/^appVersionCode=/p' "$MODPATH/module.prop" |
+    head -n 1 | tr -d '\r\n[:space:]')
+  if [ -n "$archive_ver" ]; then
+    archive_ver=${archive_ver#appVersionCode=}
+  else
+    archive_ver=$(sed -n 's/^versionCode=//p' "$MODPATH/module.prop" |
+      head -n 1 | tr -d '\r\n[:space:]')
+  fi
   [ -n "$archive_ver" ] || return 1
   installed_ver=$(dumpsys package "$pkg" 2>/dev/null |
     sed -n 's/^[[:space:]]*versionCode=\([0-9][0-9]*\).*/\1/p' | head -n 1)
