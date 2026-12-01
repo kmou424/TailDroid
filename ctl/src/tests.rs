@@ -962,6 +962,12 @@ fn log_reader_handles_bounds_missing_files_and_incomplete_final_lines() {
 
 #[test]
 fn control_lock_is_exclusive_and_close_on_exec() {
+    use std::{
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+
     let f = Fixture::new();
     let lock = f.rt.control_lock().unwrap();
     let path = f.rt.run.join("control.lock");
@@ -970,13 +976,33 @@ fn control_lock_is_exclusive_and_close_on_exec() {
         io::ErrorKind::WouldBlock
     );
     let mut child = Command::new("/bin/sh")
-        .args(["-c", "exec sleep 30"])
+        .args(["-c", "echo ready; exec sleep 30"])
+        .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "ready\n");
     drop(lock);
-    let result = sys::lock(&path, true);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let result = loop {
+        match sys::lock(&path, true) {
+            Ok(reacquired) => break Ok(reacquired),
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                // Sibling parallel tests using fork+exec briefly hold duped O_CLOEXEC fds until execve.
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => break Err(error),
+        }
+    };
+    let still_alive = child.try_wait().unwrap().is_none();
     child.kill().unwrap();
     child.wait().unwrap();
+    assert!(still_alive, "child must stay running during reacquire");
     assert!(result.is_ok(), "exec must close inherited lock descriptors");
 }
 
