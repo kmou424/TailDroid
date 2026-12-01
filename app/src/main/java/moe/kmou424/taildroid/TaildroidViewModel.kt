@@ -713,6 +713,18 @@ class TaildroidViewModel(
             .onFailure { messages.trySend(localString(R.string.transfer_failed)) }
     }
 
+    fun sendToPickedPeer(
+        files: List<Uri>,
+        peerId: String,
+    ) {
+        viewModelScope.launch {
+            val target = recover { tailscale.status() }?.taildropTargets?.firstOrNull { it.id == peerId }?.target
+            if (target == null) messages.trySend(localString(R.string.taildrop_target_unavailable)) else send(files, target)
+        }
+    }
+
+    fun locate(file: ReceivedFile) = receivedFiles.locate(file)
+
     fun open(
         file: ReceivedFile,
         share: Boolean,

@@ -1,15 +1,21 @@
 package moe.kmou424.taildroid.transfer
 
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.CommandRunner
 import moe.kmou424.taildroid.core.ShellEscaper
+import moe.kmou424.taildroid.ui.theme.AppLanguage
 import java.io.File
 import java.util.Base64
 import java.util.UUID
@@ -21,6 +27,19 @@ data class ReceivedFile(
 ) {
     val name: String get() = path.substringAfterLast('/')
 }
+
+internal const val SHARED_STORAGE_ROOT = "/storage/emulated/0"
+internal const val SDCARD_ROOT = "/sdcard"
+internal const val EXTERNAL_STORAGE_DOCUMENTS = "com.android.externalstorage.documents"
+
+internal fun String.relativeSharedPath(): String? =
+    when {
+        startsWith("$SDCARD_ROOT/") -> removePrefix("$SDCARD_ROOT/")
+        startsWith("$SHARED_STORAGE_ROOT/") -> removePrefix("$SHARED_STORAGE_ROOT/")
+        else -> null
+    }
+
+internal fun ReceivedFile.parentDocumentId(): String? = path.relativeSharedPath()?.let { "primary:${it.substringBeforeLast('/', "")}" }
 
 class ReceivedFiles(
     private val context: Context,
@@ -76,7 +95,7 @@ class ReceivedFiles(
         share: Boolean,
     ): Intent =
         withContext(Dispatchers.IO) {
-            val relative = file.path.removePrefix("/sdcard/").removePrefix("/storage/emulated/0/")
+            val relative = requireNotNull(file.path.relativeSharedPath())
             val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
             val mediaUri =
                 runCatching {
@@ -129,10 +148,35 @@ class ReceivedFiles(
             if (share) Intent.createChooser(action, null) else action
         }
 
-    private fun sharedDirectory(path: String): String? =
-        File(path.replace(Regex("^/sdcard(?=/|\$)"), "/storage/emulated/0")).canonicalPath.trimEnd('/').takeIf {
-            it.startsWith("/storage/emulated/0/")
+    fun locateIntent(file: ReceivedFile): Intent {
+        val documentId = file.parentDocumentId() ?: return Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+        return Intent(Intent.ACTION_VIEW).setDataAndType(
+            DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_DOCUMENTS, documentId),
+            DocumentsContract.Document.MIME_TYPE_DIR,
+        )
+    }
+
+    fun locate(file: ReceivedFile) {
+        val folder = locateIntent(file)
+        if (launch(folder)) return
+        if (folder.action != DownloadManager.ACTION_VIEW_DOWNLOADS && launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))) return
+        Toast.makeText(AppLanguage.wrap(context), R.string.taildrop_no_file_manager, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun launch(intent: Intent): Boolean =
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
+
+    private fun sharedDirectory(path: String): String? {
+        val relative = path.relativeSharedPath() ?: return null
+        return File(SHARED_STORAGE_ROOT, relative).canonicalPath.takeIf { it.startsWith("$SHARED_STORAGE_ROOT/") }
+    }
 
     private companion object {
         const val EXPORT_TTL = 24 * 60 * 60 * 1000L

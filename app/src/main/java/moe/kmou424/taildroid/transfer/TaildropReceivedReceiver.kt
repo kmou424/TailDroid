@@ -40,6 +40,7 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
     ) {
         if (intent.action != ACTION_TAILDROP_RECEIVED) return
         val path = runCatching { intent.getStringExtra(EXTRA_TAILDROP_PATH) }.getOrNull() ?: return
+        val sender = runCatching { intent.getStringExtra(EXTRA_TAILDROP_SENDER) }.getOrNull()
         val result = goAsync()
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
@@ -54,7 +55,7 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
                     }
                 }
                 TaildropArrivalEvents.notify(file.path)
-                if (app.hasNotificationPermission()) notifyArrival(AppLanguage.wrap(app), file)
+                if (app.hasNotificationPermission()) notifyArrival(AppLanguage.wrap(app), file, sender)
             } catch (_: SecurityException) {
                 // Notification permission or storage access can be revoked during delivery.
             } finally {
@@ -66,10 +67,11 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
     private fun notifyArrival(
         context: Context,
         file: File,
+        sender: String?,
     ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.taildrop_received_channel), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CHANNEL, context.getString(R.string.taildrop_received_channel), NotificationManager.IMPORTANCE_HIGH),
         )
         val intent =
             Intent(context, MainActivity::class.java)
@@ -83,12 +85,12 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
                 intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-        val directory = context.getString(R.string.taildrop_saved_to, file.parent)
+        val directory = context.getString(R.string.taildrop_saved_to, taildropArrivalFolder(file.path))
         val notification =
             Notification
                 .Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_qs_taildroid)
-                .setContentTitle(context.getString(R.string.taildrop_received_title, file.name))
+                .setContentTitle(taildropArrivalTitle(file.name, sender) { id, args -> context.getString(id, *args) })
                 .setContentText(directory)
                 .setStyle(Notification.BigTextStyle().bigText(directory))
                 .setContentIntent(open)
@@ -100,18 +102,37 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
     companion object {
         internal const val ACTION_OPEN_TAILDROP = "moe.kmou424.taildroid.ACTION_OPEN_TAILDROP"
         internal const val EXTRA_TAILDROP_PATH = "path"
+        internal const val EXTRA_TAILDROP_SENDER = "sender"
 
         private const val ACTION_TAILDROP_RECEIVED = "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED"
         private const val CHANNEL = "taildrop_received"
     }
 }
 
+internal fun taildropArrivalTitle(
+    name: String,
+    sender: String?,
+    format: (Int, Array<out String>) -> String,
+): String {
+    val host = sender?.trim()?.takeIf(String::isNotEmpty)
+    return if (host == null) {
+        format(R.string.taildrop_received_title, arrayOf(name))
+    } else {
+        format(R.string.taildrop_received_from_title, arrayOf(host, name))
+    }
+}
+
+internal fun taildropArrivalFolder(path: String): String {
+    val relative = path.relativeSharedPath()?.substringBeforeLast('/', "")
+    return relative?.takeIf(String::isNotEmpty) ?: File(path).parent.orEmpty()
+}
+
 internal fun validateTaildropPath(
     path: String,
-    storageRoot: String = "/storage/emulated/0",
+    storageRoot: String = SHARED_STORAGE_ROOT,
     requireFileExists: Boolean = false,
 ): File? {
-    val normalized = if (path.startsWith("/sdcard/")) "$storageRoot/${path.removePrefix("/sdcard/")}" else path
+    val normalized = if (path.startsWith("$SDCARD_ROOT/")) "$storageRoot/${path.removePrefix("$SDCARD_ROOT/")}" else path
     if (!normalized.startsWith("$storageRoot/")) return null
     val segments = normalized.removePrefix("$storageRoot/").split('/')
     if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
@@ -122,7 +143,12 @@ internal fun validateTaildropPath(
     return try {
         val canonical = file.canonicalFile
         // Android FUSE can hide root-written files until MediaScanner indexes them.
-        canonical.takeIf { it.path.startsWith("$storageRoot/") && it.path == file.absolutePath && (!requireFileExists || it.isFile) }
+        canonical.takeIf {
+            it.path.startsWith("$storageRoot/") &&
+                !it.name.endsWith(".partial") &&
+                !it.name.endsWith(".deleted") &&
+                (!requireFileExists || it.isFile)
+        }
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {

@@ -123,14 +123,14 @@ internal fun TaildroidApp(
     val probingPeers by model.probingPeers.collectAsStateWithLifecycle()
     val livePing by model.livePing.collectAsStateWithLifecycle()
     var chosenFiles by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var directTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var directPeerId by rememberSaveable { mutableStateOf<String?>(null) }
     val pickDocuments =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) {
-                val target = directTarget
-                if (target == null) chosenFiles = uris.map(Uri::toString) else model.send(uris, target)
+                val peerId = directPeerId
+                if (peerId == null) chosenFiles = uris.map(Uri::toString) else model.sendToPickedPeer(uris, peerId)
             }
-            directTarget = null
+            directPeerId = null
         }
     val notificationPermission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -153,7 +153,7 @@ internal fun TaildroidApp(
         onDispose { lifecycle.removeObserver(observer) }
     }
     val pick: (Peer?) -> Unit = { peer ->
-        directTarget = peer?.target
+        directPeerId = peer?.id
         pickDocuments.launch(arrayOf("*/*"))
     }
     val tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit = { tab, active, select, push ->
@@ -206,7 +206,7 @@ internal fun TaildroidApp(
                         state.taildropAutoReceive,
                         state.busy,
                         state.received,
-                        state.peers.filter { it.online && it.target != null },
+                        state.tailscale?.taildropTargets.orEmpty(),
                         chosenFiles.isNotEmpty() && active,
                         settingsEnabled = state.module != null,
                         autoReceiveSupported = state.autoReceiveSupported,
@@ -217,8 +217,9 @@ internal fun TaildroidApp(
                         setFolder = { model.setConfig(ConfigKey.TAILDROP_DIR, it) },
                         pick = { pick(null) },
                         open = model::open,
+                        locate = model::locate,
                         select = { peer ->
-                            peer.target?.let { model.send(chosenFiles.map(Uri::parse), it) }
+                            model.sendToPickedPeer(chosenFiles.map(Uri::parse), peer.id)
                             chosenFiles = emptyList()
                         },
                         dismiss = { chosenFiles = emptyList() },
@@ -248,6 +249,7 @@ internal fun TaildroidApp(
                         busy = state.busy,
                         cachedLatency = peerLatencies[route.value],
                         livePing = livePing,
+                        selfUserId = state.tailscale?.self?.userId ?: 0L,
                     ),
                     PeerDetailActions(
                         back = back,

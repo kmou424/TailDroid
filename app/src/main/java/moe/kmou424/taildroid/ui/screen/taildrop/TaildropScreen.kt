@@ -2,16 +2,19 @@ package moe.kmou424.taildroid.ui.screen.taildrop
 
 import android.text.format.DateFormat
 import android.text.format.Formatter
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.transfer.ReceivedFile
-import moe.kmou424.taildroid.ui.component.EditRequest
-import moe.kmou424.taildroid.ui.text
 import moe.kmou424.taildroid.ui.theme.LocalUiMode
 import moe.kmou424.taildroid.ui.theme.UiMode
 import java.util.Date
@@ -21,17 +24,64 @@ fun TaildropScreen(
     state: TaildropUiState,
     actions: TaildropActions,
 ) {
-    var edit by rememberSaveable { mutableStateOf(false) }
-    val renderState = state.copy(editingFolder = edit)
-    val callbacks = actions.copy(editFolder = { edit = true }, dismissFolder = { edit = false })
+    val context = LocalContext.current
+    var draft by rememberSaveable { mutableStateOf<String?>(null) }
+    val treePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null && draft != null) {
+                val folder = taildropFolderFromTreeUri(uri.toString())
+                if (folder == null) {
+                    Toast.makeText(context, R.string.taildrop_unsupported_folder, Toast.LENGTH_SHORT).show()
+                } else {
+                    draft = folder
+                }
+            }
+        }
+    val editFolder = { draft = state.folder }
+    val folderEdit =
+        draft?.let {
+            TaildropFolderEdit(
+                it,
+                change = { draft = it },
+                pick = { treePicker.launch(null) },
+                save = {
+                    normalizeTaildropFolder(it)?.let { folder ->
+                        actions.setFolder(folder)
+                        draft = null
+                    }
+                },
+                dismiss = { draft = null },
+            )
+        }
     when (LocalUiMode.current) {
-        UiMode.Miuix -> TaildropMiuix(renderState, callbacks)
-        UiMode.Material -> TaildropMaterial(renderState, callbacks)
+        UiMode.Miuix -> TaildropMiuix(state, actions, editFolder, folderEdit)
+        UiMode.Material -> TaildropMaterial(state, actions, editFolder, folderEdit)
     }
 }
 
-internal fun TaildropUiState.folderRequest(actions: TaildropActions) =
-    EditRequest(text(R.string.receive_folder), folder, save = actions.setFolder)
+@Composable
+internal fun TaildropShareOverlay(picker: TaildropTargetPicker) {
+    when (LocalUiMode.current) {
+        UiMode.Miuix -> TaildropShareOverlayMiuix(picker)
+        UiMode.Material -> TaildropTargetSheetMaterial(picker)
+    }
+}
+
+internal val TaildropTargetPicker.title: Int
+    get() = if (sharedFiles == null) R.string.pick_peer else R.string.taildrop_send_to_device
+
+internal val TaildropTargetPicker.emptyTitle: Int
+    get() = if (emptyShare) R.string.taildrop_no_shared_files else R.string.taildrop_no_targets
+
+internal val TaildropTargetPicker.emptyHint: Int
+    get() = if (emptyShare) R.string.share_empty else R.string.taildrop_no_targets_hint
+
+@Composable
+internal fun SharedFilesSummary.badgeText(): String {
+    val label = singleName ?: pluralStringResource(R.plurals.taildrop_shared_files, count, count)
+    val size = totalBytes ?: return label
+    return stringResource(R.string.taildrop_files_with_size, label, Formatter.formatShortFileSize(LocalContext.current, size))
+}
 
 internal val TaildropUiState.sendHint: Int
     get() =

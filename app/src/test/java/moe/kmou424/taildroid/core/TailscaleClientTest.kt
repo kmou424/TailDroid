@@ -78,6 +78,28 @@ class TailscaleClientTest {
         }
 
     @Test
+    fun upOmitsAllOptionsUnlessExplicitFlagsAreRequested() =
+        runBlocking {
+            val commands = mutableListOf<String>()
+            val runner =
+                CommandRunner { command ->
+                    commands += command
+                    CommandResult("", "", 0)
+                }
+            val client = TailscaleClient(CommandRunner { error("Expected cancellable runner") }, runner)
+            client.up()
+            client.up(listOf("--force-reauth"))
+
+            assertEquals(
+                listOf(
+                    ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "up"),
+                    ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "up", "--json", "--timeout=30s", "--force-reauth"),
+                ),
+                commands,
+            )
+        }
+
+    @Test
     fun extractsAuthUrlFromStreamingUpJson() =
         runBlocking {
             val chunks =
@@ -94,7 +116,10 @@ class TailscaleClientTest {
                         command: String,
                         stopOnStdout: (String) -> Boolean,
                     ): CommandResult {
-                        assertEquals(ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "up", "--json", "--timeout=30s"), command)
+                        assertEquals(
+                            ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "up", "--json", "--timeout=30s", "--force-reauth"),
+                            command,
+                        )
                         val out = StringBuilder()
                         for (line in chunks) {
                             if (out.isNotEmpty()) out.append('\n')
@@ -108,7 +133,7 @@ class TailscaleClientTest {
                     }
                 }
             val client = TailscaleClient(CommandRunner { error("Expected streaming runner") }, streaming)
-            val output = client.up()
+            val output = client.up(listOf("--force-reauth"))
             assertTrue(matched)
             assertEquals("https://login.tailscale.com/a/abc123", TailscaleStatusParser.extractAuthUrl(output))
         }

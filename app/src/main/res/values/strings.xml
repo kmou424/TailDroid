@@ -208,7 +208,22 @@
     <string name="receive_folder">Save folder</string>
     <string name="pick_files">Send Files</string>
     <string name="pick_peer">Choose a receiving peer</string>
-    <string name="no_online_peers">No online peers are available.</string>
+    <string name="taildrop_no_targets">No eligible devices</string>
+    <string name="taildrop_no_targets_hint">Connect to your tailnet and check that the receiving device can use Taildrop.</string>
+    <string name="taildrop_target_unavailable">This device can no longer receive the file.</string>
+    <string name="taildrop_send_to_device">Send to Device</string>
+    <string name="taildrop_no_shared_files">No files to send</string>
+    <string name="taildrop_files_with_size">%1$s (%2$s)</string>
+    <plurals name="taildrop_shared_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <string name="taildrop_locate_file">Locate file</string>
+    <string name="taildrop_no_file_manager">No file manager is available.</string>
+    <string name="taildrop_pick_folder">Pick folder</string>
+    <string name="taildrop_reset_folder">Reset default</string>
+    <string name="taildrop_invalid_folder">Enter a subfolder of /sdcard/ or /storage/emulated/0/. Use supported ASCII characters; avoid empty, . or .. segments.</string>
+    <string name="taildrop_unsupported_folder">Choose a subfolder in primary shared storage.</string>
     <string name="received_files">Recently received files</string>
     <string name="no_received_files">No files have been received.</string>
     <string name="empty_received_hint">Incoming files appear here when saved.</string>
@@ -359,9 +374,13 @@
     </plurals>
     <string name="split_tunnel_uid_value">UID %1$d</string>
     <string name="split_tunnel_no_apps">No matching apps</string>
+    <string name="split_tunnel_no_apps_hint">Try another search or include system apps.</string>
     <string name="split_tunnel_apps_unavailable">Could not load installed apps</string>
+    <string name="split_tunnel_apps_loading_hint">The picker is loading installed apps.</string>
+    <string name="split_tunnel_apps_unavailable_hint">Refresh to try again.</string>
     <string name="taildrop_received_channel">Taildrop arrivals</string>
-    <string name="taildrop_received_title">Taildrop received %1$s</string>
+    <string name="taildrop_received_title">Received %1$s</string>
+    <string name="taildrop_received_from_title">Received %2$s from %1$s</string>
     <string name="taildrop_saved_to">Saved to %1$s</string>
     <string name="environment_readiness">Environment Readiness</string>
     <string name="environment_readiness_hint">Check underlying prerequisites for troubleshooting.</string>

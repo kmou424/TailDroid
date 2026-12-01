@@ -142,7 +142,10 @@ fun PeersMaterial(
 }
 
 @Composable
-private fun PeerIconMaterial(peer: Peer) {
+internal fun PeerIconMaterial(
+    peer: Peer,
+    online: Boolean = peer.online,
+) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.size(40.dp).background(colors.primaryContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
         val icon =
@@ -156,7 +159,7 @@ private fun PeerIconMaterial(peer: Peer) {
             Modifier
                 .align(Alignment.BottomEnd)
                 .size(10.dp)
-                .background(if (peer.online) Color(0xFF22A45D) else colors.outline, CircleShape)
+                .background(if (online) Color(0xFF22A45D) else colors.outline, CircleShape)
                 .border(2.dp, colors.surfaceContainer, CircleShape),
         )
     }

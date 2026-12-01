@@ -208,7 +208,21 @@
     <string name="receive_folder">保存位置</string>
     <string name="pick_files">选择文件发送</string>
     <string name="pick_peer">选择接收节点</string>
-    <string name="no_online_peers">没有可用的在线节点。</string>
+    <string name="taildrop_no_targets">没有可接收的设备</string>
+    <string name="taildrop_no_targets_hint">请连接到 Tailnet，并检查接收设备是否可以使用 Taildrop。</string>
+    <string name="taildrop_target_unavailable">此设备已无法接收文件。</string>
+    <string name="taildrop_send_to_device">发送到设备</string>
+    <string name="taildrop_no_shared_files">没有要发送的文件</string>
+    <string name="taildrop_files_with_size">%1$s（%2$s）</string>
+    <plurals name="taildrop_shared_files">
+        <item quantity="other">%d 个文件</item>
+    </plurals>
+    <string name="taildrop_locate_file">定位文件</string>
+    <string name="taildrop_no_file_manager">没有可用的文件管理器。</string>
+    <string name="taildrop_pick_folder">选择文件夹</string>
+    <string name="taildrop_reset_folder">恢复默认</string>
+    <string name="taildrop_invalid_folder">请输入 /sdcard/ 或 /storage/emulated/0/ 下的子文件夹路径。请使用支持的 ASCII 字符，不要包含空段、. 或 ..。</string>
+    <string name="taildrop_unsupported_folder">请选择主共享存储中的子文件夹。</string>
     <string name="received_files">最近收到的文件</string>
     <string name="no_received_files">暂无接收文件。</string>
     <string name="empty_received_hint">保存到本机的接收文件会显示在这里。</string>
@@ -359,10 +373,14 @@
     </plurals>
     <string name="split_tunnel_uid_value">UID %1$d</string>
     <string name="split_tunnel_no_apps">没有匹配的应用</string>
+    <string name="split_tunnel_no_apps_hint">请尝试其他搜索词，或显示系统应用。</string>
     <string name="split_tunnel_apps_unavailable">无法加载已安装的应用</string>
+    <string name="split_tunnel_apps_loading_hint">正在加载已安装的应用。</string>
+    <string name="split_tunnel_apps_unavailable_hint">请刷新后重试。</string>
     <string name="taildrop_received_channel">Taildrop 文件接收</string>
-    <string name="taildrop_received_title">Taildrop 已收到 %1$s</string>
-    <string name="taildrop_saved_to">已保存到 %1$s</string>
+    <string name="taildrop_received_title">收到文件 %1$s</string>
+    <string name="taildrop_received_from_title">收到来自 %1$s 的文件 %2$s</string>
+    <string name="taildrop_saved_to">已保存至 %1$s</string>
     <string name="environment_readiness">运行环境检查</string>
     <string name="environment_readiness_hint">按需查看底层依赖状态以进行排障。</string>
     <string name="environment_ready">%1$d / %2$d 项检查通过</string>

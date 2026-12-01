@@ -103,7 +103,9 @@ internal fun SplitTunnelMiuix(
         }
         if (state.showPicker) {
             if (state.visibleApps.isEmpty()) {
-                item { Text(stringResource(state.emptyPickerMessage()), Modifier.padding(horizontal = 8.dp)) }
+                item {
+                    MiuixEmptyState(MiuixTaildroidIcons.Disabled, state.emptyPickerMessage(), state.emptyPickerHint(), helperMaxLines = 2)
+                }
             }
             itemsIndexed(state.visibleApps, key = { _, app -> app.storageKey }) { index, app ->
                 val top = if (index == 0) 18.dp else 0.dp

@@ -1,15 +1,68 @@
 package moe.kmou424.taildroid.transfer
 
+import moe.kmou424.taildroid.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.w3c.dom.Element
 import java.io.File
 import java.nio.file.Files
+import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
 
 class TaildropReceivedReceiverTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun formatsSenderFallbackAndRelativeFolderInBothLanguages() {
+        val path = "/sdcard/Download/Taildrop/report.pdf"
+        val storagePath = "/storage/emulated/0/Download/Taildrop/report.pdf"
+        val folder = taildropArrivalFolder(path)
+        assertEquals("Download/Taildrop", folder)
+        assertEquals(folder, taildropArrivalFolder(storagePath))
+
+        for (locale in listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
+            val english = locale == Locale.ENGLISH
+            val strings = strings(if (english) "values" else "values-zh")
+
+            fun title(sender: String?) =
+                taildropArrivalTitle("report.pdf", sender) { id, args ->
+                    val name =
+                        when (id) {
+                            R.string.taildrop_received_title -> "taildrop_received_title"
+                            R.string.taildrop_received_from_title -> "taildrop_received_from_title"
+                            else -> error("Unexpected notification title resource: $id")
+                        }
+                    String.format(locale, strings.getValue(name), *args)
+                }
+
+            assertEquals(if (english) "Received report.pdf from kotone" else "收到来自 kotone 的文件 report.pdf", title("  kotone "))
+            for (sender in listOf(null, "", " \t ")) {
+                assertEquals(if (english) "Received report.pdf" else "收到文件 report.pdf", title(sender))
+            }
+            assertEquals(
+                if (english) "Saved to Download/Taildrop" else "已保存至 Download/Taildrop",
+                String.format(locale, strings.getValue("taildrop_saved_to"), folder),
+            )
+        }
+    }
+
+    private fun strings(directory: String): Map<String, String> {
+        val path = "src/main/res/$directory/strings.xml"
+        val file = listOf(File(path), File("app/$path")).first(File::isFile)
+        val elements =
+            DocumentBuilderFactory
+                .newInstance()
+                .newDocumentBuilder()
+                .parse(file)
+                .getElementsByTagName("string")
+        return (0 until elements.length).associate { index ->
+            val element = elements.item(index) as Element
+            element.getAttribute("name") to element.textContent
+        }
+    }
 
     @Test
     fun acceptsOrdinaryFileAndNormalizesSdcardAlias() {
@@ -51,7 +104,7 @@ class TaildropReceivedReceiverTest {
     }
 
     @Test
-    fun rejectsSymlinksTraversalAndPathsOutsideSharedStorage() {
+    fun allowsInternalSymlinksButRejectsTraversalAndEscapes() {
         val storage = temporary.newFolder("storage").canonicalFile
         val subdirectory = File(storage, "subdirectory").apply { mkdir() }
         val file = File(subdirectory, "received.txt").apply { writeText("received") }
@@ -60,11 +113,13 @@ class TaildropReceivedReceiverTest {
         val directLink = Files.createSymbolicLink(File(storage, "link.txt").toPath(), file.toPath())
         val insideLink = Files.createSymbolicLink(File(storage, "inside").toPath(), subdirectory.toPath())
         val outsideLink = Files.createSymbolicLink(File(storage, "outside").toPath(), outside.toPath())
+        assertEquals(file, validateTaildropPath(directLink.toString(), storage.path))
+        assertEquals(file, validateTaildropPath("$insideLink/${file.name}", storage.path))
+        assertEquals(file, validateTaildropPath("/sdcard/inside/${file.name}", storage.path))
         val rejected =
             listOf(
-                directLink.toString(),
-                "$insideLink/${file.name}",
                 "$outsideLink/${file.name}",
+                "$outsideLink/unindexed.txt",
                 "${subdirectory.path}/../subdirectory/${file.name}",
                 "${subdirectory.path}/./${file.name}",
                 "${subdirectory.path}//${file.name}",

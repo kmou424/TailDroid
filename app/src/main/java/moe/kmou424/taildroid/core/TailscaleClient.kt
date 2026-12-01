@@ -21,6 +21,12 @@ data class TailscaleStatus(
     @SerialName("HaveNodeKey") val haveNodeKey: Boolean = false,
 ) {
     val peers: Collection<Peer> get() = peerMap?.values.orEmpty()
+
+    internal val taildropTargets: List<Peer>
+        get() =
+            peers.filter { it.canReceiveTaildrop(self?.userId ?: 0L) }.sortedWith(
+                compareByDescending<Peer> { it.taildropOnlineEligible }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+            )
 }
 
 @Serializable
@@ -39,10 +45,31 @@ data class Peer(
     @SerialName("ExitNodeOption") val exitNodeOption: Boolean = false,
     @SerialName("PrimaryRoutes") val primaryRoutes: List<String>? = null,
     @SerialName("LastSeen") val lastSeen: String? = null,
+    @SerialName("TaildropTarget") val taildropTarget: Int = 0,
+    @SerialName("UserID") val userId: Long = 0,
+    @SerialName("PeerAPIURL") val peerApiUrls: List<String>? = null,
 ) {
     val name: String get() = hostName.ifBlank { dnsName.trimEnd('.').ifBlank { id } }
     val target: String? get() = ips?.firstOrNull()?.takeIf(String::isNotBlank)
 }
+
+private const val TAILDROP_TARGET_AVAILABLE = 1
+private const val TAILDROP_TARGET_OFFLINE = 5
+
+internal val Peer.taildropOnlineEligible: Boolean
+    get() = taildropTarget == TAILDROP_TARGET_AVAILABLE
+
+internal fun Peer.canReceiveTaildrop(selfUserId: Long): Boolean =
+    target != null &&
+        (
+            taildropOnlineEligible ||
+                // The daemon reports Offline before checking ownership, OS, or PeerAPI.
+                taildropTarget == TAILDROP_TARGET_OFFLINE &&
+                selfUserId != 0L &&
+                userId == selfUserId &&
+                !os.equals("tvOS", ignoreCase = true) &&
+                !peerApiUrls.isNullOrEmpty()
+        )
 
 @Serializable
 data class Tailnet(
@@ -237,7 +264,8 @@ class TailscaleClient(
 ) {
     suspend fun status(): TailscaleStatus = TailscaleStatusParser.status(command("status", "--json"))
 
-    suspend fun up(flags: List<String> = emptyList()): String = interactiveCommand("up", "--json", "--timeout=30s", *flags.toTypedArray())
+    suspend fun up(flags: List<String> = emptyList()): String =
+        if (flags.isEmpty()) interactiveCommand("up") else interactiveCommand("up", "--json", "--timeout=30s", *flags.toTypedArray())
 
     // Only a bare up prints the approval URL for a machine already awaiting approval.
     suspend fun upForApproval(): String = interactiveCommand("up", timeoutMs = 20_000)

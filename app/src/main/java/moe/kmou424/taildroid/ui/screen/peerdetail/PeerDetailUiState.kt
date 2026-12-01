@@ -4,6 +4,7 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.CachedLatency
 import moe.kmou424.taildroid.core.LivePingSession
 import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.canReceiveTaildrop
 import moe.kmou424.taildroid.ui.formatLatencyMs
 
 internal enum class PeerActionKind { Ping, ExitNode, Taildrop }
@@ -21,6 +22,7 @@ data class PeerDetailUiState(
     val busy: Boolean,
     val cachedLatency: CachedLatency?,
     val livePing: LivePingSession?,
+    val selfUserId: Long = 0,
 ) {
     internal val latestLatency = cachedLatency?.takeIf { it.targetIp == peer?.target }
     internal val formattedLatency get() = latestLatency?.ms?.let(::formatLatencyMs)
@@ -39,7 +41,7 @@ data class PeerDetailUiState(
                 )
             }
             add(
-                PeerQuickAction(PeerActionKind.Taildrop, R.string.send_via_taildrop, selected.online && selected.target != null) {
+                PeerQuickAction(PeerActionKind.Taildrop, R.string.send_via_taildrop, selected.canReceiveTaildrop(selfUserId)) {
                     actions.send(selected)
                 },
             )

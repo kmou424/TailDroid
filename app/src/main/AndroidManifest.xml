@@ -32,7 +32,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-        <activity android:name=".transfer.ShareToTaildropActivity" android:exported="true">
+        <activity
+            android:name=".transfer.ShareToTaildropActivity"
+            android:exported="true"
+            android:theme="@style/Theme.TailDroid.ShareOverlay">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

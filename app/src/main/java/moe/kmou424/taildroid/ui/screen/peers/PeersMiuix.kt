@@ -169,7 +169,10 @@ private fun PeerRowMiuix(
 }
 
 @Composable
-private fun PeerIconMiuix(peer: Peer) {
+internal fun PeerIconMiuix(
+    peer: Peer,
+    online: Boolean = peer.online,
+) {
     val colors = MiuixTheme.colorScheme
     Box(Modifier.size(40.dp).background(colors.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
         val icon =
@@ -183,7 +186,7 @@ private fun PeerIconMiuix(peer: Peer) {
             Modifier
                 .align(Alignment.BottomEnd)
                 .size(10.dp)
-                .background(if (peer.online) Color(0xFF22A45D) else colors.onSurfaceVariantSummary, CircleShape)
+                .background(if (online) Color(0xFF22A45D) else colors.onSurfaceVariantSummary, CircleShape)
                 .border(2.dp, colors.surfaceContainer, CircleShape),
         )
     }

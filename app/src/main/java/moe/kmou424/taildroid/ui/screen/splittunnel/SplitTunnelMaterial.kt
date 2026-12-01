@@ -102,7 +102,9 @@ internal fun SplitTunnelMaterial(
         if (state.showPicker) {
             val apps = state.visibleApps
             if (apps.isEmpty()) {
-                item { Text(stringResource(state.emptyPickerMessage()), Modifier.padding(horizontal = 8.dp)) }
+                item {
+                    MaterialEmptyState(Icons.Rounded.Info, state.emptyPickerMessage(), state.emptyPickerHint(), helperMaxLines = 2)
+                }
             }
             segmentedList(apps.size, key = { apps[it].storageKey }) { index ->
                 val app = apps[index]

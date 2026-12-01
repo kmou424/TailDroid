@@ -274,3 +274,10 @@ internal fun SplitTunnelUiState.emptyPickerMessage() =
     } else {
         R.string.split_tunnel_no_apps
     }
+
+internal fun SplitTunnelUiState.emptyPickerHint() =
+    when {
+        runtime.installedApps != null -> R.string.split_tunnel_no_apps_hint
+        refreshing -> R.string.split_tunnel_apps_loading_hint
+        else -> R.string.split_tunnel_apps_unavailable_hint
+    }

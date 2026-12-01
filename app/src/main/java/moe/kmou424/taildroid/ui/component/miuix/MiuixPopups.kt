@@ -47,7 +47,7 @@ fun MiuixDialogAction(
 
 @Composable
 fun MiuixSheet(
-    title: String,
+    title: String?,
     dismiss: () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -57,7 +57,7 @@ fun MiuixSheet(
             show = true,
             backdrop = LocalPageBackdrop.current,
             title = title,
-            progressiveBlur = true,
+            progressiveBlur = title != null,
             content = content,
         )
     } else {
