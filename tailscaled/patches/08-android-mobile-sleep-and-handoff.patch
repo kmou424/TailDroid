@@ -1,0 +1,2639 @@
+# Drive Android sleep and handoff recovery from link and policy events.
+
+diff --git a/cmd/tailscaled/resolver_android.go b/cmd/tailscaled/resolver_android.go
+index 9684425..a2c8604 100644
+--- a/cmd/tailscaled/resolver_android.go
++++ b/cmd/tailscaled/resolver_android.go
+@@ -40,7 +40,7 @@ func configureAndroidResolver() {
+ 		switch network {
+ 		case "udp", "udp4", "udp6", "tcp", "tcp4", "tcp6":
+ 			if address == "127.0.0.1:53" || address == "[::1]:53" {
+-				ns := dns.AndroidNameservers()
++				ns := dns.AndroidNameservers(ctx)
+ 				servers := make([]netip.AddrPort, 0, len(ns))
+ 				for _, addr := range ns {
+ 					servers = append(servers, netip.AddrPortFrom(addr, 53))
+@@ -52,7 +52,7 @@ func configureAndroidResolver() {
+ 					return newAndroidDNSConn(ctx, bypassDialer.DialContext, servers,
+ 						dns.MarkAndroidNameserverUnhealthy, dns.MarkAndroidNameserverHealthy), nil
+ 				}
+-			} else if len(dns.AndroidNameservers()) > 0 {
++			} else if len(dns.AndroidNameservers(ctx)) > 0 {
+ 				return bypassDialer.DialContext(ctx, network, address)
+ 			}
+ 		}
+diff --git a/feature/portlist/portlist.go b/feature/portlist/portlist.go
+index c6e815e..323e8b6 100644
+--- a/feature/portlist/portlist.go
++++ b/feature/portlist/portlist.go
+@@ -8,6 +8,7 @@
+ import (
+ 	"context"
+ 	"sync/atomic"
++	"time"
+ 
+ 	"tailscale.com/envknob"
+ 	"tailscale.com/feature"
+@@ -17,6 +18,7 @@
+ 	"tailscale.com/ipn/policy"
+ 	"tailscale.com/portlist"
+ 	"tailscale.com/tailcfg"
++	"tailscale.com/tstime"
+ 	"tailscale.com/types/logger"
+ 	"tailscale.com/util/eventbus"
+ 	"tailscale.com/version"
+@@ -37,7 +39,7 @@ func newExtension(logf logger.Logf, sb ipnext.SafeBackend) (ipnext.Extension, er
+ 		logf:       logger.WithPrefix(logf, "portlist: "),
+ 		pub:        eventbus.Publish[ipnlocal.PortlistServices](busClient),
+ 		pollerDone: make(chan struct{}),
+-		wakePoller: make(chan struct{}),
++		wakePoller: make(chan struct{}, 1),
+ 	}
+ 	e.ctx, e.ctxCancel = context.WithCancel(context.Background())
+ 	return e, nil
+@@ -48,7 +50,7 @@ type Extension struct {
+ 	ctx        context.Context
+ 	ctxCancel  context.CancelFunc
+ 	pollerDone chan struct{} // close-only chan when poller goroutine exits
+-	wakePoller chan struct{} // best effort chan to wake poller from sleep
++	wakePoller chan struct{} // coalesces service policy transitions
+ 	busClient  *eventbus.Client
+ 	pub        *eventbus.Publisher[ipnlocal.PortlistServices]
+ 	logf       logger.Logf
+@@ -75,7 +77,7 @@ func (e *Extension) Init(h ipnext.Host) error {
+ 	e.host = h
+ 	h.Hooks().ShouldUploadServices.Set(e.shouldUploadServicesAtomic.Load)
+ 	h.Hooks().ProfileStateChange.Add(e.onChangeProfile)
+-	h.Hooks().OnSelfChange.Add(e.onSelfChange)
++	h.Hooks().OnCollectServicesChange.Add(e.updateShouldUploadServices)
+ 
+ 	// TODO(nickkhyl): remove this after the profileManager refactoring.
+ 	// See tailscale/tailscale#15974.
+@@ -87,21 +89,14 @@ func (e *Extension) Init(h ipnext.Host) error {
+ 	return nil
+ }
+ 
+-func (e *Extension) onSelfChange(tailcfg.NodeView) {
+-	e.updateShouldUploadServices()
+-}
+-
+ func (e *Extension) onChangeProfile(_ ipn.LoginProfileView, prefs ipn.PrefsView, sameNode bool) {
+ 	e.shieldsUp.Store(prefs.ShieldsUp())
+-	e.updateShouldUploadServices()
++	e.updateShouldUploadServices(e.host.NodeBackend().CollectServices())
+ }
+ 
+-func (e *Extension) updateShouldUploadServices() {
+-	v := !e.shieldsUp.Load() && e.host.NodeBackend().CollectServices()
+-	if e.shouldUploadServicesAtomic.CompareAndSwap(!v, v) && v {
+-		// Upon transition from false to true (enabling service reporting), try
+-		// to wake the poller to do an immediate poll if it's sleeping.
+-		// It's not a big deal if we miss waking it. It'll get to it soon enough.
++func (e *Extension) updateShouldUploadServices(collect bool) {
++	v := !e.shieldsUp.Load() && collect
++	if e.shouldUploadServicesAtomic.Swap(v) != v {
+ 		select {
+ 		case e.wakePoller <- struct{}{}:
+ 		default:
+@@ -117,33 +112,8 @@ func (e *Extension) runPollLoop() {
+ 	var poller portlist.Poller
+ 	defer poller.Close()
+ 
+-	ticker, tickerChannel := e.sb.Clock().NewTicker(portlist.PollInterval())
+-	defer ticker.Stop()
+-	for {
+-		select {
+-		case <-tickerChannel:
+-		case <-e.wakePoller:
+-		case <-e.ctx.Done():
+-			return
+-		}
+-
+-		// Before we do potentially expensive work below (polling what might be
+-		// a ton of ports), double check that we actually need to do it.
+-		// TODO(bradfitz): the onSelfChange, and onChangeProfile hooks above are
+-		// not enough, because CollectServices is a NetMap-level thing and not a
+-		// change to the local self node. We should add an eventbus topic for
+-		// when CollectServices changes probably, or move the CollectServices
+-		// thing into a local node self cap (at least logically, if not on the
+-		// wire) so then the onSelfChange hook would cover it. In the meantime,
+-		// we'll just end up doing some extra checks every PollInterval, which
+-		// is not the end of the world, and fixes the problem of picking up
+-		// changes to CollectServices that come down in the netmap.
+-		e.updateShouldUploadServices()
+-
+-		if !e.shouldUploadServicesAtomic.Load() {
+-			continue
+-		}
+-
++	var services []tailcfg.Service
++	e.pollWhileEnabled(e.sb.Clock(), func(enabledNow bool) bool {
+ 		ports, changed, err := poller.Poll()
+ 		if err != nil {
+ 			e.logf("Poll: %v", err)
+@@ -154,22 +124,59 @@ func (e *Extension) runPollLoop() {
+ 			// for permanent vs temporary errors and keep looping with a backoff
+ 			// for temporary errors? But for now we just give up, like we always
+ 			// have.
++			return false
++		}
++		if !changed && !enabledNow {
++			return true
++		}
++		if changed {
++			services = []tailcfg.Service{}
++			for _, p := range ports {
++				s := tailcfg.Service{
++					Proto:       tailcfg.ServiceProto(p.Proto),
++					Port:        p.Port,
++					Description: p.Process,
++				}
++				if policy.IsInterestingService(s, version.OS()) {
++					services = append(services, s)
++				}
++			}
++		}
++		e.pub.Publish(ipnlocal.PortlistServices(services))
++		return true
++	})
++}
++
++func (e *Extension) pollWhileEnabled(clock tstime.Clock, poll func(enabledNow bool) bool) {
++	var ticker tstime.TickerController
++	var ticks <-chan time.Time
++	stopTicker := func() {
++		if ticker != nil {
++			ticker.Stop()
++			ticker, ticks = nil, nil
++		}
++	}
++	defer stopTicker()
++	for {
++		if !e.shouldUploadServicesAtomic.Load() {
++			stopTicker()
++		}
++		enabledNow := false
++		select {
++		case <-ticks:
++		case <-e.wakePoller:
++			enabledNow = true
++		case <-e.ctx.Done():
+ 			return
+ 		}
+-		if !changed {
++		if !e.shouldUploadServicesAtomic.Load() {
+ 			continue
+ 		}
+-		sl := []tailcfg.Service{}
+-		for _, p := range ports {
+-			s := tailcfg.Service{
+-				Proto:       tailcfg.ServiceProto(p.Proto),
+-				Port:        p.Port,
+-				Description: p.Process,
+-			}
+-			if policy.IsInterestingService(s, version.OS()) {
+-				sl = append(sl, s)
+-			}
++		if ticker == nil {
++			ticker, ticks = clock.NewTicker(portlist.PollInterval())
++		}
++		if !poll(enabledNow) {
++			return
+ 		}
+-		e.pub.Publish(ipnlocal.PortlistServices(sl))
+ 	}
+ }
+diff --git a/feature/portlist/portlist_test.go b/feature/portlist/portlist_test.go
+new file mode 100644
+index 0000000..e4a92f1
+--- /dev/null
++++ b/feature/portlist/portlist_test.go
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package portlist
++
++import (
++	"context"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"tailscale.com/portlist"
++	"tailscale.com/tstime"
++)
++
++type trackingClock struct {
++	tstime.StdClock
++	active int
++}
++
++type trackingTicker struct {
++	tstime.TickerController
++	clock *trackingClock
++}
++
++func (c *trackingClock) NewTicker(d time.Duration) (tstime.TickerController, <-chan time.Time) {
++	c.active++
++	timer, ticks := c.StdClock.NewTicker(d)
++	return trackingTicker{timer, c}, ticks
++}
++
++func (t trackingTicker) Stop() {
++	t.clock.active--
++	t.TickerController.Stop()
++}
++
++func TestPollerTracksServicePolicy(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		ctx, stop := context.WithCancel(t.Context())
++		defer stop()
++		e := &Extension{ctx: ctx, wakePoller: make(chan struct{}, 1)}
++		var clock trackingClock
++		var polls int
++		go e.pollWhileEnabled(&clock, func(bool) bool { polls++; return true })
++		check := func(wantActive, wantPolls int) {
++			t.Helper()
++			synctest.Wait()
++			if clock.active != wantActive || polls != wantPolls {
++				t.Fatalf("active tickers=%d polls=%d, want %d/%d", clock.active, polls, wantActive, wantPolls)
++			}
++		}
++		time.Sleep(3 * portlist.PollInterval())
++		check(0, 0)
++		e.updateShouldUploadServices(true)
++		check(1, 1)
++		time.Sleep(portlist.PollInterval())
++		check(1, 2)
++		e.shieldsUp.Store(true)
++		e.updateShouldUploadServices(true)
++		check(0, 2)
++		time.Sleep(3 * portlist.PollInterval())
++		check(0, 2)
++		e.shieldsUp.Store(false)
++		e.updateShouldUploadServices(true)
++		check(1, 3)
++		e.updateShouldUploadServices(false)
++		check(0, 3)
++	})
++}
+diff --git a/feature/taildroid/ext.go b/feature/taildroid/ext.go
+index 13bf4d9..9119bd8 100644
+--- a/feature/taildroid/ext.go
++++ b/feature/taildroid/ext.go
+@@ -4,18 +4,15 @@
+ package taildroid
+ 
+ import (
+-	"errors"
+ 	"os"
+ 	"path/filepath"
+ 	"runtime"
+-	"sync"
+ 
+ 	"tailscale.com/feature/taildrop"
+ 	"tailscale.com/ipn"
+ 	"tailscale.com/ipn/ipnext"
+ 	"tailscale.com/ipn/localapi"
+ 	"tailscale.com/net/dns"
+-	"tailscale.com/net/netmon"
+ 	"tailscale.com/syncs"
+ 	"tailscale.com/tailcfg"
+ 	"tailscale.com/types/logger"
+@@ -33,9 +30,7 @@ type extension struct {
+ 	logf       logger.Logf
+ 	moduleProp moduleProp
+ 	notify     *arrivalNotifier
+-	netMon     *netmon.Monitor
+ 	dnsMgr     *dns.Manager
+-	stopDNS    func()
+ 	dnsListen  syncs.AtomicValue[string]
+ 	dnsProxy   *dnsProxy
+ }
+@@ -53,7 +48,6 @@ func newExtension(logf logger.Logf, b ipnext.SafeBackend) (ipnext.Extension, err
+ 	}
+ 	if runtime.GOOS == "android" {
+ 		sys := b.Sys()
+-		e.netMon, _ = sys.NetMon.GetOK()
+ 		e.dnsMgr, _ = sys.DNSManager.GetOK()
+ 	}
+ 	return e, nil
+@@ -67,13 +61,6 @@ func (e *extension) Init(h ipnext.Host) error {
+ 	if td, ok := h.Extensions().FindExtensionByName("taildrop").(*taildrop.Extension); ok {
+ 		td.SetDirectFileReceivedHook(e.notifyFileReceived)
+ 	}
+-	if e.netMon != nil {
+-		var recompile func() error
+-		if e.dnsMgr != nil {
+-			recompile = e.dnsMgr.RecompileDNSConfig
+-		}
+-		e.startDNSNetworkChanges(e.netMon.RegisterChangeCallback, dns.FlushAndroidDNSOnNetworkChange, recompile)
+-	}
+ 	if addr := os.Getenv("TAILDROID_DNS_LISTEN"); addr != "" && e.dnsMgr != nil {
+ 		ap, err := parseLoopbackListenAddr(addr)
+ 		if err != nil {
+@@ -106,66 +93,9 @@ func (e *extension) Shutdown() error {
+ 		e.dnsProxy.close()
+ 		e.dnsListen.Store("")
+ 	}
+-	if e.stopDNS != nil {
+-		e.stopDNS()
+-	}
+ 	return e.moduleProp.stateChanged(ipn.Stopped)
+ }
+ 
+ func (e *extension) notifyFileReceived(finalPath, sender string) {
+ 	e.notify.enqueue(finalPath, sender)
+ }
+-
+-func (e *extension) startDNSNetworkChanges(register func(netmon.ChangeFunc) func(), flush func(*netmon.ChangeDelta) bool, recompile func() error) {
+-	stop := make(chan struct{})
+-	var pending, done chan struct{}
+-	if recompile != nil {
+-		pending = make(chan struct{}, 1)
+-		done = make(chan struct{})
+-		go func() {
+-			defer close(done)
+-			for {
+-				select {
+-				case <-stop:
+-					return
+-				case <-pending:
+-				}
+-				select {
+-				case <-stop:
+-					return
+-				default:
+-				}
+-				if err := recompile(); err != nil && !errors.Is(err, dns.ErrNoDNSConfig) {
+-					e.logf("recompiling DNS config: %v", err)
+-				}
+-			}
+-		}()
+-	}
+-
+-	// Unregistering does not wait for callbacks that netmon already launched.
+-	var callbackMu sync.Mutex
+-	unregister := register(func(delta *netmon.ChangeDelta) {
+-		callbackMu.Lock()
+-		defer callbackMu.Unlock()
+-		select {
+-		case <-stop:
+-			return
+-		default:
+-		}
+-		if flush(delta) {
+-			select {
+-			case pending <- struct{}{}:
+-			default:
+-			}
+-		}
+-	})
+-	e.stopDNS = sync.OnceFunc(func() {
+-		unregister()
+-		callbackMu.Lock()
+-		close(stop)
+-		callbackMu.Unlock()
+-		if done != nil {
+-			<-done
+-		}
+-	})
+-}
+diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
+index d06ae61..3abe74a 100644
+--- a/feature/taildroid/ext_test.go
++++ b/feature/taildroid/ext_test.go
+@@ -18,7 +18,6 @@
+ 	"sync"
+ 	"sync/atomic"
+ 	"testing"
+-	"testing/synctest"
+ 	"time"
+ 
+ 	"github.com/stretchr/testify/assert"
+@@ -29,8 +28,6 @@
+ 	"tailscale.com/ipn/ipnlocal"
+ 	"tailscale.com/ipn/localapi"
+ 	"tailscale.com/ipn/store/mem"
+-	"tailscale.com/net/dns"
+-	"tailscale.com/net/netmon"
+ 	"tailscale.com/net/netns"
+ 	"tailscale.com/tailcfg"
+ 	"tailscale.com/tsd"
+@@ -289,81 +286,6 @@ func TestModuleProp(t *testing.T) {
+ 	assert.Len(t, entries, 1)
+ }
+ 
+-func TestDNSNetworkChanges(t *testing.T) {
+-	synctest.Test(t, func(t *testing.T) {
+-		const burst = 8
+-		var callback netmon.ChangeFunc
+-		var flushes atomic.Int32
+-		started := make(chan int32, burst+3)
+-		resume := make(chan struct{})
+-		unregistered := make(chan struct{})
+-		e := &extension{
+-			logf:       t.Errorf,
+-			moduleProp: moduleProp{path: filepath.Join(t.TempDir(), "module.prop")},
+-		}
+-		e.startDNSNetworkChanges(func(cb netmon.ChangeFunc) func() {
+-			callback = cb
+-			return func() { close(unregistered) }
+-		}, func(delta *netmon.ChangeDelta) bool {
+-			if !delta.InterfaceIPsChanged {
+-				return false
+-			}
+-			flushes.Add(1)
+-			return true
+-		}, func() error {
+-			started <- flushes.Load()
+-			<-resume
+-			return dns.ErrNoDNSConfig
+-		})
+-		defer func() {
+-			close(resume)
+-			assert.NoError(t, e.Shutdown())
+-		}()
+-
+-		callback(&netmon.ChangeDelta{})
+-		synctest.Wait()
+-		require.Empty(t, started, "an unflushed change must not trigger recompilation")
+-
+-		major := &netmon.ChangeDelta{InterfaceIPsChanged: true}
+-		callback(major)
+-		synctest.Wait()
+-		require.Len(t, started, 1)
+-		assert.EqualValues(t, 1, <-started, "flush must complete before recompiling")
+-
+-		var callbacks sync.WaitGroup
+-		for range burst {
+-			callbacks.Go(func() { callback(major) })
+-		}
+-		callbacks.Wait()
+-		assert.EqualValues(t, burst+1, flushes.Load())
+-		require.Empty(t, started, "the first recompile is still running")
+-
+-		resume <- struct{}{}
+-		synctest.Wait()
+-		require.Len(t, started, 1)
+-		assert.EqualValues(t, burst+1, <-started, "the follow-up sees the flushed state")
+-		resume <- struct{}{}
+-		synctest.Wait()
+-		require.Empty(t, started, "the burst must schedule only one follow-up")
+-
+-		callback(major)
+-		synctest.Wait()
+-		require.Len(t, started, 1)
+-		<-started
+-		callback(major) // Pending work should be discarded during shutdown.
+-		stopped := make(chan error, 1)
+-		go func() { stopped <- e.Shutdown() }()
+-		<-unregistered
+-		synctest.Wait()
+-		require.Empty(t, stopped, "shutdown must wait for the active recompile")
+-		callback(major) // A callback already dispatched by netmon.
+-		assert.EqualValues(t, burst+3, flushes.Load())
+-		resume <- struct{}{}
+-		require.NoError(t, <-stopped)
+-		require.Empty(t, started, "pending recompiles must not run after shutdown")
+-	})
+-}
+-
+ func TestStatusTag(t *testing.T) {
+ 	for state, want := range map[ipn.State]string{
+ 		ipn.NoState:          "[Stopped]",
+diff --git a/ipn/ipnext/ipnext.go b/ipn/ipnext/ipnext.go
+index e683e48..b7d782f 100644
+--- a/ipn/ipnext/ipnext.go
++++ b/ipn/ipnext/ipnext.go
+@@ -418,6 +418,10 @@ type Hooks struct {
+ 	// or when the client disconnects and the network map is cleared.
+ 	OnNetMapToggle feature.Hooks[func(*netmap.NetworkMap)]
+ 
++	// OnCollectServicesChange is called with LocalBackend.mu held when the
++	// control plane enables or disables collection of local services.
++	OnCollectServicesChange feature.Hooks[func(bool)]
++
+ 	// OnSelfChange is called (with LocalBackend.mu held) when the self node
+ 	// changes, including changing to nothing (an invalid view).
+ 	OnSelfChange feature.Hooks[func(tailcfg.NodeView)]
+diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
+index 25b31e4..b7f0146 100644
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -7484,6 +7484,14 @@ func (b *LocalBackend) setNetMapLocked(nm *netmap.NetworkMap) {
+ 		login = cmp.Or(profileFromView(nm.UserProfiles[nm.User()]).LoginName, "<missing-profile>")
+ 	}
+ 	discoChanged, routeChanged := b.currentNode().SetNetMap(nm)
++	if collect := nm != nil && nm.CollectServices; collect != (oldNetMap != nil && oldNetMap.CollectServices) {
++		for _, f := range b.extHost.Hooks().OnCollectServicesChange {
++			f(collect)
++		}
++		if !collect && buildfeatures.HasPortList && b.hostinfo != nil {
++			b.doSetHostinfoFilterServicesLocked()
++		}
++	}
+ 	b.setDataPlanePeerRoutes()
+ 	if ms, ok := b.sys.MagicSock.GetOK(); ok {
+ 		if nm != nil {
+diff --git a/ipn/ipnlocal/local_test.go b/ipn/ipnlocal/local_test.go
+index b34da33..9a1a9b3 100644
+--- a/ipn/ipnlocal/local_test.go
++++ b/ipn/ipnlocal/local_test.go
+@@ -396,6 +396,25 @@ func TestPortlistServicesUpdatesHostinfo(t *testing.T) {
+ 	}
+ }
+ 
++func TestCollectServicesChangeWithUnchangedSelf(t *testing.T) {
++	b := newTestLocalBackend(t)
++	var changes []bool
++	b.extHost.Hooks().OnCollectServicesChange.Add(func(collect bool) {
++		if b.currentNode().CollectServices() != collect {
++			t.Error("collection hook ran before the new policy was installed")
++		}
++		changes = append(changes, collect)
++	})
++	b.mu.Lock()
++	for _, collect := range []bool{false, true, true, false} {
++		b.setNetMapLocked(&netmap.NetworkMap{CollectServices: collect})
++	}
++	b.mu.Unlock()
++	if want := []bool{true, false}; !slices.Equal(changes, want) {
++		t.Errorf("collection policy notifications = %v, want %v", changes, want)
++	}
++}
++
+ // Issue 1573: don't generate a machine key if we don't want to be running.
+ func TestLazyMachineKeyGeneration(t *testing.T) {
+ 	tstest.Replace(t, &panicOnMachineKeyGeneration, func() bool { return true })
+@@ -3386,13 +3405,17 @@ type tc struct {
+ 		}).View(),
+ 		// regular tailscale exit node with DNS capabilities
+ 		(&tailcfg.Node{
+-			Cap:      26,
+-			ID:       2,
+-			StableID: "ts",
+-			Hostinfo: (&tailcfg.Hostinfo{}).View(),
++			Cap:       26,
++			ID:        2,
++			StableID:  "ts",
++			Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.1.2/32")},
++			Hostinfo: (&tailcfg.Hostinfo{
++				Services: []tailcfg.Service{{Proto: tailcfg.PeerAPI4, Port: 444}},
++			}).View(),
+ 		}).View(),
+ 	}
+-	exitDOH := peerAPIBase(&netmap.NetworkMap{Peers: peers}, peers[0]) + "/dns-query"
++	self := (&tailcfg.Node{Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.1.1/32")}}).View()
++	const exitDOH = "http://100.64.1.2:444/dns-query"
+ 	baseRoutes := map[dnsname.FQDN][]*dnstype.Resolver{
+ 		"route.example.com.": {{Addr: "route.example.com"}},
+ 	}
+@@ -3574,8 +3597,9 @@ type tc struct {
+ 	for _, tc := range tests {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			nm := &netmap.NetworkMap{
+-				Peers: tc.peers,
+-				DNS:   *tc.dnsConfig,
++				SelfNode: self,
++				Peers:    tc.peers,
++				DNS:      *tc.dnsConfig,
+ 			}
+ 
+ 			prefs := &ipn.Prefs{ExitNodeID: tc.exitNode, CorpDNS: true}
+diff --git a/net/dns/android_discovery.go b/net/dns/android_discovery.go
+new file mode 100644
+index 0000000..4f11dc3
+--- /dev/null
++++ b/net/dns/android_discovery.go
+@@ -0,0 +1,78 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dns
++
++import (
++	"context"
++	"errors"
++	"slices"
++	"sync"
++	"time"
++)
++
++var errAndroidUplinkChanged = errors.New("Android uplink changed during DNS discovery")
++
++type androidDNSFlight struct {
++	done       chan struct{}
++	superseded chan struct{}
++	cancel     context.CancelFunc
++	cfg        OSConfig
++	err        error
++	expires    time.Time
++}
++
++// androidDNSDiscovery coalesces OS DNS discovery for one uplink generation.
++// Invalidation cancels the old flight and prevents it from publishing results.
++type androidDNSDiscovery struct {
++	mu      sync.Mutex
++	current *androidDNSFlight
++}
++
++func (d *androidDNSDiscovery) invalidate() {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	if d.current != nil {
++		close(d.current.superseded)
++		d.current.cancel()
++		d.current = nil
++	}
++}
++
++func (d *androidDNSDiscovery) lookup(ctx context.Context, read func(context.Context) (OSConfig, error)) (OSConfig, error) {
++	if err := ctx.Err(); err != nil {
++		return OSConfig{}, err
++	}
++	d.mu.Lock()
++	f := d.current
++	if f == nil || (!f.expires.IsZero() && !time.Now().Before(f.expires)) {
++		readCtx, cancel := context.WithCancel(context.Background())
++		f = &androidDNSFlight{done: make(chan struct{}), superseded: make(chan struct{}), cancel: cancel}
++		d.current = f
++		go func() {
++			defer cancel()
++			cfg, err := read(readCtx)
++			d.mu.Lock()
++			f.cfg, f.err, f.expires = cfg, err, time.Now().Add(5*time.Second)
++			close(f.done)
++			d.mu.Unlock()
++		}()
++	}
++	d.mu.Unlock()
++
++	select {
++	case <-ctx.Done():
++		return OSConfig{}, ctx.Err()
++	case <-f.superseded:
++		return OSConfig{}, errAndroidUplinkChanged
++	case <-f.done:
++	}
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	if d.current != f {
++		return OSConfig{}, errAndroidUplinkChanged
++	}
++	cfg := f.cfg
++	cfg.Nameservers = slices.Clone(cfg.Nameservers)
++	cfg.SearchDomains = slices.Clone(cfg.SearchDomains)
++	return cfg, f.err
++}
+diff --git a/net/dns/android_discovery_test.go b/net/dns/android_discovery_test.go
+new file mode 100644
+index 0000000..9bc9506
+--- /dev/null
++++ b/net/dns/android_discovery_test.go
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dns
++
++import (
++	"context"
++	"errors"
++	"net/netip"
++	"slices"
++	"testing"
++	"testing/synctest"
++	"time"
++)
++
++func TestAndroidDiscoverySingleflight(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		var discovery androidDNSDiscovery
++		oldIP, newIP := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
++		calls := 0
++		oldDone := make(chan struct{})
++		read := func(ctx context.Context) (OSConfig, error) {
++			calls++
++			if calls == 1 {
++				<-ctx.Done()
++				<-oldDone
++				return OSConfig{Nameservers: []netip.Addr{oldIP}}, nil
++			}
++			return OSConfig{Nameservers: []netip.Addr{newIP}}, nil
++		}
++		stale := make(chan error, 2)
++		for range 2 {
++			go func() { _, err := discovery.lookup(t.Context(), read); stale <- err }()
++		}
++		synctest.Wait()
++		if calls != 1 {
++			t.Errorf("discovery calls before handoff = %d, want 1", calls)
++		}
++		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
++		defer cancel()
++		if _, err := discovery.lookup(ctx, read); !errors.Is(err, context.DeadlineExceeded) {
++			t.Errorf("waiter error = %v, want deadline exceeded", err)
++		}
++		discovery.invalidate()
++		cfg, err := discovery.lookup(t.Context(), read)
++		if err != nil || !slices.Equal(cfg.Nameservers, []netip.Addr{newIP}) {
++			t.Errorf("current configuration = %v, %v; want %v", cfg, err, newIP)
++		}
++		for range 2 {
++			if err := <-stale; !errors.Is(err, errAndroidUplinkChanged) {
++				t.Errorf("stale lookup error = %v, want uplink change", err)
++			}
++		}
++		close(oldDone)
++		cfg, err = discovery.lookup(t.Context(), read)
++		if err != nil || calls != 2 || !slices.Equal(cfg.Nameservers, []netip.Addr{newIP}) {
++			t.Errorf("cached configuration = %v, %v (%d calls); want %v (2 calls)", cfg, err, calls, newIP)
++		}
++	})
++}
+diff --git a/net/dns/manager.go b/net/dns/manager.go
+index 8defe8f..3209a4a 100644
+--- a/net/dns/manager.go
++++ b/net/dns/manager.go
+@@ -77,8 +77,10 @@ type Manager struct {
+ 
+ 	activeQueriesAtomic int32
+ 
+-	ctx       context.Context    // good until Down
+-	ctxCancel context.CancelFunc // closes ctx
++	ctx                context.Context    // good until Down
++	ctxCancel          context.CancelFunc // closes ctx
++	androidRefresh     chan struct{}
++	androidRefreshDone chan struct{}
+ 
+ 	resolver *resolver.Resolver
+ 	os       OSConfigurator
+@@ -133,6 +135,7 @@ func NewManager(logf logger.Logf, oscfg OSConfigurator, health *health.Tracker,
+ 	})
+ 
+ 	m.ctx, m.ctxCancel = context.WithCancel(context.Background())
++	m.startAndroidDNSRefresh()
+ 	m.logf("using %T", m.os)
+ 	return m
+ }
+@@ -819,6 +822,9 @@ func (m *Manager) Down() error {
+ 		return nil
+ 	}
+ 	m.ctxCancel()
++	if m.androidRefreshDone != nil {
++		<-m.androidRefreshDone
++	}
+ 	if err := m.os.Close(); err != nil {
+ 		return err
+ 	}
+diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
+index b83ed9e..98f8e07 100644
+--- a/net/dns/manager_android.go
++++ b/net/dns/manager_android.go
+@@ -10,7 +10,6 @@
+ 	"net/netip"
+ 	"os"
+ 	"os/exec"
+-	"slices"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -20,7 +19,6 @@
+ 	"tailscale.com/health"
+ 	"tailscale.com/net/dns/resolvconffile"
+ 	"tailscale.com/net/dnscache"
+-	"tailscale.com/net/netmon"
+ 	"tailscale.com/tsconst"
+ 	"tailscale.com/types/logger"
+ 	"tailscale.com/util/eventbus"
+@@ -32,73 +30,80 @@
+ 	androidDNSPrerouting = "ts-android-dnspre"
+ )
+ 
+-var androidNameserverCache struct {
+-	mu         sync.Mutex
+-	addrs      []netip.Addr
+-	expires    time.Time
+-	generation uint64
+-	unhealthy  map[netip.Addr]time.Time
+-}
++var androidDiscovery androidDNSDiscovery
+ 
+-// InvalidateAndroidNameserverCache discards the current upstream nameservers.
+-func InvalidateAndroidNameserverCache() {
+-	androidNameserverCache.mu.Lock()
+-	defer androidNameserverCache.mu.Unlock()
+-	androidNameserverCache.expires = time.Time{}
+-	androidNameserverCache.addrs = nil
+-	androidNameserverCache.unhealthy = nil
+-	androidNameserverCache.generation++
++var androidNameserverHealth struct {
++	mu        sync.Mutex
++	unhealthy map[netip.Addr]time.Time
+ }
+ 
+ // MarkAndroidNameserverUnhealthy moves addr behind responsive servers for 60 seconds.
+ func MarkAndroidNameserverUnhealthy(addr netip.Addr) {
+-	androidNameserverCache.mu.Lock()
+-	defer androidNameserverCache.mu.Unlock()
+-	if androidNameserverCache.unhealthy == nil {
+-		androidNameserverCache.unhealthy = make(map[netip.Addr]time.Time)
++	androidNameserverHealth.mu.Lock()
++	defer androidNameserverHealth.mu.Unlock()
++	if androidNameserverHealth.unhealthy == nil {
++		androidNameserverHealth.unhealthy = make(map[netip.Addr]time.Time)
+ 	}
+-	androidNameserverCache.unhealthy[addr] = time.Now().Add(60 * time.Second)
++	androidNameserverHealth.unhealthy[addr] = time.Now().Add(60 * time.Second)
+ }
+ 
+ // MarkAndroidNameserverHealthy ends addr's runtime cooldown.
+ func MarkAndroidNameserverHealthy(addr netip.Addr) {
+-	androidNameserverCache.mu.Lock()
+-	defer androidNameserverCache.mu.Unlock()
+-	delete(androidNameserverCache.unhealthy, addr)
++	androidNameserverHealth.mu.Lock()
++	defer androidNameserverHealth.mu.Unlock()
++	delete(androidNameserverHealth.unhealthy, addr)
+ }
+ 
+-// FlushAndroidDNSOnNetworkChange invalidates DNS state after a major link
+-// change and reports whether the caches were flushed.
+-func FlushAndroidDNSOnNetworkChange(delta *netmon.ChangeDelta) bool {
+-	// Rooted Android can report address changes without a known default interface.
+-	if delta == nil || delta.RebindLikelyRequired || delta.DefaultInterfaceChanged ||
+-		delta.InterfaceIPsChanged || delta.AvailableProtocolsChanged || delta.TimeJumped() {
+-		InvalidateAndroidNameserverCache()
+-		dnscache.Get().FlushCaches()
+-		return true
++func (m *Manager) startAndroidDNSRefresh() {
++	m.androidRefresh = make(chan struct{}, 1)
++	m.androidRefreshDone = make(chan struct{})
++	go func() {
++		defer close(m.androidRefreshDone)
++		for {
++			select {
++			case <-m.ctx.Done():
++				return
++			case <-m.androidRefresh:
++			}
++			_, err := androidDiscovery.lookup(m.ctx, readAndroidBaseConfig)
++			if m.ctx.Err() != nil {
++				return
++			}
++			if errors.Is(err, errAndroidUplinkChanged) {
++				continue
++			}
++			if err := m.RecompileDNSConfig(); err != nil &&
++				!errors.Is(err, ErrNoDNSConfig) && !errors.Is(err, errAndroidUplinkChanged) {
++				m.logf("recompiling DNS config: %v", err)
++			}
++		}
++	}()
++}
++
++// RefreshAndroidDNS advances the DNS generation and schedules discovery and
++// recompilation without waiting for Android system services.
++func (m *Manager) RefreshAndroidDNS() {
++	if m == nil {
++		return
++	}
++	androidDiscovery.invalidate()
++	androidNameserverHealth.mu.Lock()
++	androidNameserverHealth.unhealthy = nil
++	androidNameserverHealth.mu.Unlock()
++	dnscache.Get().FlushCaches()
++	select {
++	case m.androidRefresh <- struct{}{}:
++	default:
+ 	}
+-	return false
+ }
+ 
+ // AndroidNameservers returns Android's current upstream nameservers with a short
+ // cache TTL so Go's pure-Go resolver and dnscache avoid shelling out per lookup.
+-func AndroidNameservers() []netip.Addr {
+-	androidNameserverCache.mu.Lock()
+-	if time.Now().Before(androidNameserverCache.expires) && len(androidNameserverCache.addrs) > 0 {
+-		cached := orderAndroidNameserversByCooldown(androidNameserverCache.addrs, androidNameserverCache.unhealthy, time.Now())
+-		androidNameserverCache.mu.Unlock()
+-		return cached
+-	}
+-	generation := androidNameserverCache.generation
+-	androidNameserverCache.mu.Unlock()
+-
+-	cfg, _ := readAndCacheAndroidBaseConfig(generation)
+-	androidNameserverCache.mu.Lock()
+-	defer androidNameserverCache.mu.Unlock()
+-	if generation != androidNameserverCache.generation {
+-		return nil
+-	}
+-	return orderAndroidNameserversByCooldown(cfg.Nameservers, androidNameserverCache.unhealthy, time.Now())
++func AndroidNameservers(ctx context.Context) []netip.Addr {
++	cfg, _ := androidDiscovery.lookup(ctx, readAndroidBaseConfig)
++	androidNameserverHealth.mu.Lock()
++	defer androidNameserverHealth.mu.Unlock()
++	return orderAndroidNameserversByCooldown(cfg.Nameservers, androidNameserverHealth.unhealthy, time.Now())
+ }
+ 
+ type androidManager struct {
+@@ -115,34 +120,18 @@ func NewOSConfigurator(logf logger.Logf, _ *health.Tracker, _ *eventbus.Bus, _ p
+ func (*androidManager) SupportsSplitDNS() bool { return false }
+ 
+ func (*androidManager) GetBaseConfig() (OSConfig, error) {
+-	androidNameserverCache.mu.Lock()
+-	generation := androidNameserverCache.generation
+-	androidNameserverCache.mu.Unlock()
+-	return readAndCacheAndroidBaseConfig(generation)
+-}
+-
+-func readAndCacheAndroidBaseConfig(generation uint64) (OSConfig, error) {
+-	cfg, err := readAndroidBaseConfig()
+-	if err == nil && len(cfg.Nameservers) > 0 {
+-		androidNameserverCache.mu.Lock()
+-		if generation == androidNameserverCache.generation {
+-			androidNameserverCache.addrs = slices.Clone(cfg.Nameservers)
+-			androidNameserverCache.expires = time.Now().Add(5 * time.Second)
+-		}
+-		androidNameserverCache.mu.Unlock()
+-	}
+-	return cfg, err
++	return androidDiscovery.lookup(context.Background(), readAndroidBaseConfig)
+ }
+ 
+-func readAndroidBaseConfig() (OSConfig, error) {
++func readAndroidBaseConfig(parent context.Context) (OSConfig, error) {
+ 	if config, err := resolvconffile.ParseFile(resolvConf); err == nil && len(config.Nameservers) > 0 {
+ 		return OSConfig{Nameservers: orderAndroidNameservers(config.Nameservers, nil), SearchDomains: config.SearchDomains}, nil
+ 	}
+-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+ 	defer cancel()
+ 	if output, err := exec.CommandContext(ctx, "/system/bin/dumpsys", "connectivity").Output(); err == nil {
+ 		if netID, ns := androidDefaultNameservers(string(output)); len(ns) > 0 {
+-			resolverCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++			resolverCtx, cancel := context.WithTimeout(parent, 3*time.Second)
+ 			defer cancel()
+ 			var broken map[netip.Addr]bool
+ 			if output, err := exec.CommandContext(resolverCtx, "/system/bin/dumpsys", "dnsresolver").Output(); err == nil {
+diff --git a/net/dns/network_notandroid.go b/net/dns/network_notandroid.go
+index 52ca16d..68d0339 100644
+--- a/net/dns/network_notandroid.go
++++ b/net/dns/network_notandroid.go
+@@ -4,6 +4,5 @@
+ 
+ package dns
+ 
+-import "tailscale.com/net/netmon"
+-
+-func FlushAndroidDNSOnNetworkChange(*netmon.ChangeDelta) bool { return false }
++func (*Manager) startAndroidDNSRefresh() {}
++func (*Manager) RefreshAndroidDNS()      {}
+diff --git a/net/netcheck/netcheck.go b/net/netcheck/netcheck.go
+index 96785a6..b4b62e3 100644
+--- a/net/netcheck/netcheck.go
++++ b/net/netcheck/netcheck.go
+@@ -89,14 +89,15 @@
+ 
+ // Report contains the result of a single netcheck.
+ type Report struct {
+-	Now         time.Time // the time the report was run
+-	UDP         bool      // a UDP STUN round trip completed
+-	IPv6        bool      // an IPv6 STUN round trip completed
+-	IPv4        bool      // an IPv4 STUN round trip completed
+-	IPv6CanSend bool      // an IPv6 packet was able to be sent
+-	IPv4CanSend bool      // an IPv4 packet was able to be sent
+-	OSHasIPv6   bool      // could bind a socket to ::1
+-	ICMPv4      bool      // an ICMPv4 round trip completed
++	Now           time.Time // the time the report was run
++	UDP           bool      // a UDP STUN round trip completed
++	IPv6          bool      // an IPv6 STUN round trip completed
++	IPv4          bool      // an IPv4 STUN round trip completed
++	IPv6CanSend   bool      // an IPv6 packet was able to be sent
++	IPv4CanSend   bool      // an IPv4 packet was able to be sent
++	IPv4SendError bool      // an IPv4 STUN send returned a socket error
++	OSHasIPv6     bool      // could bind a socket to ::1
++	ICMPv4        bool      // an ICMPv4 round trip completed
+ 
+ 	// MappingVariesByDestIP is whether STUN results depend which
+ 	// STUN server you're talking to (on IPv4).
+@@ -586,6 +587,25 @@ func makeProbePlanInitial(dm *tailcfg.DERPMap, ifState *netmon.State) (plan prob
+ 	return plan
+ }
+ 
++func makeUplinkProbePlan(dm *tailcfg.DERPMap, ifState *netmon.State, last *Report, home tailcfg.DERPRegionID) probePlan {
++	if last == nil {
++		last = newReport()
++	}
++	limited := &tailcfg.DERPMap{Regions: make(map[tailcfg.DERPRegionID]*tailcfg.DERPRegion, 2)}
++	for _, reg := range sortRegions(dm, last, home) {
++		if reg.RegionID != home {
++			if len(makeProbePlanInitial(&tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{reg.RegionID: reg}}, ifState)) > 0 {
++				limited.Regions[reg.RegionID] = reg
++				break
++			}
++		}
++	}
++	if reg := dm.Regions[home]; reg != nil {
++		limited.Regions[home] = reg
++	}
++	return makeProbePlanInitial(limited, ifState)
++}
++
+ // nodeMight6 reports whether n might reply to STUN over IPv6 based on
+ // its config alone, without DNS lookups. It only returns false if
+ // it's not explicitly disabled.
+@@ -616,13 +636,13 @@ type reportState struct {
+ 	opts        *GetReportOpts
+ 	incremental bool // doing a lite, follow-up netcheck
+ 	stopProbeCh chan struct{}
+-	waitPortMap sync.WaitGroup
+ 
+-	mu       syncs.Mutex
+-	report   *Report                            // to be returned by GetReport
+-	inFlight map[stun.TxID]func(netip.AddrPort) // called without c.mu held
+-	gotEP4   netip.AddrPort
+-	timers   []*time.Timer
++	mu            syncs.Mutex
++	report        *Report                            // to be returned by GetReport
++	inFlight      map[stun.TxID]func(netip.AddrPort) // called without c.mu held
++	gotEP4        netip.AddrPort
++	timers        []*time.Timer
++	timersStopped bool
+ }
+ 
+ func (rs *reportState) anyUDP() bool {
+@@ -675,6 +695,7 @@ func (rs *reportState) probeWouldHelp(probe probe, node *tailcfg.DERPNode) bool
+ func (rs *reportState) stopTimers() {
+ 	rs.mu.Lock()
+ 	defer rs.mu.Unlock()
++	rs.timersStopped = true
+ 	for _, t := range rs.timers {
+ 		t.Stop()
+ 	}
+@@ -697,7 +718,7 @@ func (rs *reportState) addNodeLatency(node *tailcfg.DERPNode, ipp netip.AddrPort
+ 	// incremental one. For incremental ones, wait for the
+ 	// duration of the slowest region. For initial ones, double
+ 	// that.
+-	if len(ret.RegionLatency) == rs.c.enoughRegions() {
++	if !rs.timersStopped && len(ret.RegionLatency) == rs.c.enoughRegions() {
+ 		timeout := maxDurationValue(ret.RegionLatency)
+ 		if !rs.incremental {
+ 			timeout *= 2
+@@ -747,14 +768,12 @@ func (rs *reportState) setOptBool(b *opt.Bool, v bool) {
+ 	b.Set(v)
+ }
+ 
+-func (rs *reportState) probePortMapServices() {
+-	defer rs.waitPortMap.Done()
+-
++func (rs *reportState) probePortMapServices(ctx context.Context) {
+ 	rs.setOptBool(&rs.report.UPnP, false)
+ 	rs.setOptBool(&rs.report.PMP, false)
+ 	rs.setOptBool(&rs.report.PCP, false)
+ 
+-	res, err := rs.c.PortMapper.Probe(context.Background())
++	res, err := rs.c.PortMapper.Probe(ctx)
+ 	if err != nil {
+ 		if !errors.Is(err, portmappertype.ErrGatewayRange) {
+ 			// "skipping portmap; gateway range likely lacks support"
+@@ -770,6 +789,13 @@ func (rs *reportState) probePortMapServices() {
+ 	rs.setOptBool(&rs.report.PCP, res.PCP)
+ }
+ 
++func waitWithinReport(ctx context.Context, done <-chan struct{}) {
++	select {
++	case <-done:
++	case <-ctx.Done():
++	}
++}
++
+ func newReport() *Report {
+ 	return &Report{
+ 		RegionLatency:   make(map[tailcfg.DERPRegionID]time.Duration),
+@@ -795,6 +821,9 @@ type GetReportOpts struct {
+ 	OnlyTCP443 bool
+ 	// OnlySTUN constrains netcheck reporting to STUN measurements over UDP.
+ 	OnlySTUN bool
++	// UplinkHomeDERP limits the first STUN refresh after a handoff to the
++	// current home region and one fallback. Other report checks still run.
++	UplinkHomeDERP tailcfg.DERPRegionID
+ }
+ 
+ // getLastDERPActivity calls o.GetLastDERPActivity if both o and
+@@ -874,6 +903,7 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 	}
+ 	c.curState = rs
+ 	last := c.last
++	previousReport := last
+ 
+ 	// Extract preferredDERP from the last report, if available. This will be used
+ 	// in captive portal detection and DERP flapping suppression. Ideally this would
+@@ -931,16 +961,26 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 		v6udp.Close()
+ 	}
+ 
++	portMapDone := syncs.ClosedChan()
+ 	if !c.SkipExternalNetwork && c.PortMapper != nil {
+-		rs.waitPortMap.Add(1)
+-		go rs.probePortMapServices()
++		done := make(chan struct{})
++		portMapDone = done
++		go func() {
++			defer close(done)
++			rs.probePortMapServices(ctx)
++		}()
+ 	}
+ 
+ 	// Without NAT traversal, we never send STUN: we behave as if UDP were
+ 	// blocked and measure DERP latency over HTTPS (and ICMP) instead.
+ 	var plan probePlan
+ 	if buildfeatures.HasNATTraversal && (opts == nil || !opts.OnlyTCP443) {
+-		plan = makeProbePlan(dm, ifState, last, preferredDERP)
++		if opts != nil && opts.UplinkHomeDERP != 0 {
++			plan = makeUplinkProbePlan(dm, ifState, previousReport, opts.UplinkHomeDERP)
++		}
++		if len(plan) == 0 {
++			plan = makeProbePlan(dm, ifState, last, preferredDERP)
++		}
+ 	}
+ 
+ 	// If we're doing a full probe, also check for a captive portal. We
+@@ -951,22 +991,26 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 	if buildfeatures.HasCaptivePortal && !rs.incremental && !onlySTUN {
+ 		if start, ok := HookStartCaptivePortalDetection.GetOk(); ok {
+ 			captivePortalDone, captivePortalStop = start(ctx, c, dm, preferredDERP, func(found bool) {
+-				rs.report.CaptivePortal.Set(found)
++				rs.setOptBool(&rs.report.CaptivePortal, found)
+ 			})
+ 		}
+ 	}
+ 
+ 	wg := syncs.NewWaitGroupChan()
++	wg.Add(len(plan))
++	stunCtx, stopSTUN := context.WithCancel(ctx)
++	defer stopSTUN()
+ 	if buildfeatures.HasNATTraversal {
+-		wg.Add(len(plan))
+ 		for _, probeSet := range plan {
+-			setCtx, cancelSet := context.WithCancel(ctx)
+ 			go func(probeSet []probe) {
++				defer wg.Decr()
++				setCtx, cancelSet := context.WithCancel(stunCtx)
++				defer cancelSet()
++				var attempts sync.WaitGroup
+ 				for _, probe := range probeSet {
+-					go rs.runProbe(setCtx, dm, probe, cancelSet)
++					attempts.Go(func() { rs.runProbe(setCtx, dm, probe, cancelSet) })
+ 				}
+-				<-setCtx.Done()
+-				wg.Decr()
++				attempts.Wait()
+ 			}(probeSet)
+ 		}
+ 	}
+@@ -991,45 +1035,47 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 		captivePortalStop()
+ 	}
+ 
+-	if !c.SkipExternalNetwork && c.PortMapper != nil {
+-		rs.waitPortMap.Wait()
+-		c.vlogf("portMap done")
+-	}
++	stopSTUN()
+ 	rs.stopTimers()
+ 
+ 	// Try HTTPS and ICMP latency check if all STUN probes failed due to
+ 	// UDP presumably being blocked, and we are not constrained to only STUN.
+ 	// TODO: this should be moved into the probePlan, using probeProto probeHTTPS.
+ 	if !rs.anyUDP() && ctx.Err() == nil && !onlySTUN {
+-		var wg sync.WaitGroup
+ 		var need []*tailcfg.DERPRegion
+ 		for rid, reg := range dm.Regions {
+ 			if !rs.haveRegionLatency(tailcfg.DERPRegionID(rid)) && regionHasDERPNode(reg) && !reg.Avoid && !reg.NoMeasureNoHome {
+ 				need = append(need, reg)
+ 			}
+ 		}
++		wg := syncs.NewWaitGroupChan()
+ 		if len(need) > 0 {
++			n := len(need)
+ 			// Without UDP to peers, DERP is our only transport and its
+ 			// latency is measured over HTTPS alone; ICMP is not worth
+ 			// linking in just for that.
+ 			if buildfeatures.HasUDPTransport && (opts == nil || !opts.OnlyTCP443) {
++				n++
++				wg.Add(n)
+ 				// Kick off ICMP in parallel to HTTPS checks; we don't
+ 				// reuse the same WaitGroup for those probes because we
+ 				// need to close the underlying Pinger after a timeout
+ 				// or when all ICMP probes are done, regardless of
+ 				// whether the HTTPS probes have finished.
+-				wg.Go(func() {
++				go func() {
++					defer wg.Decr()
+ 					if err := c.measureAllICMPLatency(ctx, rs, need); err != nil {
+ 						c.logf("[v1] measureAllICMPLatency: %v", err)
+ 					}
+-				})
++				}()
++			} else {
++				wg.Add(n)
+ 			}
+-			wg.Add(len(need))
+ 			c.logf("netcheck: UDP is blocked, trying HTTPS")
+ 		}
+ 		for _, reg := range need {
+ 			go func(reg *tailcfg.DERPRegion) {
+-				defer wg.Done()
++				defer wg.Decr()
+ 				if d, ip, err := c.measureHTTPSLatency(ctx, reg); err != nil {
+ 					c.logf("[v1] netcheck: measuring HTTPS latency of %v (%d): %v", reg.RegionCode, reg.RegionID, err)
+ 				} else {
+@@ -1054,11 +1100,13 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 				}
+ 			}(reg)
+ 		}
+-		wg.Wait()
++		if len(need) > 0 {
++			waitWithinReport(ctx, wg.DoneChan())
++		}
+ 	}
+ 
+-	// Wait for captive portal check before finishing the report.
+-	<-captivePortalDone
++	waitWithinReport(ctx, portMapDone)
++	waitWithinReport(ctx, captivePortalDone)
+ 
+ 	return c.finishAndStoreReport(rs, dm), nil
+ }
+@@ -1610,6 +1658,9 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+ 		c.logf("netcheck.runProbe: named node %q has no %v address", probe.node, probe.proto)
+ 		return
+ 	}
++	if ctx.Err() != nil || rs.c.SendPacket == nil {
++		return
++	}
+ 
+ 	txID := stun.NewTxID()
+ 	req := stun.Request(txID)
+@@ -1622,14 +1673,11 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+ 		cancelSet() // abort other nodes in this set
+ 	}
+ 	rs.mu.Unlock()
+-
+-	if rs.c.SendPacket == nil {
++	defer func() {
+ 		rs.mu.Lock()
+-		rs.report.IPv4CanSend = false
+-		rs.report.IPv6CanSend = false
++		delete(rs.inFlight, txID)
+ 		rs.mu.Unlock()
+-		return
+-	}
++	}()
+ 
+ 	switch probe.proto {
+ 	case probeIPv4:
+@@ -1641,18 +1689,24 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+ 	}
+ 
+ 	n, err := rs.c.SendPacket(req, addr)
+-	if n == len(req) && err == nil || neterror.TreatAsLostUDP(err) {
+-		rs.mu.Lock()
++	canSend := n == len(req) && err == nil || neterror.TreatAsLostUDP(err)
++	rs.mu.Lock()
++	if canSend {
+ 		switch probe.proto {
+ 		case probeIPv4:
+ 			rs.report.IPv4CanSend = true
+ 		case probeIPv6:
+ 			rs.report.IPv6CanSend = true
+ 		}
+-		rs.mu.Unlock()
++	} else if probe.proto == probeIPv4 && err != nil && !errors.Is(err, errors.ErrUnsupported) {
++		rs.report.IPv4SendError = true
+ 	}
++	rs.mu.Unlock()
+ 
+ 	c.vlogf("sent to %v", addr)
++	if canSend {
++		<-ctx.Done() // A response completes the set; other attempts may retry in the meantime.
++	}
+ }
+ 
+ // nodeAddrPort returns the IP:port to send a STUN queries to for a given node.
+diff --git a/net/netcheck/netcheck_test.go b/net/netcheck/netcheck_test.go
+index 3bf2b84..0f8251e 100644
+--- a/net/netcheck/netcheck_test.go
++++ b/net/netcheck/netcheck_test.go
+@@ -14,11 +14,13 @@
+ 	"reflect"
+ 	"slices"
+ 	"strings"
++	"syscall"
+ 	"testing"
+ 	"time"
+ 
+ 	"tailscale.com/derp"
+ 	"tailscale.com/net/netmon"
++	"tailscale.com/net/portmapper/portmappertype"
+ 	"tailscale.com/net/stun/stuntest"
+ 	"tailscale.com/tailcfg"
+ 	"tailscale.com/tstest/nettest"
+@@ -130,6 +132,79 @@ func TestSTUNResponseProvesCanSend(t *testing.T) {
+ 	}
+ }
+ 
++func TestMissingAddressCompletesProbeSet(t *testing.T) {
++	c := newTestClient(t)
++	dm := stuntest.DERPMapOf("127.0.0.1:3478")
++	node := dm.Regions[1].Nodes[0]
++	node.IPv4, node.IPv6, node.STUNTestIP = "none", "", "127.0.0.1"
++	c.SendPacket = func([]byte, netip.AddrPort) (int, error) {
++		t.Error("an IPv6-only probe set must not use an IPv4 target")
++		return 0, nil
++	}
++	start := time.Now()
++	report, err := c.GetReport(t.Context(), dm, &GetReportOpts{OnlySTUN: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if elapsed := time.Since(start); elapsed >= stunProbeTimeout/2 {
++		t.Errorf("missing-address probes took %v; should finish without waiting for STUN timeout", elapsed)
++	}
++	if report.IPv4SendError || report.IPv4CanSend {
++		t.Errorf("unprobed IPv4 reported a send result: %+v", report)
++	}
++}
++
++func TestIPv4SocketError(t *testing.T) {
++	c := newTestClient(t)
++	c.SendPacket = func([]byte, netip.AddrPort) (int, error) { return 0, syscall.ENETUNREACH }
++	dm := stuntest.DERPMapOf("127.0.0.1:3478")
++	report, err := c.GetReport(t.Context(), dm, &GetReportOpts{OnlySTUN: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !report.IPv4SendError || report.IPv4CanSend {
++		t.Errorf("failed IPv4 send = %v, can send = %v; want true, false", report.IPv4SendError, report.IPv4CanSend)
++	}
++}
++
++type blockingPortMapper struct {
++	portmappertype.Client
++	ctx  chan context.Context
++	stop <-chan struct{}
++}
++
++func (p blockingPortMapper) Probe(ctx context.Context) (portmappertype.ProbeResult, error) {
++	p.ctx <- ctx
++	<-p.stop // Model an implementation delayed beyond context cancellation.
++	return portmappertype.ProbeResult{}, ctx.Err()
++}
++
++func TestReportDeadlineBoundsPortMapper(t *testing.T) {
++	c := newTestClient(t)
++	stop := make(chan struct{})
++	defer close(stop)
++	probeCtx := make(chan context.Context, 1)
++	c.PortMapper = blockingPortMapper{ctx: probeCtx, stop: stop}
++	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
++	defer cancel()
++	finished := make(chan error, 1)
++	go func() {
++		_, err := c.GetReport(ctx, &tailcfg.DERPMap{}, &GetReportOpts{OnlySTUN: true})
++		finished <- err
++	}()
++	select {
++	case err := <-finished:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("GetReport waited past its context for port mapping")
++	}
++	if err := (<-probeCtx).Err(); err != context.DeadlineExceeded {
++		t.Errorf("Probe context error = %v, want deadline exceeded", err)
++	}
++}
++
+ func TestWorksWhenUDPBlocked(t *testing.T) {
+ 	blackhole, err := net.ListenPacket("udp4", "127.0.0.1:0")
+ 	if err != nil {
+diff --git a/net/netmon/interfaces_linux.go b/net/netmon/interfaces_linux.go
+index cf9a9f6..28096f1 100644
+--- a/net/netmon/interfaces_linux.go
++++ b/net/netmon/interfaces_linux.go
+@@ -15,8 +15,10 @@
+ 	"net"
+ 	"net/netip"
+ 	"os"
++	"runtime"
+ 	"strings"
+ 	"sync/atomic"
++	"time"
+ 
+ 	"github.com/jsimonetti/rtnetlink"
+ 	"github.com/mdlayher/netlink"
+@@ -24,6 +26,7 @@
+ 	"golang.org/x/sys/unix"
+ 	"tailscale.com/feature/buildfeatures"
+ 	"tailscale.com/net/netaddr"
++	"tailscale.com/tsconst"
+ 	"tailscale.com/util/lineiter"
+ )
+ 
+@@ -127,11 +130,28 @@ func likelyHomeRouterIPLinux() (ret netip.Addr, myIP netip.Addr, ok bool) {
+ }
+ 
+ func defaultRoute() (d DefaultRouteDetails, err error) {
++	if runtime.GOOS == "android" {
++		d.androidUplink = lookupAndroidUplinks()
++		// On a 464XLAT uplink the IPv4 OIF may be the CLAT interface rather
++		// than the underlying network. Prefer the native IPv6 OIF in that case.
++		v4, v6 := d.androidUplink[0], d.androidUplink[1]
++		route := v4
++		if v4.ifIndex == 0 || (strings.HasPrefix(v4.ifName, "v4-") && v6.ifIndex != 0) {
++			route = v6
++		}
++		if route.ifIndex != 0 {
++			d.InterfaceName, d.InterfaceIndex = route.ifName, route.ifIndex
++			return d, nil
++		}
++	}
+ 	v, err := defaultRouteInterfaceProcNet()
+ 	if err == nil {
+ 		d.InterfaceName = v
+ 		return d, nil
+ 	}
++	if runtime.GOOS == "android" {
++		return d, err
++	}
+ 	// Issue 4038: the default route (such as on Unifi UDM Pro)
+ 	// might be in a non-default table, so it won't show up in
+ 	// /proc/net/route. Use netlink to find the default route.
+@@ -152,6 +172,55 @@ func defaultRoute() (d DefaultRouteDetails, err error) {
+ 	return defaultRouteFromNetlink()
+ }
+ 
++func lookupAndroidUplinks() (routes [2]uplinkRoute) {
++	conn, err := rtnetlink.Dial(nil)
++	if err != nil {
++		return routes
++	}
++	defer conn.Close()
++	if err := conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
++		return routes
++	}
++	ifaces, err := netInterfaces()
++	if err != nil {
++		return routes
++	}
++	for i, dest := range [...]netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("2606:4700:4700::1111")} {
++		family := uint8(unix.AF_INET)
++		if dest.Is6() {
++			family = unix.AF_INET6
++		}
++		// Query the routing policy for the same mark used for control/DERP
++		// traffic, not a dump of unrelated routing tables.
++		msgs, err := conn.Execute(&rtnetlink.RouteMessage{
++			Family: family, DstLength: uint8(dest.BitLen()), Flags: unix.RTM_F_LOOKUP_TABLE,
++			Attributes: rtnetlink.RouteAttributes{Dst: dest.AsSlice(), Mark: tsconst.LinuxBypassMarkNum},
++		}, unix.RTM_GETROUTE, netlink.Request)
++		if err != nil {
++			continue
++		}
++		for _, msg := range msgs {
++			rm, ok := msg.(*rtnetlink.RouteMessage)
++			if !ok || rm.Type != unix.RTN_UNICAST {
++				continue
++			}
++			a := rm.Attributes
++			table := a.Table
++			if table == 0 {
++				table = uint32(rm.Table)
++			}
++			for _, iface := range ifaces {
++				if iface.Interface != nil && iface.Index == int(a.OutIface) &&
++					!isTailscaleInterface(iface.Name, nil) && table != tsTable {
++					routes[i] = uplinkRoute{iface.Index, iface.Name, table, netaddrIP(a.Src), netaddrIP(a.Gateway)}
++					break
++				}
++			}
++		}
++	}
++	return routes
++}
++
+ func defaultRouteFromNetlink() (d DefaultRouteDetails, err error) {
+ 	c, err := rtnetlink.Dial(&netlink.Config{Strict: true})
+ 	if err != nil {
+diff --git a/net/netmon/netmon.go b/net/netmon/netmon.go
+index 232ddb4..7933cea 100644
+--- a/net/netmon/netmon.go
++++ b/net/netmon/netmon.go
+@@ -119,6 +119,7 @@ type ChangeDelta struct {
+ 	// Computed Fields
+ 
+ 	DefaultInterfaceChanged     bool // whether default route interface changed
++	AndroidUplinkChanged        bool // whether a selected Android uplink changed
+ 	IsLessExpensive             bool // whether new state's default interface is less expensive than old.
+ 	HasPACOrProxyConfigChanged  bool // whether PAC/HTTP proxy config changed
+ 	InterfaceIPsChanged         bool // whether any interface IPs changed in a meaningful way
+@@ -169,6 +170,8 @@ func NewChangeDelta(old, new *State, jumpDuration time.Duration, forceViability
+ 	} else {
+ 		cd.AvailableProtocolsChanged = (cd.old.HaveV4 != cd.new.HaveV4) || (cd.old.HaveV6 != cd.new.HaveV6)
+ 		cd.DefaultInterfaceChanged = cd.old.DefaultRouteInterface != cd.new.DefaultRouteInterface
++		cd.AndroidUplinkChanged = cd.old.androidUplink != cd.new.androidUplink ||
++			(runtime.GOOS == "android" && cd.DefaultInterfaceChanged)
+ 		cd.IsLessExpensive = cd.old.IsExpensive && !cd.new.IsExpensive
+ 		cd.HasPACOrProxyConfigChanged = (cd.old.PAC != cd.new.PAC) || (cd.old.HTTPProxy != cd.new.HTTPProxy)
+ 		cd.InterfaceIPsChanged = cd.isInterestingInterfaceChange()
+@@ -196,7 +199,7 @@ func NewChangeDelta(old, new *State, jumpDuration time.Duration, forceViability
+ 	// mappings are likely stale and DHCP leases may have changed (the renewal
+ 	// happens after wake, so local state may not yet reflect it).
+ 	majorTimeJump := cd.JumpDuration >= majorTimeJumpThreshold
+-	cd.RebindLikelyRequired = (cd.old == nil ||
++	cd.RebindLikelyRequired = cd.AndroidUplinkChanged || (cd.old == nil ||
+ 		majorTimeJump ||
+ 		cd.DefaultInterfaceChanged ||
+ 		cd.InterfaceIPsChanged ||
+@@ -228,6 +231,9 @@ func (cd *ChangeDelta) StateDesc() string {
+ 		if cd.DefaultInterfaceChanged {
+ 			reasons = append(reasons, "default-if-changed")
+ 		}
++		if cd.AndroidUplinkChanged {
++			reasons = append(reasons, "android-uplink-changed")
++		}
+ 		if cd.InterfaceIPsChanged {
+ 			reasons = append(reasons, "ips-changed")
+ 		}
+diff --git a/net/netmon/netmon_linux.go b/net/netmon/netmon_linux.go
+index 591a412..246fcd3 100644
+--- a/net/netmon/netmon_linux.go
++++ b/net/netmon/netmon_linux.go
+@@ -6,8 +6,10 @@
+ package netmon
+ 
+ import (
++	"errors"
+ 	"net"
+ 	"net/netip"
++	"runtime"
+ 	"time"
+ 
+ 	"github.com/jsimonetti/rtnetlink"
+@@ -57,14 +59,17 @@ type nlConn struct {
+ }
+ 
+ func newOSMon(bus *eventbus.Bus, logf logger.Logf, m *Monitor) (osMon, error) {
++	groups := uint32(unix.RTMGRP_IPV4_IFADDR | unix.RTMGRP_IPV6_IFADDR |
++		unix.RTMGRP_IPV4_ROUTE | unix.RTMGRP_IPV6_ROUTE | unix.RTMGRP_IPV4_RULE)
++	if runtime.GOOS == "android" {
++		groups |= 1 << (unix.RTNLGRP_IPV6_RULE - 1)
++	}
+ 	conn, err := netlink.Dial(unix.NETLINK_ROUTE, &netlink.Config{
+ 		// Routes get us most of the events of interest, but we need
+ 		// address as well to cover things like DHCP deciding to give
+ 		// us a new address upon renewal - routing wouldn't change,
+ 		// but all reachability would.
+-		Groups: unix.RTMGRP_IPV4_IFADDR | unix.RTMGRP_IPV6_IFADDR |
+-			unix.RTMGRP_IPV4_ROUTE | unix.RTMGRP_IPV6_ROUTE |
+-			unix.RTMGRP_IPV4_RULE, // no IPV6_RULE in x/sys/unix
++		Groups: groups,
+ 	})
+ 	if err != nil {
+ 		// Google Cloud Run does not implement NETLINK_ROUTE RTMGRP support
+@@ -91,6 +96,10 @@ func (c *nlConn) Receive() (message, error) {
+ 		var err error
+ 		c.buffered, err = c.conn.Receive()
+ 		if err != nil {
++			if runtime.GOOS == "android" && errors.Is(err, unix.ENOBUFS) {
++				clear(c.addrCache)
++				return unspecifiedMessage{}, nil
++			}
+ 			return nil, err
+ 		}
+ 		if len(c.buffered) == 0 {
+@@ -225,6 +234,9 @@ func (c *nlConn) Receive() (message, error) {
+ 		}
+ 		return nrm, nil
+ 	case unix.RTM_NEWRULE:
++		if runtime.GOOS == "android" {
++			return unspecifiedMessage{}, nil
++		}
+ 		// Probably ourselves adding it.
+ 		return ignoreMessage{}, nil
+ 	case unix.RTM_DELRULE:
+@@ -234,6 +246,10 @@ func (c *nlConn) Receive() (message, error) {
+ 		err := rmsg.UnmarshalBinary(msg.Data)
+ 		if err != nil {
+ 			c.logf("ip rule deleted; failed to parse netlink message: %v", err)
++			if runtime.GOOS == "android" {
++				return unspecifiedMessage{}, nil
++			}
++			return ignoreMessage{}, nil
+ 		} else {
+ 			c.logf("ip rule deleted: %+v", rmsg)
+ 			// On `ip -4 rule del pref 5210 table main`, logs:
+@@ -247,6 +263,9 @@ func (c *nlConn) Receive() (message, error) {
+ 		if debugNetlinkMessages() {
+ 			c.logf("%+v", rd)
+ 		}
++		if runtime.GOOS == "android" {
++			return unspecifiedMessage{}, nil
++		}
+ 		return ignoreMessage{}, nil
+ 	case unix.RTM_NEWLINK, unix.RTM_DELLINK:
+ 		// This is an unhandled message, but don't print an error.
+diff --git a/net/netmon/state.go b/net/netmon/state.go
+index a8f3497..6f1b1e6 100644
+--- a/net/netmon/state.go
++++ b/net/netmon/state.go
+@@ -291,6 +291,10 @@ type State struct {
+ 	// InterfaceIPs.
+ 	DefaultRouteInterface string
+ 
++	// androidUplink captures the marked IPv4 and IPv6 Internet paths selected
++	// by the kernel. A routing rule can change either path without changing IPs.
++	androidUplink [2]uplinkRoute
++
+ 	// HTTPProxy is the HTTP proxy to use, if any.
+ 	HTTPProxy string
+ 
+@@ -387,6 +391,7 @@ func (s *State) Equal(s2 *State) bool {
+ 		s.HaveV4 != s2.HaveV4 ||
+ 		s.IsExpensive != s2.IsExpensive ||
+ 		s.DefaultRouteInterface != s2.DefaultRouteInterface ||
++		s.androidUplink != s2.androidUplink ||
+ 		s.HTTPProxy != s2.HTTPProxy ||
+ 		s.PAC != s2.PAC {
+ 		return false
+@@ -625,6 +630,7 @@ func getState(optTSInterfaceName string) (*State, error) {
+ 
+ 	dr, _ := DefaultRoute()
+ 	s.DefaultRouteInterface = dr.InterfaceName
++	s.androidUplink = dr.androidUplink
+ 
+ 	// Populate description (for Windows, primarily) if present.
+ 	if desc := dr.InterfaceDesc; desc != "" {
+@@ -898,7 +904,31 @@ type DefaultRouteDetails struct {
+ 	// Zero means not populated.
+ 	InterfaceIndex int
+ 
+-	// TODO(bradfitz): break this out into v4-vs-v6 once that need arises.
++	androidUplink [2]uplinkRoute
++}
++
++type uplinkRoute struct {
++	ifIndex int
++	ifName  string
++	table   uint32
++	source  netip.Addr
++	gateway netip.Addr
++}
++
++// AndroidUplinkIPs returns the same-family addresses on each selected Android
++// uplink. If no active routes were found it returns nil.
++func (s *State) AndroidUplinkIPs() (ips []netip.Prefix) {
++	for family, route := range s.androidUplink {
++		for _, pfx := range s.InterfaceIPs[route.ifName] {
++			if pfx.Addr().Is4() == (family == 0) {
++				ips = append(ips, pfx)
++			}
++		}
++		if route.source.IsValid() {
++			ips = append(ips, netip.PrefixFrom(route.source, route.source.BitLen()))
++		}
++	}
++	return ips
+ }
+ 
+ // DefaultRouteInterface is like DefaultRoute but only returns the
+diff --git a/net/netmon/uplink_test.go b/net/netmon/uplink_test.go
+new file mode 100644
+index 0000000..0fc22c3
+--- /dev/null
++++ b/net/netmon/uplink_test.go
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package netmon
++
++import (
++	"net/netip"
++	"testing"
++)
++
++func TestAndroidUplinkChangeWithoutAddressChange(t *testing.T) {
++	wifi4 := netip.MustParseAddr("192.0.2.1")
++	wifi6 := netip.MustParseAddr("2001:db8::1")
++	cell6 := netip.MustParseAddr("2001:db8::2")
++	old := &State{
++		DefaultRouteInterface: "wlan0", HaveV4: true, HaveV6: true,
++		InterfaceIPs: map[string][]netip.Prefix{
++			"wlan0":       {netip.PrefixFrom(wifi4, 24), netip.PrefixFrom(wifi6, 64)},
++			"rmnet_data0": {netip.PrefixFrom(cell6, 64)},
++		},
++		androidUplink: [2]uplinkRoute{
++			{ifIndex: 1, ifName: "wlan0", table: 1001, source: wifi4},
++			{ifIndex: 1, ifName: "wlan0", table: 1001, source: wifi6},
++		},
++	}
++	new := *old
++	new.androidUplink[1] = uplinkRoute{ifIndex: 2, ifName: "rmnet_data0", table: 1002, source: cell6}
++	if old.Equal(&new) {
++		t.Fatal("states with different IPv6 policy routes compare equal")
++	}
++	delta, err := NewChangeDelta(old, &new, 0, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !delta.AndroidUplinkChanged || !delta.RebindLikelyRequired || delta.DefaultInterfaceChanged || delta.InterfaceIPsChanged {
++		t.Fatalf("IPv6 policy route handoff misclassified: %s", delta.StateDesc())
++	}
++	for _, got := range new.AndroidUplinkIPs() {
++		if got.Addr() != wifi4 && got.Addr() != cell6 {
++			t.Errorf("superseded source still in active uplink addresses: %v", got)
++		}
++	}
++}
+diff --git a/net/netns/netns_linux.go b/net/netns/netns_linux.go
+index 574e35c..fa254f5 100644
+--- a/net/netns/netns_linux.go
++++ b/net/netns/netns_linux.go
+@@ -62,6 +62,9 @@ func socketMarkWorks() bool {
+ // UseSocketMark reports whether SO_MARK is in use.
+ // If it doesn't, we have to use SO_BINDTODEVICE on our sockets instead.
+ func UseSocketMark() bool {
++	if runtime.GOOS == "android" {
++		return true
++	}
+ 	if forceBindToDevice() {
+ 		return false
+ 	}
+@@ -98,12 +101,6 @@ func controlC(network, address string, c syscall.RawConn) error {
+ 	var sockErr error
+ 	err := c.Control(func(fd uintptr) {
+ 		if UseSocketMark() {
+-			if runtime.GOOS == "android" {
+-				// Keep sockets to local proxies usable before netd selects a default network.
+-				if _, err := netmon.DefaultRouteInterface(); err != nil {
+-					return
+-				}
+-			}
+ 			sockErr = setBypassMark(fd)
+ 		} else {
+ 			sockErr = bindToDevice(fd)
+@@ -112,7 +109,7 @@ func controlC(network, address string, c syscall.RawConn) error {
+ 	if err != nil {
+ 		return fmt.Errorf("RawConn.Control on %T: %w", c, err)
+ 	}
+-	if sockErr != nil && ignoreErrors() {
++	if sockErr != nil && runtime.GOOS != "android" && ignoreErrors() {
+ 		// TODO(bradfitz): maybe log once? probably too spammy for e.g. CLI tools like tailscale netcheck.
+ 		return nil
+ 	}
+diff --git a/net/portmapper/portmapper.go b/net/portmapper/portmapper.go
+index cbc10a6..8b49fa4 100644
+--- a/net/portmapper/portmapper.go
++++ b/net/portmapper/portmapper.go
+@@ -909,7 +909,7 @@ func (c *Client) Probe(ctx context.Context) (res portmappertype.ProbeResult, err
+ 		}
+ 	}()
+ 
+-	uc, err := c.listenPacket(context.Background(), "udp4", ":0")
++	uc, err := c.listenPacket(ctx, "udp4", ":0")
+ 	if err != nil {
+ 		c.logf("ProbePCP: %v", err)
+ 		return res, err
+diff --git a/net/tsdial/tsdial.go b/net/tsdial/tsdial.go
+index 8c07d11..4f76199 100644
+--- a/net/tsdial/tsdial.go
++++ b/net/tsdial/tsdial.go
+@@ -334,7 +334,7 @@ func changeAffectsConn(delta *netmon.ChangeDelta, conn net.Conn) bool {
+ 		return false
+ 	}
+ 
+-	if delta.DefaultInterfaceChanged ||
++	if delta.DefaultInterfaceChanged || delta.AndroidUplinkChanged ||
+ 		delta.HasPACOrProxyConfigChanged {
+ 		return true
+ 	}
+diff --git a/net/tstun/tun.go b/net/tstun/tun.go
+index 882087d..3fbc0e1 100644
+--- a/net/tstun/tun.go
++++ b/net/tstun/tun.go
+@@ -62,7 +62,7 @@ func New(logf logger.Logf, tunName string) (tun.Device, string, error) {
+ 		// the first time and we're on Linux, try a desperate
+ 		// "modprobe tun" to load the tun module and try again.
+ 		for try := range 2 {
+-			dev, err = tun.CreateTUN(tunName, int(DefaultTUNMTU()))
++			dev, err = createTUN(tunName, int(DefaultTUNMTU()))
+ 			if err == nil || !modprobeTunHook.IsSet() {
+ 				if try > 0 {
+ 					logf("created TUN device %q after doing `modprobe tun`", tunName)
+diff --git a/net/tstun/tun_android.go b/net/tstun/tun_android.go
+new file mode 100644
+index 0000000..ea87e06
+--- /dev/null
++++ b/net/tstun/tun_android.go
+@@ -0,0 +1,128 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package tstun
++
++import (
++	"fmt"
++	"os"
++	"sync"
++	"time"
++
++	"github.com/jsimonetti/rtnetlink"
++	"github.com/mdlayher/netlink"
++	"github.com/tailscale/wireguard-go/tun"
++	"golang.org/x/sys/unix"
++)
++
++type androidTUN struct {
++	file  *os.File
++	name  string
++	link  *tunLinkMonitor
++	close func() error
++}
++
++var _ tun.Device = (*androidTUN)(nil)
++
++func createTUN(name string, mtu int) (_ tun.Device, err error) {
++	ifr, err := unix.NewIfreq(name)
++	if err != nil {
++		return nil, err
++	}
++	f, err := os.OpenFile("/dev/net/tun", os.O_RDWR|unix.O_NONBLOCK, 0)
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		if err != nil {
++			f.Close()
++		}
++	}()
++
++	ifr.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
++	raw, err := f.SyscallConn()
++	if err != nil {
++		return nil, err
++	}
++	var ioctlErr error
++	if err := raw.Control(func(fd uintptr) {
++		ioctlErr = unix.IoctlIfreq(int(fd), unix.TUNSETIFF, ifr)
++	}); err != nil {
++		return nil, err
++	}
++	if ioctlErr != nil {
++		return nil, fmt.Errorf("TUNSETIFF: %w", ioctlErr)
++	}
++	name = ifr.Name()
++	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
++	if err != nil {
++		return nil, err
++	}
++	defer unix.Close(fd)
++	ifr.SetUint32(uint32(mtu))
++	if err := unix.IoctlIfreq(fd, unix.SIOCSIFMTU, ifr); err != nil {
++		return nil, fmt.Errorf("SIOCSIFMTU: %w", err)
++	}
++	if err := unix.IoctlIfreq(fd, unix.SIOCGIFINDEX, ifr); err != nil {
++		return nil, fmt.Errorf("SIOCGIFINDEX: %w", err)
++	}
++	index := ifr.Uint32()
++
++	// Subscribe before taking the initial snapshot so no transition is lost.
++	events, err := netlink.Dial(unix.NETLINK_ROUTE, &netlink.Config{Groups: unix.RTMGRP_LINK})
++	if err != nil {
++		return nil, err
++	}
++	// Use a separate socket so a query can't consume multicast events.
++	query, err := rtnetlink.Dial(nil)
++	if err != nil {
++		events.Close()
++		return nil, err
++	}
++	snapshot := func() (rtnetlink.LinkMessage, error) {
++		if err := query.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
++			return rtnetlink.LinkMessage{}, err
++		}
++		return query.Link.Get(index)
++	}
++	initial, err := snapshot()
++	if err != nil {
++		events.Close()
++		query.Close()
++		return nil, fmt.Errorf("initial TUN link state: %w", err)
++	}
++	link := newTUNLinkMonitor(initial, events.Receive, func() {
++		events.Close()
++		query.Close()
++	}, snapshot)
++	link.mtu.CompareAndSwap(0, uint32(mtu))
++	return &androidTUN{file: f, name: name, link: link, close: sync.OnceValue(func() error {
++		link.close()
++		return f.Close()
++	})}, nil
++}
++
++func (t *androidTUN) File() *os.File           { return t.file }
++func (t *androidTUN) Name() (string, error)    { return t.name, nil }
++func (t *androidTUN) Events() <-chan tun.Event { return t.link.events }
++func (t *androidTUN) MTU() (int, error)        { return int(t.link.mtu.Load()), nil }
++func (t *androidTUN) BatchSize() int           { return 1 }
++func (t *androidTUN) Close() error             { return t.close() }
++
++func (t *androidTUN) Read(slab []byte, packets []tun.ReadPacket) (int, error) {
++	const offset = tun.ReadPacketSpacing
++	n, err := t.file.Read(slab[offset : len(slab)-offset])
++	if err != nil {
++		return 0, err
++	}
++	packets[0] = tun.ReadPacket{Offset: offset, Size: n}
++	return 1, nil
++}
++
++func (t *androidTUN) Write(bufs [][]byte, offset int) (int, error) {
++	for i, b := range bufs {
++		if _, err := t.file.Write(b[offset:]); err != nil {
++			return i, err
++		}
++	}
++	return len(bufs), nil
++}
+diff --git a/net/tstun/tun_create_notandroid.go b/net/tstun/tun_create_notandroid.go
+new file mode 100644
+index 0000000..ac889e4
+--- /dev/null
++++ b/net/tstun/tun_create_notandroid.go
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build !android && !wasm && !tamago && !aix && !solaris && !illumos
++
++package tstun
++
++import "github.com/tailscale/wireguard-go/tun"
++
++func createTUN(name string, mtu int) (tun.Device, error) { return tun.CreateTUN(name, mtu) }
+diff --git a/net/tstun/tun_link.go b/net/tstun/tun_link.go
+new file mode 100644
+index 0000000..f547f52
+--- /dev/null
++++ b/net/tstun/tun_link.go
+@@ -0,0 +1,110 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build android || linux || darwin
++
++package tstun
++
++import (
++	"errors"
++	"sync"
++	"sync/atomic"
++	"syscall"
++
++	"github.com/jsimonetti/rtnetlink"
++	"github.com/mdlayher/netlink"
++	"github.com/tailscale/wireguard-go/tun"
++)
++
++// Linux RTNL wire values, independent of the OS running the parser.
++const (
++	tunRTMNewLink = 16
++	tunRTMDelLink = 17
++	tunIFFRunning = 0x40
++)
++
++type tunLinkMonitor struct {
++	events chan tun.Event
++	stop   chan struct{}
++	mtu    atomic.Uint32
++	close  func()
++}
++
++func newTUNLinkMonitor(initial rtnetlink.LinkMessage, receive func() ([]netlink.Message, error), closeReceiver func(), snapshot func() (rtnetlink.LinkMessage, error)) *tunLinkMonitor {
++	m := &tunLinkMonitor{events: make(chan tun.Event, 1), stop: make(chan struct{})}
++	done := make(chan struct{})
++	m.close = sync.OnceFunc(func() {
++		close(m.stop)
++		closeReceiver()
++		<-done
++	})
++	lastUp := initial.Flags&tunIFFRunning != 0
++	if initial.Attributes != nil {
++		m.mtu.Store(initial.Attributes.MTU)
++	}
++	if lastUp {
++		m.events <- tun.EventUp
++	} else {
++		m.events <- tun.EventDown
++	}
++	go func() {
++		defer close(done)
++		defer close(m.events)
++		emit := func(event tun.Event) bool {
++			select {
++			case m.events <- event:
++				return true
++			case <-m.stop:
++				return false
++			}
++		}
++		apply := func(link rtnetlink.LinkMessage) bool {
++			up := link.Flags&tunIFFRunning != 0
++			var event tun.Event
++			if up != lastUp {
++				lastUp = up
++				event = tun.EventDown
++				if up {
++					event = tun.EventUp
++				}
++			}
++			a := link.Attributes
++			mtuChanged := a != nil && a.MTU != 0 && m.mtu.Swap(a.MTU) != a.MTU
++			return (event == 0 || emit(event)) && (!mtuChanged || emit(tun.EventMTUUpdate))
++		}
++		for {
++			select {
++			case <-m.stop:
++				return
++			default:
++			}
++			msgs, err := receive()
++			overflow := errors.Is(err, syscall.ENOBUFS)
++			if err != nil && !overflow {
++				return
++			}
++			for _, msg := range msgs {
++				switch msg.Header.Type {
++				case netlink.Overrun:
++					overflow = true
++				case tunRTMNewLink, tunRTMDelLink:
++					var link rtnetlink.LinkMessage
++					if err := link.UnmarshalBinary(msg.Data); err != nil || link.Index != initial.Index {
++						continue
++					}
++					if msg.Header.Type == tunRTMDelLink {
++						link.Flags = 0
++					}
++					if !apply(link) {
++						return
++					}
++				}
++			}
++			if overflow {
++				if link, err := snapshot(); err == nil && !apply(link) {
++					return
++				}
++			}
++		}
++	}()
++	return m
++}
+diff --git a/net/tstun/tun_link_test.go b/net/tstun/tun_link_test.go
+new file mode 100644
+index 0000000..3b5c9b4
+--- /dev/null
++++ b/net/tstun/tun_link_test.go
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build android || linux || darwin
++
++package tstun
++
++import (
++	"os"
++	"sync"
++	"syscall"
++	"testing"
++	"time"
++
++	"github.com/jsimonetti/rtnetlink"
++	"github.com/mdlayher/netlink"
++	"github.com/tailscale/wireguard-go/tun"
++)
++
++func TestTUNLinkMonitor(t *testing.T) {
++	type recv struct {
++		msgs []netlink.Message
++		err  error
++	}
++	input := make(chan recv)
++	stop := make(chan struct{})
++	link := func(index, flags, mtu uint32) rtnetlink.LinkMessage {
++		return rtnetlink.LinkMessage{Index: index, Flags: flags, Attributes: &rtnetlink.LinkAttributes{MTU: mtu}}
++	}
++	m := newTUNLinkMonitor(link(7, 0, 1280), func() ([]netlink.Message, error) {
++		select {
++		case r := <-input:
++			return r.msgs, r.err
++		case <-stop:
++			return nil, os.ErrClosed
++		}
++	}, func() { close(stop) }, func() (rtnetlink.LinkMessage, error) { return link(7, 0, 1300), nil })
++	t.Cleanup(m.close)
++	check := func(event tun.Event, mtu uint32) {
++		t.Helper()
++		select {
++		case got := <-m.events:
++			if got != event || m.mtu.Load() != mtu {
++				t.Fatalf("event, MTU = %v, %v; want %v, %v", got, m.mtu.Load(), event, mtu)
++			}
++		case <-time.After(2 * time.Second):
++			t.Fatalf("timed out waiting for event %v", event)
++		}
++	}
++	message := func(l rtnetlink.LinkMessage) netlink.Message {
++		t.Helper()
++		b, err := l.MarshalBinary()
++		if err != nil {
++			t.Fatal(err)
++		}
++		return netlink.Message{Header: netlink.Header{Type: tunRTMNewLink}, Data: b}
++	}
++	check(tun.EventDown, 1280)
++	input <- recv{msgs: []netlink.Message{message(link(8, tunIFFRunning, 1500)), message(link(7, tunIFFRunning, 1380))}}
++	check(tun.EventUp, 1380)
++	check(tun.EventMTUUpdate, 1380)
++	input <- recv{err: syscall.ENOBUFS}
++	check(tun.EventDown, 1300)
++	check(tun.EventMTUUpdate, 1300)
++	m.close()
++	if _, ok := <-m.events; ok {
++		t.Fatal("event channel still open")
++	}
++}
++
++func TestTUNLinkMonitorCloseWithUnreadEvents(t *testing.T) {
++	started := make(chan struct{})
++	msg, err := (&rtnetlink.LinkMessage{Index: 7, Flags: tunIFFRunning}).MarshalBinary()
++	if err != nil {
++		t.Fatal(err)
++	}
++	m := newTUNLinkMonitor(rtnetlink.LinkMessage{Index: 7}, func() ([]netlink.Message, error) {
++		close(started)
++		return []netlink.Message{{Header: netlink.Header{Type: tunRTMNewLink}, Data: msg}}, nil
++	}, func() {}, nil)
++	<-started
++	done := make(chan struct{})
++	go func() {
++		var wg sync.WaitGroup
++		wg.Go(m.close)
++		wg.Go(m.close)
++		wg.Wait()
++		close(done)
++	}()
++	select {
++	case <-done:
++	case <-time.After(2 * time.Second):
++		t.Fatal("Close blocked on an unread event")
++	}
++	for range m.events {
++	}
++}
+diff --git a/wgengine/magicsock/derp.go b/wgengine/magicsock/derp.go
+index 0201162..ce4b104 100644
+--- a/wgengine/magicsock/derp.go
++++ b/wgengine/magicsock/derp.go
+@@ -904,17 +904,19 @@ func (c *Conn) DebugBreakDERPConns() error {
+ 
+ // maybeCloseDERPsOnRebind, in response to a rebind, closes all
+ // DERP connections that don't have a local address in okayLocalIPs
+-// and pings all those that do.
++// and pings all those that do. With no known active IPs, all connections
++// are checked by ping instead of assuming their local address is stale.
+ func (c *Conn) maybeCloseDERPsOnRebind(okayLocalIPs []netip.Prefix) {
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
++	generation := c.uplinkGeneration
+ 	for regionID, ad := range c.activeDerp {
+ 		la, err := ad.c.LocalAddr()
+ 		if err != nil {
+ 			c.closeOrReconnectDERPLocked(regionID, "rebind-no-localaddr")
+ 			continue
+ 		}
+-		if !tsaddr.PrefixesContainsIP(okayLocalIPs, la.Addr()) {
++		if len(okayLocalIPs) != 0 && !tsaddr.PrefixesContainsIP(okayLocalIPs, la.Addr()) {
+ 			c.closeOrReconnectDERPLocked(regionID, "rebind-default-route-change")
+ 			continue
+ 		}
+@@ -925,7 +927,9 @@ func (c *Conn) maybeCloseDERPsOnRebind(okayLocalIPs []netip.Prefix) {
+ 			if err := dc.Ping(ctx); err != nil {
+ 				c.mu.Lock()
+ 				defer c.mu.Unlock()
+-				c.closeOrReconnectDERPLocked(regionID, "rebind-ping-fail")
++				if c.uplinkGeneration == generation && c.activeDerp[regionID].c == dc {
++					c.closeOrReconnectDERPLocked(regionID, "rebind-ping-fail")
++				}
+ 				return
+ 			}
+ 			c.logf("post-rebind ping of DERP region %d okay", regionID)
+diff --git a/wgengine/magicsock/endpoint.go b/wgengine/magicsock/endpoint.go
+index f4304fe..4afcd78 100644
+--- a/wgengine/magicsock/endpoint.go
++++ b/wgengine/magicsock/endpoint.go
+@@ -10,6 +10,7 @@
+ 	"errors"
+ 	"fmt"
+ 	"iter"
++	"maps"
+ 	"math"
+ 	"math/rand/v2"
+ 	"net"
+@@ -34,7 +35,6 @@
+ 	"tailscale.com/types/bools"
+ 	"tailscale.com/types/key"
+ 	"tailscale.com/types/logger"
+-	"tailscale.com/util/mak"
+ 	"tailscale.com/util/ringlog"
+ 	"tailscale.com/util/slicesx"
+ )
+@@ -95,6 +95,7 @@ type endpoint struct {
+ 	sentPing           map[stun.TxID]sentPing
+ 	endpointState      map[netip.AddrPort]*endpointState // netip.AddrPort type for key (instead of [epAddr]) as [endpointState] is irrelevant for Geneve-encapsulated paths
+ 	isCallMeMaybeEP    map[netip.AddrPort]bool
++	lastCallMeMaybe    mono.Time
+ 
+ 	// The following fields are related to the new "silent disco"
+ 	// implementation that's a WIP as of 2022-10-20.
+@@ -1879,6 +1880,7 @@ func (de *endpoint) noteConnectivityChange() {
+ 
+ 	de.clearBestAddrLocked()
+ 
++	de.lastCallMeMaybe = 0
+ 	for k := range de.endpointState {
+ 		de.endpointState[k].clear()
+ 	}
+@@ -2155,11 +2157,8 @@ func (de *endpoint) handleCallMeMaybe(m *disco.CallMeMaybe) {
+ 	de.mu.Lock()
+ 	defer de.mu.Unlock()
+ 
+-	now := time.Now()
+-	for ep := range de.isCallMeMaybeEP {
+-		de.isCallMeMaybeEP[ep] = false // mark for deletion
+-	}
+-	var newEPs []netip.AddrPort
++	monoNow := mono.Now()
++	candidates := make(map[netip.AddrPort]bool, len(m.MyNumber))
+ 	for _, ep := range m.MyNumber {
+ 		if ep.Addr().Is6() && ep.Addr().IsLinkLocalUnicast() {
+ 			// We send these out, but ignore them for now.
+@@ -2167,7 +2166,17 @@ func (de *endpoint) handleCallMeMaybe(m *disco.CallMeMaybe) {
+ 			// for these.
+ 			continue
+ 		}
+-		mak.Set(&de.isCallMeMaybeEP, ep, true)
++		candidates[ep] = true
++	}
++	if de.lastCallMeMaybe != 0 && monoNow.Sub(de.lastCallMeMaybe) < 3*time.Second &&
++		maps.Equal(candidates, de.isCallMeMaybeEP) {
++		return
++	}
++	de.lastCallMeMaybe = monoNow
++
++	now := time.Now()
++	var newEPs []netip.AddrPort
++	for ep := range candidates {
+ 		if es, ok := de.endpointState[ep]; ok {
+ 			es.callMeMaybeTime = now
+ 		} else {
+@@ -2196,19 +2205,18 @@ func (de *endpoint) handleCallMeMaybe(m *disco.CallMeMaybe) {
+ 
+ 	// Delete any prior CallMeMaybe endpoints that weren't included
+ 	// in this message.
+-	for ep, want := range de.isCallMeMaybeEP {
+-		if !want {
+-			delete(de.isCallMeMaybeEP, ep)
++	for ep := range de.isCallMeMaybeEP {
++		if !candidates[ep] {
+ 			de.deleteEndpointLocked("handleCallMeMaybe", ep)
+ 		}
+ 	}
++	de.isCallMeMaybeEP = candidates
+ 
+ 	// Zero out all the lastPing times to force sendPingsLocked to send new ones,
+ 	// even if it's been less than 5 seconds ago.
+ 	for _, st := range de.endpointState {
+ 		st.lastPing = 0
+ 	}
+-	monoNow := mono.Now()
+ 	de.sendDiscoPingsLocked(monoNow, false)
+ 
+ 	// This hook is required to trigger peer relay path discovery around
+diff --git a/wgengine/magicsock/endpoint_tracker.go b/wgengine/magicsock/endpoint_tracker.go
+index 372f346..7b441d9 100644
+--- a/wgengine/magicsock/endpoint_tracker.go
++++ b/wgengine/magicsock/endpoint_tracker.go
+@@ -111,6 +111,12 @@ type endpointTracker struct {
+ 	endpoints map[netip.Addr]*endpointHeap
+ }
+ 
++func (et *endpointTracker) clear() {
++	et.mu.Lock()
++	defer et.mu.Unlock()
++	et.endpoints = nil
++}
++
+ // update takes as input the current sent of discovered endpoints and the
+ // current time, and returns the set of endpoints plus any previous-cached and
+ // non-expired endpoints that should be advertised to peers.
+diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index d68f60d..9e1ca60 100644
+--- a/wgengine/magicsock/magicsock.go
++++ b/wgengine/magicsock/magicsock.go
+@@ -316,7 +316,11 @@ type Conn struct {
+ 
+ 	// lastEndpointsTime is the last time the endpoints were updated,
+ 	// even if there was no change.
+-	lastEndpointsTime time.Time
++	lastEndpointsTime     time.Time
++	uplinkGeneration      uint64
++	uplinkChanging        bool
++	uplinkRefreshPending  bool
++	endpointRefreshCancel context.CancelFunc
+ 
+ 	// onEndpointRefreshed are funcs to run (in their own goroutines)
+ 	// when endpoints are refreshed.
+@@ -924,6 +928,18 @@ func (c *Conn) updateEndpoints(why string) {
+ 		c.muCond.Broadcast()
+ 	}()
+ 	c.dlogf("[v1] magicsock: starting endpoint update (%s)", why)
++	c.mu.Lock()
++	if c.uplinkChanging {
++		c.mu.Unlock()
++		return
++	}
++	generation := c.uplinkGeneration
++	uplinkRefresh := c.uplinkRefreshPending
++	c.uplinkRefreshPending = false
++	ctx, cancel := context.WithCancel(c.connCtx)
++	c.endpointRefreshCancel = cancel
++	c.mu.Unlock()
++	defer cancel()
+ 	if hasUDPTransport && c.noV4Send.Load() && !c.onlyTCP443.Load() && !hostinfo.IsInVM86() {
+ 		c.mu.Lock()
+ 		closed := c.closed
+@@ -934,15 +950,18 @@ func (c *Conn) updateEndpoints(why string) {
+ 		}
+ 	}
+ 
+-	endpoints, err := c.determineEndpoints(c.connCtx)
++	endpoints, err := c.determineEndpoints(ctx, generation, uplinkRefresh)
+ 	if err != nil {
++		if ctx.Err() != nil {
++			return
++		}
+ 		c.logf("magicsock: endpoint update (%s) failed: %v", why, err)
+ 		// TODO(crawshaw): are there any conditions under which
+ 		// we should trigger a retry based on the error here?
+ 		return
+ 	}
+ 
+-	if c.setEndpoints(endpoints) {
++	if c.setEndpoints(endpoints, generation) {
+ 		c.logEndpointChange(endpoints)
+ 		c.epFunc(endpoints)
+ 	}
+@@ -950,7 +969,7 @@ func (c *Conn) updateEndpoints(why string) {
+ 
+ // setEndpoints records the new endpoints, reporting whether they're changed.
+ // It takes ownership of the slice.
+-func (c *Conn) setEndpoints(endpoints []tailcfg.Endpoint) (changed bool) {
++func (c *Conn) setEndpoints(endpoints []tailcfg.Endpoint, generation uint64) (changed bool) {
+ 	anySTUN := false
+ 	for _, ep := range endpoints {
+ 		if ep.Type == tailcfg.EndpointSTUN {
+@@ -961,6 +980,9 @@ func (c *Conn) setEndpoints(endpoints []tailcfg.Endpoint) (changed bool) {
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
+ 
++	if generation != c.uplinkGeneration {
++		return false
++	}
+ 	if !anySTUN && c.derpMap == nil && !inTest() {
+ 		// Don't bother storing or reporting this yet. We
+ 		// don't have a DERP map or any STUN entries, so we're
+@@ -1022,11 +1044,15 @@ func (c *Conn) setNetInfoHavePortMap() {
+ 	c.callNetInfoCallbackLocked(ni)
+ }
+ 
+-func (c *Conn) updateNetInfo(ctx context.Context) (*netcheck.Report, error) {
++func (c *Conn) updateNetInfo(ctx context.Context, uplinkRefresh bool) (*netcheck.Report, error) {
+ 	c.mu.Lock()
+ 	dm := c.derpMap
++	home := c.myDerp
+ 	c.mu.Unlock()
+ 
++	if !uplinkRefresh {
++		home = 0
++	}
+ 	if dm == nil || c.networkDown() {
+ 		return new(netcheck.Report), nil
+ 	}
+@@ -1042,15 +1068,19 @@ func (c *Conn) updateNetInfo(ctx context.Context) (*netcheck.Report, error) {
+ 		// the exact same state in two different places.
+ 		GetLastDERPActivity: c.health.GetDERPRegionReceivedTime,
+ 		OnlyTCP443:          c.onlyTCP443.Load(),
++		UplinkHomeDERP:      home,
+ 	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 
+ 	c.lastNetCheckReport.Store(report)
+ 	c.noV4.Store(!report.IPv4)
+ 	c.noV6.Store(!report.IPv6)
+-	c.noV4Send.Store(!report.IPv4CanSend)
++	c.noV4Send.Store(report.IPv4SendError && !report.IPv4CanSend)
+ 
+ 	ni := &tailcfg.NetInfo{
+ 		DERPLatency:           map[string]float64{},
+@@ -1275,14 +1305,17 @@ func (c *Conn) RotateDiscoKey() {
+ // without validating if the node can be reached via those endpoints.
+ //
+ // c.mu must NOT be held.
+-func (c *Conn) determineEndpoints(ctx context.Context) ([]tailcfg.Endpoint, error) {
++func (c *Conn) determineEndpoints(ctx context.Context, generation uint64, uplinkRefresh bool) ([]tailcfg.Endpoint, error) {
+ 	var havePortmap bool
+ 	var portmapExt netip.AddrPort
+ 	if runtime.GOOS != "js" && c.portMapper != nil {
++		if uplinkRefresh {
++			c.portMapper.NoteNetworkDown()
++		}
+ 		portmapExt, havePortmap = c.portMapper.GetCachedMappingOrStartCreatingOne()
+ 	}
+ 
+-	nr, err := c.updateNetInfo(ctx)
++	nr, err := c.updateNetInfo(ctx, uplinkRefresh)
+ 	if err != nil {
+ 		c.logf("magicsock.Conn.determineEndpoints: updateNetInfo: %v", err)
+ 		return nil, err
+@@ -1396,7 +1429,13 @@ func (c *Conn) determineEndpoints(ctx context.Context) ([]tailcfg.Endpoint, erro
+ 	// For now, though, rely on a minor LinkChange event causing this to
+ 	// re-run.
+ 	if buildfeatures.HasNATTraversal {
++		c.mu.Lock()
++		if generation != c.uplinkGeneration {
++			c.mu.Unlock()
++			return nil, context.Canceled
++		}
+ 		eps = c.endpointTracker.update(time.Now(), eps)
++		c.mu.Unlock()
+ 	}
+ 
+ 	for _, ep := range c.staticEndpoints.All() {
+@@ -3914,6 +3953,40 @@ func (c *Conn) Rebind() {
+ 	c.resetEndpointStates()
+ }
+ 
++// AdvanceUplinkGeneration invalidates results from the superseded uplink.
++func (c *Conn) AdvanceUplinkGeneration() {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.uplinkGeneration++
++	c.uplinkChanging = true
++	c.uplinkRefreshPending = true
++	if c.endpointRefreshCancel != nil {
++		c.endpointRefreshCancel()
++	}
++	c.endpointTracker.clear()
++	c.lastEndpointsTime = time.Time{}
++	c.noV4Send.Store(false)
++}
++
++// RebindAfterUplinkChange checks DERP independently of UDP bind success.
++// A nil IP list means the OS could not identify the active source addresses.
++func (c *Conn) RebindAfterUplinkChange(up bool, ips []netip.Prefix) {
++	defer func() {
++		c.mu.Lock()
++		defer c.mu.Unlock()
++		c.uplinkChanging = false
++	}()
++	if !up {
++		return
++	}
++	metricRebindCalls.Add(1)
++	c.maybeCloseDERPsOnRebind(ips)
++	if err := c.rebind(keepCurrentPort); err != nil {
++		c.logf("%v", err)
++	}
++	c.resetEndpointStates()
++}
++
+ // resetEndpointStates resets the preferred address for all peers.
+ // This is called when connectivity changes enough that we no longer
+ // trust the old routes.
+diff --git a/wgengine/magicsock/uplink_test.go b/wgengine/magicsock/uplink_test.go
+new file mode 100644
+index 0000000..bad0661
+--- /dev/null
++++ b/wgengine/magicsock/uplink_test.go
+@@ -0,0 +1,45 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"net/netip"
++	"testing"
++	"time"
++
++	"tailscale.com/disco"
++	"tailscale.com/tailcfg"
++)
++
++func TestCallMeMaybeDeduplicatesCandidateSets(t *testing.T) {
++	de := &endpoint{c: new(Conn), endpointState: make(map[netip.AddrPort]*endpointState)}
++	a, b, c := netip.MustParseAddrPort("192.0.2.1:1000"), netip.MustParseAddrPort("192.0.2.2:1000"), netip.MustParseAddrPort("192.0.2.3:1000")
++	de.handleCallMeMaybe(&disco.CallMeMaybe{MyNumber: []netip.AddrPort{a, b}})
++	first := de.lastFullPing
++	if first == 0 {
++		t.Fatal("first candidate set did not request a discovery ping")
++	}
++	de.handleCallMeMaybe(&disco.CallMeMaybe{MyNumber: []netip.AddrPort{b, a, a}})
++	if de.lastFullPing != first {
++		t.Fatal("equivalent candidate set requested another discovery ping")
++	}
++	de.handleCallMeMaybe(&disco.CallMeMaybe{MyNumber: []netip.AddrPort{a, c}})
++	if de.lastFullPing == first || de.endpointState[c] == nil {
++		t.Fatal("new candidate did not trigger immediate discovery")
++	}
++}
++
++func TestUplinkGenerationDiscardsCachedPublicEndpoints(t *testing.T) {
++	c := new(Conn)
++	old := []tailcfg.Endpoint{{Addr: netip.MustParseAddrPort("192.0.2.1:41641"), Type: tailcfg.EndpointSTUN}}
++	now := time.Now()
++	c.endpointTracker.update(now, old)
++	c.lastEndpointsTime = now
++	c.AdvanceUplinkGeneration()
++	if c.setEndpoints(old, 0) {
++		t.Fatal("a report from the old generation was accepted")
++	}
++	if !c.lastEndpointsTime.IsZero() || len(c.endpointTracker.update(now, nil)) != 0 {
++		t.Fatal("old endpoint data is still available as fresh candidates")
++	}
++}
+diff --git a/wgengine/userspace.go b/wgengine/userspace.go
+index cc45fd4..5e3d398 100644
+--- a/wgengine/userspace.go
++++ b/wgengine/userspace.go
+@@ -1164,7 +1164,14 @@ func (e *userspaceEngine) linkChange(delta *netmon.ChangeDelta) {
+ 	}
+ 
+ 	e.health.SetAnyInterfaceUp(up)
+-	if !up || delta.RebindLikelyRequired {
++	if runtime.GOOS == "android" {
++		if delta.AndroidUplinkChanged {
++			e.magicConn.AdvanceUplinkGeneration()
++		}
++		if delta.RebindLikelyRequired || delta.InterfaceIPsChanged || delta.AvailableProtocolsChanged || delta.TimeJumped() {
++			e.dns.RefreshAndroidDNS()
++		}
++	} else if !up || delta.RebindLikelyRequired {
+ 		if err := e.dns.FlushCaches(); err != nil {
+ 			e.logf("wgengine: dns flush failed after major link change: %v", err)
+ 		}
+@@ -1186,10 +1193,10 @@ func (e *userspaceEngine) linkChange(delta *netmon.ChangeDelta) {
+ 	// via [dns.Manager.RecompileDNSConfig] when it detects any change in the
+ 	// nameservers.
+ 	//
+-	// TODO: On Android, Darwin-tailscaled, and openbsd, why do we need this?
++	// TODO: On Darwin-tailscaled and openbsd, why do we need this?
+ 	if delta.RebindLikelyRequired && up {
+ 		switch runtime.GOOS {
+-		case "linux", "android", "ios", "darwin", "openbsd":
++		case "linux", "ios", "darwin", "openbsd":
+ 			e.wgLock.Lock()
+ 			dnsCfg := e.lastDNSConfig
+ 			e.wgLock.Unlock()
+@@ -1206,6 +1213,9 @@ func (e *userspaceEngine) linkChange(delta *netmon.ChangeDelta) {
+ 	}
+ 
+ 	e.magicConn.SetNetworkUp(up)
++	if delta.AndroidUplinkChanged {
++		e.magicConn.RebindAfterUplinkChange(up, delta.CurrentState().AndroidUplinkIPs())
++	}
+ 
+ 	why := "link-change-minor"
+ 	if delta.RebindLikelyRequired {
+@@ -1217,7 +1227,7 @@ func (e *userspaceEngine) linkChange(delta *netmon.ChangeDelta) {
+ 
+ 	// If we're up and it's a minor change, just send a STUN ping
+ 	if up {
+-		if delta.RebindLikelyRequired {
++		if delta.RebindLikelyRequired && !delta.AndroidUplinkChanged {
+ 			e.magicConn.Rebind()
+ 		}
+ 		e.magicConn.ReSTUN(why)

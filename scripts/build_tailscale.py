@@ -32,6 +32,7 @@ PATCHES = (
     "05-android-ssh-and-osuser.patch",
     "06-disable-self-update.patch",
     "07-android-taildroid-extension.patch",
+    "08-android-mobile-sleep-and-handoff.patch",
 )
 ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
