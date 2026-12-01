@@ -51,6 +51,7 @@ import moe.kmou424.taildroid.core.TailscaleStatus
 import moe.kmou424.taildroid.core.TailscaleStatusParser
 import moe.kmou424.taildroid.core.discardPendingLogin
 import moe.kmou424.taildroid.core.displayName
+import moe.kmou424.taildroid.core.hasNotificationPermission
 import moe.kmou424.taildroid.core.listAndroidPackages
 import moe.kmou424.taildroid.core.reconcilePendingLogin
 import moe.kmou424.taildroid.core.resolveModuleHealth
@@ -93,6 +94,7 @@ data class RuntimeState(
     val coreRestartRequired: Boolean = false,
     val pendingLogin: PendingLoginState? = null,
     val moduleProbe: RootModuleSnapshot? = null,
+    val notificationsEnabled: Boolean = true,
 ) {
     val previousAccountName: String?
         get() {
@@ -182,7 +184,7 @@ class TaildroidViewModel(
     private val receivedFiles = ReceivedFiles(app, runner)
     private val store = ThemeSettingsStore(app)
     private val mutex = Mutex()
-    private val updates = MutableStateFlow(RuntimeState())
+    private val updates = MutableStateFlow(RuntimeState(notificationsEnabled = app.hasNotificationPermission()))
     private val messages = Channel<String>(Channel.BUFFERED)
     private val authLinks = AuthLinkEvents()
     private var loginJob: Job? = null
@@ -205,6 +207,10 @@ class TaildroidViewModel(
     fun setKeyColor(seed: Int) = action { store.setKeyColor(seed) }
 
     fun setFloatingBottomBar(floating: Boolean) = action { store.setFloatingBottomBar(floating) }
+
+    fun syncNotificationPermission(enabled: Boolean) {
+        updates.update { it.copy(notificationsEnabled = enabled) }
+    }
 
     fun refresh() {
         viewModelScope.launch {

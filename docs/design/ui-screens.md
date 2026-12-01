@@ -13,7 +13,8 @@ Top-Level Tabs (HorizontalPager)
 ├── Overview (Tab 1)
 │   ├── → AppearanceScreen
 │   ├── → ExitNodeScreen
-│   └── → RuntimeScreen (via conditional health banner)
+│   ├── → RuntimeScreen (via conditional health banner)
+│   └── → Android App Notification Settings (via notification warning)
 ├── Peers (Tab 2)
 │   └── → PeerDetailScreen
 ├── Taildrop (Tab 3)
@@ -39,7 +40,7 @@ Top-Level Tabs (HorizontalPager)
 Designed with **pure vertical native card rhythm (zero Bento grids)** — keeping high-signal Tailnet status inside each design system's standard card and list patterns while delegating heavy daemon controls and troubleshooting to secondary screens:
 
 1. **Top Bar:** Collapsing title (`Overview`) with a circular Appearance action in Miuix and a filled tonal icon action in Material 3.
-2. **Conditional Health Banner:** Root access, module health, a down daemon, and account authentication surface as warning or error banners. Each banner has a tinted badge, a title, one line of guidance, and a chevron; tapping anywhere on it opens `RuntimeScreen`.
+2. **Conditional Banner:** Root access, module health, and a down daemon take precedence and open `RuntimeScreen`. When the Root module is ready and the daemon is not down, disabled notifications show a warning that opens Android App Notification Settings directly.
 3. **Card 1 — Primary Connection Status Card:**
    - Running, Connecting, Needs Login, Stopped, Daemon Down, and Unknown each use a state icon in a medallion, a prominent state title, and a top-right status tag. The subtitle shows the MagicDNS name or Tailscale IP when connected, and guidance otherwise.
    - The semantic gradient distinguishes running, offline, and authentication. The full-width primary action follows the current state: connect, disconnect, start the daemon, open sign-in, or open Runtime. When a sign-in URL is available, a compact trailing icon copies it. Whenever a cancellable pending OAuth login (`PendingLoginState`, excluding `NeedsMachineAuth`) is active, a `48.dp` trailing `×` cancel button opens a secondary confirmation dialog (naming the previous saved account to restore when available, or local profile reset otherwise), interrupting any in-flight CLI login and syncing with `AccountsScreen`.
@@ -67,7 +68,7 @@ Designed with **pure vertical native card rhythm (zero Bento grids)** — keepin
 - **Receive Settings Group:**
   - `Auto-Receive` toggle (**default ON** on supporting Root modules) — saves files on arrival in `DirectFileMode`. The Root module passes `TAILDROID_TAILDROP_DIR` to `tailscaled` at startup and hot-reloads changes live via `/localapi/v0/taildroid/taildrop` without restarting `tailscaled`, with zero resident receiver processes or periodic polling. The toggle is off and disabled when the setting is unavailable.
   - `Save Folder` (displays `/sdcard/Download/Taildrop`, opens edit dialog)
-- **Recently Received Group:** File-icon rows show filename, size, and timestamp. Tap a row to open it or its trailing icon to share it. Long-press a row for a quick menu with `Open` and `Share`. An icon-led empty state explains where saved files appear.
+- **Recently Received Group:** File-icon rows show filename, size, and timestamp. Tap a row to open it or its trailing icon to share it. Long-press a row for a quick menu with `Open` and `Share`. An icon-led empty state explains where saved files appear. The active `Taildrop` tab refreshes on resume and on in-process arrival events, independent of notification access.
 - **Share Sheet (`ShareToTaildropActivity`):** Handles `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with an idiomatic peer-picker sheet matching the active `UiMode`.
 
 ### 2.4 Settings (`ui/screen/settings/`)
@@ -118,7 +119,7 @@ Dedicated read-only diagnostics and operational control screen for `tailscaled` 
 3. **Device Capabilities Group (backed by `taildroid-ctl status --json` `capabilities`):**
    - Renders structured hardware and runtime readiness rows with status pills for `Kernel TUN`, `Kernel WireGuard`, `UID Split Tunneling`, `Live Hot-Reload`, `IPv6 Global`, and `SocketKeepalive Offload` (`Wi-Fi` and `Cellular` slot counts when available).
 4. **Environment Readiness Section (secondary troubleshooting list backed by `taildroid-ctl doctor --json`):**
-   - The bottom group expands to show pass/warn/fail checks for daemon prerequisites (including `split_tunnel` dual-stack `uidrange` policy rule support). `Re-check environment` in `More` expands the group and reruns the checks; pull to refresh also reruns the checks when the module is available.
+   - The bottom group expands to show pass/warn/fail checks for daemon prerequisites (including `split_tunnel` dual-stack `uidrange` policy rule support) and a Companion app notification check. The notification check contributes to the pass count once a doctor report is available; its warning row opens Android App Notification Settings directly. `Re-check environment` in `More` expands the group and reruns the checks; pull to refresh also reruns the checks when the module is available.
 
 ### 3.3 Appearance (`ui/screen/appearance/`)
 
@@ -156,4 +157,5 @@ Dedicated read-only diagnostics and operational control screen for `tailscaled` 
 ## 4. System Integration
 
 - **Quick Settings Tile (`TailscaleTileService`):** Uses `ic_qs_taildroid`, displays the current connection state, and toggles `tailscale up` / `tailscale down` via root shell without launching `MainActivity`. A tap while the daemon is stopped starts it before bringing Tailscale up. `MainActivity` declares `android.service.quicksettings.action.QS_TILE_PREFERENCES`, so long-pressing the tile opens TailDroid at `Tab.Overview`.
-- **Taildrop Arrival Receiver (`TaildropReceivedReceiver`):** Exported receiver gated by `android.permission.DUMP` listening for `moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED` emitted by `tailscaled`'s `feature/taildroid` extension after a `DirectFileMode` file completes. It validates the shared-storage path, awaits `MediaScannerConnection.scanFile` (bounded by a 3-second timeout inside `goAsync()`), and posts an arrival notification on channel `taildrop_received` whose tap intent (`ACTION_OPEN_TAILDROP`) navigates directly to `Tab.Taildrop` and refreshes received files.
+- **Notification Access:** On Android 13 and newer, the main app entry requests `POST_NOTIFICATIONS` once when needed. The Companion app rechecks access when returning to the foreground.
+- **Taildrop Arrival Receiver (`TaildropReceivedReceiver`):** Exported receiver gated by `android.permission.DUMP` listening for `moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED` emitted by `tailscaled`'s `feature/taildroid` extension after a `DirectFileMode` file completes. It validates the shared-storage path, awaits `MediaScannerConnection.scanFile` (bounded by a 3-second timeout inside `goAsync()`), and emits an in-process arrival event. When notifications are enabled, it posts an alert on channel `taildrop_received` whose tap intent (`ACTION_OPEN_TAILDROP`) navigates directly to `Tab.Taildrop` and refreshes received files.

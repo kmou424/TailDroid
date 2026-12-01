@@ -1,12 +1,12 @@
 package moe.kmou424.taildroid.ui
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -18,10 +18,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -34,6 +36,10 @@ import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.LogSource
 import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.core.TailscaleOptions
+import moe.kmou424.taildroid.core.hasNotificationPermission
+import moe.kmou424.taildroid.core.markInitialNotificationPrompt
+import moe.kmou424.taildroid.core.openNotificationSettings
+import moe.kmou424.taildroid.transfer.TaildropArrivalEvents
 import moe.kmou424.taildroid.ui.component.bottombar.Tab
 import moe.kmou424.taildroid.ui.screen.about.AboutActions
 import moe.kmou424.taildroid.ui.screen.about.AboutScreen
@@ -110,13 +116,13 @@ internal fun TaildroidApp(
     var taildropRefresh by rememberSaveable { mutableIntStateOf(0) }
     val resetRequest = homeRequest?.takeUnless { it.id == appliedHomeReset }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by model.runtime.collectAsStateWithLifecycle()
     val peerLatencies by model.peerLatencies.collectAsStateWithLifecycle()
     val probingPeers by model.probingPeers.collectAsStateWithLifecycle()
     val livePing by model.livePing.collectAsStateWithLifecycle()
     var chosenFiles by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var directTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    var askNotifications by rememberSaveable { mutableStateOf(true) }
     val pickDocuments =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) {
@@ -125,21 +131,29 @@ internal fun TaildroidApp(
             }
             directTarget = null
         }
-    val permissions =
+    val notificationPermission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-            pickDocuments.launch(arrayOf("*/*"))
+            model.syncNotificationPermission(context.hasNotificationPermission())
         }
+    LaunchedEffect(Unit) {
+        val enabled = context.hasNotificationPermission()
+        model.syncNotificationPermission(enabled)
+        if (Build.VERSION.SDK_INT >= 33 && !enabled && context.markInitialNotificationPrompt()) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val lifecycle = lifecycleOwner.lifecycle
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) model.syncNotificationPermission(context.hasNotificationPermission())
+            }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val pick: (Peer?) -> Unit = { peer ->
         directTarget = peer?.target
-        if (askNotifications &&
-            Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            askNotifications = false
-            permissions.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            pickDocuments.launch(arrayOf("*/*"))
-        }
+        pickDocuments.launch(arrayOf("*/*"))
     }
     val tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit = { tab, active, select, push ->
         val page: (SettingsPage) -> Unit = { push(Route.settings(it)) }
@@ -158,6 +172,7 @@ internal fun TaildroidApp(
                         context::copyText,
                         context::openWeb,
                         cancelLogin = model::cancelPendingLogin,
+                        openNotificationSettings = context::openNotificationSettings,
                     ),
                 )
             Tab.Peers ->
@@ -172,10 +187,14 @@ internal fun TaildroidApp(
                     active = active,
                 )
             Tab.Taildrop -> {
-                val lifecycle = LocalLifecycleOwner.current.lifecycle
+                val lifecycle = lifecycleOwner.lifecycle
                 LaunchedEffect(lifecycle, active, state.taildropDir, state.module != null, taildropRefresh) {
                     if (active && state.module != null) {
-                        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.recentFiles() }
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                            TaildropArrivalEvents.arrivals
+                                .onSubscription { model.recentFiles() }
+                                .collect { model.recentFiles() }
+                        }
                     }
                 }
                 TaildropScreen(
@@ -384,6 +403,7 @@ private fun SettingsDestination(
                     refresh = model::refresh,
                     install = model::installModule,
                     reboot = model::rebootDevice,
+                    openNotificationSettings = context::openNotificationSettings,
                 ),
             )
         SettingsPage.NetworkAccess ->

@@ -15,6 +15,13 @@ internal enum class ConnectionState { Running, Connecting, NeedsLogin, Stopped, 
 
 internal enum class HeroAction { Power, SignIn, Runtime }
 
+internal enum class OverviewAlertAction { Runtime, NotificationSettings }
+
+internal data class OverviewAlert(
+    val notice: ModuleHealthNotice,
+    val action: OverviewAlertAction = OverviewAlertAction.Runtime,
+)
+
 data class OverviewUiState(
     val runtime: RuntimeState,
     val cancelConfirmOpen: Boolean = false,
@@ -140,17 +147,31 @@ data class OverviewUiState(
             ConnectionState.Unknown -> PathStatus(text(R.string.unknown), StatusTone.NEUTRAL)
             else -> PathStatus(text(R.string.offline), StatusTone.NEUTRAL)
         }
-    internal val alert: ModuleHealthNotice? =
+    internal val alert: OverviewAlert? =
         when (runtime.health) {
             ModuleHealth.Ready ->
-                if (connection == ConnectionState.DaemonDown) {
-                    ModuleHealthNotice(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR)
-                } else {
-                    null
+                when {
+                    connection == ConnectionState.DaemonDown ->
+                        OverviewAlert(ModuleHealthNotice(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR))
+                    !runtime.notificationsEnabled ->
+                        OverviewAlert(
+                            ModuleHealthNotice(R.string.notifications_disabled, R.string.notifications_disabled_hint, StatusTone.WARNING),
+                            OverviewAlertAction.NotificationSettings,
+                        )
+                    else -> null
                 }
-            ModuleHealth.PendingReboot -> runtime.moduleHealthNotice?.copy(summary = R.string.module_pending_reboot_overview_hint)
-            else -> runtime.moduleHealthNotice
+            ModuleHealth.PendingReboot ->
+                runtime.moduleHealthNotice?.let { OverviewAlert(it.copy(summary = R.string.module_pending_reboot_overview_hint)) }
+            else -> runtime.moduleHealthNotice?.let { OverviewAlert(it) }
         }
+
+    internal fun performAlertAction(actions: OverviewActions) {
+        when (alert?.action) {
+            OverviewAlertAction.Runtime -> actions.runtime()
+            OverviewAlertAction.NotificationSettings -> actions.openNotificationSettings()
+            null -> Unit
+        }
+    }
 
     internal fun performHeroAction(actions: OverviewActions) {
         if (!heroActionEnabled) return
@@ -175,4 +196,5 @@ data class OverviewActions(
     val cancelLogin: () -> Unit,
     val confirmCancelLogin: () -> Unit = {},
     val dismissCancelLogin: () -> Unit = {},
+    val openNotificationSettings: () -> Unit = {},
 )

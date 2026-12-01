@@ -42,6 +42,7 @@ sealed interface SettingEntry {
         val detail: UiText?,
         val status: UiText,
         val tone: StatusTone,
+        val click: (() -> Unit)? = null,
     ) : SettingEntry
 }
 

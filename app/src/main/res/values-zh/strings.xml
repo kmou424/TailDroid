@@ -89,6 +89,8 @@
     <string name="stopped">已停止</string>
     <string name="daemon_down">守护进程未运行</string>
     <string name="daemon_down_hint">启动守护进程后即可连接</string>
+    <string name="notifications_disabled">通知权限未开启</string>
+    <string name="notifications_disabled_hint">开启通知权限以接收 Taildrop 到件提醒</string>
     <string name="open_runtime">打开守护进程与状态</string>
     <string name="connected_hint">已连接到你的 Tailnet</string>
     <string name="connecting_hint">正在连接到 Tailnet</string>
@@ -363,7 +365,7 @@
     <string name="taildrop_saved_to">已保存到 %1$s</string>
     <string name="environment_readiness">运行环境检查</string>
     <string name="environment_readiness_hint">按需查看底层依赖状态以进行排障。</string>
-    <string name="environment_ready">%1$d / %2$d 项就绪</string>
+    <string name="environment_ready">%1$d / %2$d 项检查通过</string>
     <string name="recheck_environment">重新检查环境</string>
     <string name="socket_ready">Unix 套接字就绪</string>
     <string name="socket_unavailable">Unix 套接字不可用</string>
@@ -376,6 +378,9 @@
     <string name="doctor_routing">路由工具</string>
     <string name="doctor_socket">LocalAPI 套接字</string>
     <string name="doctor_wireguard">内核 WireGuard</string>
+    <string name="doctor_notifications">通知</string>
+    <string name="doctor_notifications_granted">TailDroid 可以发送通知。</string>
+    <string name="doctor_notifications_denied">点击前往 Android 设置开启 TailDroid 通知。</string>
     <string-array name="refresh_texts">
         <item>下拉刷新</item>
         <item>松开刷新</item>

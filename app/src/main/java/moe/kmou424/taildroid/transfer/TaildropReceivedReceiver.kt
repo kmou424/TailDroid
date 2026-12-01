@@ -1,6 +1,5 @@
 package moe.kmou424.taildroid.transfer
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,20 +7,30 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
-import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import moe.kmou424.taildroid.MainActivity
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.core.hasNotificationPermission
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
+
+internal object TaildropArrivalEvents {
+    private val _arrivals = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val arrivals = _arrivals.asSharedFlow()
+
+    fun notify(path: String) {
+        _arrivals.tryEmit(path)
+    }
+}
 
 class TaildropReceivedReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -37,14 +46,13 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
                 val file = validateTaildropPath(path) ?: return@launch
                 withTimeoutOrNull(3_000L) {
                     suspendCancellableCoroutine<Unit> { cont ->
-                        MediaScannerConnection.scanFile(app, arrayOf(file.path), null) { _, _ -> cont.resume(Unit) }
+                        MediaScannerConnection.scanFile(app, arrayOf(file.path), null) { _, _ ->
+                            if (cont.isActive) cont.resume(Unit)
+                        }
                     }
                 }
-                if (Build.VERSION.SDK_INT < 33 ||
-                    app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                ) {
-                    notifyArrival(AppLanguage.wrap(app), file)
-                }
+                TaildropArrivalEvents.notify(file.path)
+                if (app.hasNotificationPermission()) notifyArrival(AppLanguage.wrap(app), file)
             } catch (_: SecurityException) {
                 // Notification permission or storage access can be revoked during delivery.
             } finally {

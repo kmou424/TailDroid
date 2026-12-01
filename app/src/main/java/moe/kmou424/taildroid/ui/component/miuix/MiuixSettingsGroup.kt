@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -18,8 +19,11 @@ import moe.kmou424.taildroid.ui.component.SettingSection
 import moe.kmou424.taildroid.ui.component.statustag.StatusTag
 import moe.kmou424.taildroid.ui.resolve
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 
 @Composable
 fun MiuixSettingsGroup(section: SettingSection) {
@@ -58,7 +62,13 @@ fun MiuixSettingsGroup(section: SettingSection) {
                     BasicComponent(
                         title = entry.title.resolve(),
                         summary = entry.detail?.resolve(),
-                        endActions = { StatusTag(entry.status.resolve(), entry.tone) },
+                        onClick = entry.click,
+                        endActions = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                StatusTag(entry.status.resolve(), entry.tone)
+                                if (entry.click != null) Icon(MiuixIcons.ChevronForward, null)
+                            }
+                        },
                     )
             }
         }

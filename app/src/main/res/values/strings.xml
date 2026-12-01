@@ -89,6 +89,8 @@
     <string name="stopped">Stopped</string>
     <string name="daemon_down">Daemon stopped</string>
     <string name="daemon_down_hint">Start the daemon to connect</string>
+    <string name="notifications_disabled">Notifications disabled</string>
+    <string name="notifications_disabled_hint">Enable notifications for Taildrop arrival alerts</string>
     <string name="open_runtime">Open Daemon &amp; Status</string>
     <string name="connected_hint">Connected to your tailnet</string>
     <string name="connecting_hint">Establishing a tailnet connection</string>
@@ -363,7 +365,7 @@
     <string name="taildrop_saved_to">Saved to %1$s</string>
     <string name="environment_readiness">Environment Readiness</string>
     <string name="environment_readiness_hint">Check underlying prerequisites for troubleshooting.</string>
-    <string name="environment_ready">%1$d / %2$d ready</string>
+    <string name="environment_ready">%1$d / %2$d checks passed</string>
     <string name="recheck_environment">Re-check environment</string>
     <string name="socket_ready">Unix socket ready</string>
     <string name="socket_unavailable">Unix socket unavailable</string>
@@ -376,6 +378,9 @@
     <string name="doctor_routing">Routing tools</string>
     <string name="doctor_socket">LocalAPI socket</string>
     <string name="doctor_wireguard">Kernel WireGuard</string>
+    <string name="doctor_notifications">Notifications</string>
+    <string name="doctor_notifications_granted">TailDroid can post notifications.</string>
+    <string name="doctor_notifications_denied">Tap to enable TailDroid notifications in Android settings.</string>
     <string-array name="refresh_texts">
         <item>Pull to refresh</item>
         <item>Release to refresh</item>

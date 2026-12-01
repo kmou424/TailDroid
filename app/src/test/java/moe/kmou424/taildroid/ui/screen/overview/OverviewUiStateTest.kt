@@ -192,21 +192,44 @@ class OverviewUiStateTest {
     fun missingAndOutdatedModulesOnlySuggestInAppInstallWhenAvailable() {
         val outdated = running("Running").copy(health = ModuleHealth.Outdated)
         val missing = RuntimeState(health = ModuleHealth.Missing)
-        assertEquals(R.string.module_unbundled_hint, OverviewUiState(outdated).alert?.summary)
-        assertEquals(R.string.update_module_hint, OverviewUiState(outdated.copy(installable = true)).alert?.summary)
-        assertEquals(R.string.module_unbundled_hint, OverviewUiState(missing).alert?.summary)
-        assertEquals(R.string.install_module_hint, OverviewUiState(missing.copy(installable = true)).alert?.summary)
+        assertEquals(R.string.module_unbundled_hint, OverviewUiState(outdated).alert?.notice?.summary)
+        assertEquals(R.string.update_module_hint, OverviewUiState(outdated.copy(installable = true)).alert?.notice?.summary)
+        assertEquals(R.string.module_unbundled_hint, OverviewUiState(missing).alert?.notice?.summary)
+        assertEquals(R.string.install_module_hint, OverviewUiState(missing.copy(installable = true)).alert?.notice?.summary)
     }
 
     @Test
-    fun bannerSeverityPrioritizesRootAndModuleHealthOverConnectionState() {
-        assertNull(OverviewUiState(RuntimeState()).alert)
-        assertNull(OverviewUiState(running("Running")).alert)
-        assertEquals(
-            ModuleHealthNotice(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR),
-            OverviewUiState(RuntimeState(ModuleHealth.Ready)).alert,
-        )
-        assertNull(OverviewUiState(running("NeedsLogin")).alert)
+    fun notificationWarningRoutesDirectlyToSettingsWhenTheDaemonIsAvailable() {
+        var settingsOpened = 0
+        val actions =
+            actions { error("Notification warning must not open Runtime") }
+                .copy(openNotificationSettings = { settingsOpened++ })
+        val warning =
+            ModuleHealthNotice(R.string.notifications_disabled, R.string.notifications_disabled_hint, StatusTone.WARNING)
+        for (backend in listOf("Running", "Starting", "NeedsLogin", "Stopped", null)) {
+            val runtime = running(backend)
+            val denied = OverviewUiState(runtime.copy(notificationsEnabled = false))
+            assertEquals(OverviewAlert(warning, OverviewAlertAction.NotificationSettings), denied.alert)
+            denied.performAlertAction(actions)
+
+            val enabled = OverviewUiState(runtime)
+            assertNull(enabled.alert)
+            enabled.performAlertAction(actions)
+        }
+        assertEquals(5, settingsOpened)
+    }
+
+    @Test
+    fun existingHealthAndDaemonBannersTakePriorityOverNotifications() {
+        val loading = RuntimeState(notificationsEnabled = false)
+        val daemonDown = OverviewUiState(loading.copy(health = ModuleHealth.Ready))
+        assertNull(OverviewUiState(loading).alert)
+        assertEquals(OverviewAlert(ModuleHealthNotice(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR)), daemonDown.alert)
+        var runtimeOpened = 0
+        val actions =
+            actions { runtimeOpened++ }
+                .copy(openNotificationSettings = { error("Health and daemon alerts must not open notification settings") })
+        daemonDown.performAlertAction(actions)
         val expected =
             mapOf(
                 ModuleHealth.RootDenied to (R.string.root_required to StatusTone.ERROR),
@@ -220,12 +243,14 @@ class OverviewUiStateTest {
             )
         expected.forEach { (health, titleAndTone) ->
             for (runtime in listOf(RuntimeState(), running("NeedsLogin"), running("Running"))) {
-                val alert = OverviewUiState(runtime.copy(health = health)).alert
-                assertEquals(health.name, titleAndTone, alert?.let { it.title to it.tone })
+                val state = OverviewUiState(runtime.copy(health = health, notificationsEnabled = false))
+                assertEquals(health.name, titleAndTone, state.alert?.notice?.let { it.title to it.tone })
+                state.performAlertAction(actions)
             }
         }
         val pending = OverviewUiState(RuntimeState(health = ModuleHealth.PendingReboot)).alert
-        assertEquals(R.string.module_pending_reboot_overview_hint, pending?.summary)
+        assertEquals(R.string.module_pending_reboot_overview_hint, pending?.notice?.summary)
+        assertEquals(1 + expected.size * 3, runtimeOpened)
     }
 
     @Test
@@ -267,6 +292,20 @@ class OverviewUiStateTest {
             TailscaleStatus(it, Peer(id = "self", dnsName = "node.tailnet.example."), tailnet = Tailnet("tailnet.example"), authUrl = auth)
         },
     )
+
+    private fun actions(runtime: () -> Unit) =
+        OverviewActions(
+            refresh = {},
+            power = {},
+            signIn = {},
+            runtime = runtime,
+            appearance = {},
+            peers = {},
+            exitNode = {},
+            copy = {},
+            open = {},
+            cancelLogin = {},
+        )
 
     private val module =
         ModuleStatus("v1", 1, true, 42, "running", true, "1.104.7", "off", ModuleConfig())

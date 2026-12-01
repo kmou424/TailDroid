@@ -149,19 +149,28 @@ data class RuntimeUiState(
     }
 
     fun environment(actions: RuntimeActions): SettingSection {
-        val checks = runtime.doctor?.checks.orEmpty()
+        val checks = runtime.doctor?.checks
+        val enabled = runtime.notificationsEnabled
+        val notificationCheck =
+            SettingEntry.Badge(
+                title = text(R.string.doctor_notifications),
+                detail = text(if (enabled) R.string.doctor_notifications_granted else R.string.doctor_notifications_denied),
+                status = text(if (enabled) R.string.pass else R.string.warning),
+                tone = if (enabled) StatusTone.POSITIVE else StatusTone.WARNING,
+                click = actions.openNotificationSettings.takeUnless { enabled },
+            )
         return SettingSection(
             text(R.string.environment_readiness),
             buildList {
                 val summary =
-                    if (checks.isEmpty()) {
+                    if (checks == null) {
                         text(R.string.environment_readiness_hint)
                     } else {
-                        text(R.string.environment_ready, checks.count { it.status == "pass" }, checks.size)
+                        text(R.string.environment_ready, checks.count { it.status == "pass" } + (if (enabled) 1 else 0), checks.size + 1)
                     }
                 add(SettingEntry.Link(text(R.string.environment_readiness), summary, click = actions.toggleEnvironment))
                 if (expanded) {
-                    checks.forEach { check ->
+                    checks.orEmpty().forEach { check ->
                         val (label, tone) =
                             when (check.status) {
                                 "pass" -> R.string.pass to StatusTone.POSITIVE
@@ -182,6 +191,7 @@ data class RuntimeUiState(
                             }
                         add(SettingEntry.Badge(title?.let { text(it) } ?: text(check.title), text(check.detail), text(label), tone))
                     }
+                    add(notificationCheck)
                 }
             },
         )
@@ -233,6 +243,7 @@ data class RuntimeActions(
     val dismissInstall: () -> Unit = {},
     val askReboot: () -> Unit = {},
     val dismissReboot: () -> Unit = {},
+    val openNotificationSettings: () -> Unit = {},
 )
 
 @Composable

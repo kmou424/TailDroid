@@ -74,7 +74,7 @@ fun OverviewMaterial(
         },
     ) {
         state.alert?.let { alert ->
-            item { ModuleHealthBannerMaterial(alert, actions.runtime) }
+            item { ModuleHealthBannerMaterial(alert.notice) { state.performAlertAction(actions) } }
         }
         item { StatusCardMaterial(state, actions) }
         item {

@@ -67,7 +67,7 @@ fun OverviewMiuix(
         },
     ) {
         state.alert?.let { alert ->
-            item { ModuleHealthBannerMiuix(alert, actions.runtime) }
+            item { ModuleHealthBannerMiuix(alert.notice) { state.performAlertAction(actions) } }
         }
         item { StatusCardMiuix(state, actions) }
         item {

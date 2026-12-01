@@ -9,7 +9,9 @@ import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.core.ModuleStatus
 import moe.kmou424.taildroid.core.RootModuleSnapshot
 import moe.kmou424.taildroid.ui.component.SettingEntry
+import moe.kmou424.taildroid.ui.component.SettingSection
 import moe.kmou424.taildroid.ui.text
+import moe.kmou424.taildroid.ui.theme.StatusTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,16 +47,70 @@ class RuntimeUiStateTest {
         val report = DoctorReport(listOf(DoctorCheck("tun", "TUN", "pass", "/dev/net/tun")))
         val state = RuntimeUiState(RuntimeState(doctor = report))
         val section = state.environment(actions)
-        (section.entries.single() as SettingEntry.Link).click()
+        val link = section.entries.single() as SettingEntry.Link
+        assertEquals(text(R.string.environment_ready, 2, 2), link.detail)
+        link.click()
         assertTrue(expanded)
         val badge =
             state
                 .copy(expanded = true)
                 .environment(actions)
-                .entries
-                .last() as SettingEntry.Badge
+                .entriesAfterHeader()
+                .first()
         assertEquals(text(R.string.capability_tun), badge.title)
         assertEquals(text(R.string.pass), badge.status)
+        assertNull(badge.click)
+    }
+
+    @Test
+    fun notificationCheckUpdatesPassCountsAndOnlyWarningOpensSettings() {
+        var settingsOpened = 0
+        val actions = environmentActions { settingsOpened++ }
+        val report = DoctorReport(List(7) { DoctorCheck("check_$it", "Check $it", "pass", "Ready") })
+        val denied = RuntimeUiState(RuntimeState(doctor = report, notificationsEnabled = false))
+        val granted = denied.copy(runtime = denied.runtime.copy(notificationsEnabled = true))
+
+        for ((state, passed) in listOf(denied to 7, granted to 8)) {
+            val link = state.environment(actions).entries.single() as SettingEntry.Link
+            assertEquals(text(R.string.environment_ready, passed, 8), link.detail)
+            val checks = state.copy(expanded = true).environment(actions).entriesAfterHeader()
+            assertEquals(8, checks.size)
+            assertEquals(text(R.string.doctor_notifications), checks.last().title)
+        }
+        val warning =
+            denied
+                .copy(expanded = true)
+                .environment(actions)
+                .entriesAfterHeader()
+                .last()
+        assertEquals(text(R.string.doctor_notifications_denied), warning.detail)
+        assertEquals(text(R.string.warning), warning.status)
+        assertEquals(StatusTone.WARNING, warning.tone)
+        requireNotNull(warning.click).invoke()
+        assertEquals(1, settingsOpened)
+
+        val pass =
+            granted
+                .copy(expanded = true)
+                .environment(actions)
+                .entriesAfterHeader()
+                .last()
+        assertEquals(text(R.string.doctor_notifications_granted), pass.detail)
+        assertEquals(text(R.string.pass), pass.status)
+        assertEquals(StatusTone.POSITIVE, pass.tone)
+        assertNull(pass.click)
+    }
+
+    @Test
+    fun notificationCheckIsVisibleWhenExpandedBeforeDoctorAndCountedEvenWithAnEmptyReport() {
+        val actions = environmentActions {}
+        val state = RuntimeUiState(RuntimeState(notificationsEnabled = false))
+        assertEquals(text(R.string.environment_readiness_hint), (state.environment(actions).entries.single() as SettingEntry.Link).detail)
+        val expanded = state.copy(expanded = true).environment(actions)
+        assertEquals(text(R.string.doctor_notifications), expanded.entriesAfterHeader().single().title)
+
+        val completed = state.copy(runtime = state.runtime.copy(doctor = DoctorReport(emptyList()))).environment(actions)
+        assertEquals(text(R.string.environment_ready, 0, 1), (completed.entries.single() as SettingEntry.Link).detail)
     }
 
     @Test
@@ -162,4 +218,17 @@ class RuntimeUiStateTest {
             RuntimeUiState(RuntimeState(moduleProbe = probe.copy(liveVersion = null, liveVersionCode = null))).moduleVersions,
         )
     }
+
+    private fun environmentActions(openNotificationSettings: () -> Unit) =
+        RuntimeActions(
+            back = {},
+            restart = {},
+            check = {},
+            refresh = {},
+            install = {},
+            reboot = {},
+            openNotificationSettings = openNotificationSettings,
+        )
+
+    private fun SettingSection.entriesAfterHeader() = entries.drop(1).map { it as SettingEntry.Badge }
 }

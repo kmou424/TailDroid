@@ -86,8 +86,14 @@ fun ExpressiveSettingsGroup(section: SettingSection) {
                 ExpressiveRow(
                     index,
                     section.entries.size,
+                    onClick = entry.click,
                     supporting = entry.detail?.let { { Text(it.resolve()) } },
-                    trailing = { StatusTag(entry.status.resolve(), entry.tone) },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            StatusTag(entry.status.resolve(), entry.tone)
+                            if (entry.click != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                        }
+                    },
                 ) { Text(entry.title.resolve()) }
         }
     }
