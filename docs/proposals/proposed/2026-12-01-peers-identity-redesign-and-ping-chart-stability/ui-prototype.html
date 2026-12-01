@@ -1,0 +1,1053 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TailDroid Proposal B — Peers Identity Redesign &amp; Stabilized Live Ping Chart</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Roboto", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    --page-bg: #eef1f6;
+    --shell-bg: #f6f7f9;
+    --card-bg: #ffffff;
+    --card-alt: #f0f2f7;
+    --ink: #111827;
+    --muted: #5b6474;
+    --border: rgba(15, 23, 42, 0.08);
+    --accent: #0d84ff;
+    --accent-soft: rgba(13, 132, 255, 0.12);
+    --accent-ink: #0a58b8;
+    --pos-bg: #d8f5e2; --pos-fg: #0e4f28;
+    --info-bg: #dce8ff; --info-fg: #174ea6;
+    --warn-bg: #ffeed6; --warn-fg: #7d3400;
+    --err-bg: #ffdad6; --err-fg: #93000a;
+    --neu-bg: #eceff4; --neu-fg: #334155;
+    --radius-card: 18px;
+    --radius-btn: 14px;
+    --shadow-phone: 0 22px 54px rgba(15, 23, 42, 0.14), 0 2px 10px rgba(15, 23, 42, 0.06);
+  }
+  [data-toolkit="material"] {
+    --shell-bg: #f8f9fc;
+    --card-bg: #eef1f8;
+    --card-alt: #e4e8f2;
+    --accent: #3f51b5;
+    --accent-soft: #dde1ff;
+    --accent-ink: #1e2d7d;
+    --radius-card: 22px;
+    --radius-btn: 999px;
+  }
+  [data-theme="dark"] {
+    --page-bg: #0c0e13;
+    --shell-bg: #12141a;
+    --card-bg: #1c1f27;
+    --card-alt: #252934;
+    --ink: #f1f5f9;
+    --muted: #9aa3b2;
+    --border: rgba(255, 255, 255, 0.08);
+    --accent: #4da3ff;
+    --accent-soft: rgba(77, 163, 255, 0.16);
+    --accent-ink: #9ccaff;
+    --pos-bg: #143524; --pos-fg: #a6f4c5;
+    --info-bg: #172c4d; --info-fg: #a8c7fa;
+    --warn-bg: #3a2510; --warn-fg: #ffd699;
+    --err-bg: #42171b; --err-fg: #ffb4ab;
+    --neu-bg: #23262c; --neu-fg: #dce1ea;
+    --shadow-phone: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  [data-theme="dark"][data-toolkit="material"] {
+    --shell-bg: #11131a;
+    --card-bg: #1b1e28;
+    --card-alt: #252938;
+    --accent: #b7c4ff;
+    --accent-soft: #2a3566;
+    --accent-ink: #dde1ff;
+  }
+  [data-theme="amoled"] {
+    --page-bg: #000000;
+    --shell-bg: #000000;
+    --card-bg: #14161b;
+    --card-alt: #1d2028;
+    --ink: #f8fafc;
+    --muted: #94a3b8;
+    --border: rgba(255, 255, 255, 0.09);
+    --accent: #4da3ff;
+    --accent-soft: rgba(77, 163, 255, 0.16);
+    --accent-ink: #9ccaff;
+    --pos-bg: #143524; --pos-fg: #a6f4c5;
+    --info-bg: #172c4d; --info-fg: #a8c7fa;
+    --warn-bg: #3a2510; --warn-fg: #ffd699;
+    --err-bg: #42171b; --err-fg: #ffb4ab;
+    --neu-bg: #1f2229; --neu-fg: #dce1ea;
+    --shadow-phone: 0 0 0 1px rgba(255,255,255,0.12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background: var(--page-bg);
+    color: var(--ink);
+    padding: 24px 20px 64px;
+    transition: background 0.2s, color 0.2s;
+  }
+  .topbar {
+    max-width: 1580px;
+    margin: 0 auto 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+  }
+  .topbar h1 { margin: 0; font-size: 16px; font-weight: 700; }
+  .topbar p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  .seg {
+    display: inline-flex;
+    background: var(--card-alt);
+    border-radius: 11px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted);
+    font: 600 12px/1 var(--font-sans); padding: 7px 11px;
+    border-radius: 8px; cursor: pointer;
+  }
+  .seg button.active { background: var(--card-bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+  .grid {
+    max-width: 1580px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(362px, 1fr));
+    gap: 24px;
+    justify-items: center;
+  }
+  .frame-wrap { width: 372px; display: flex; flex-direction: column; gap: 10px; }
+  .frame-meta { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; }
+  .frame-meta h2 { margin: 0; font-size: 14px; font-weight: 700; }
+  .frame-meta span { font-size: 11px; color: var(--muted); }
+  .phone {
+    width: 372px; height: 780px; border-radius: 40px;
+    background: var(--shell-bg);
+    box-shadow: var(--shadow-phone);
+    border: 6px solid rgba(15, 23, 42, 0.12);
+    overflow: hidden; display: flex; flex-direction: column; position: relative;
+  }
+  [data-theme="dark"] .phone, [data-theme="amoled"] .phone { border-color: rgba(255,255,255,0.12); }
+  .statusbar {
+    height: 36px; padding: 10px 22px 0;
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; flex-shrink: 0;
+  }
+  .screen {
+    flex: 1; overflow-y: auto; padding: 8px 14px 22px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .appbar { display: flex; align-items: center; gap: 10px; padding: 4px 2px; }
+  .appbar-title { font-size: 25px; font-weight: 700; letter-spacing: -0.02em; }
+  .appbar-sub-title { font-size: 19px; font-weight: 700; }
+  .back-btn {
+    width: 34px; height: 34px; border-radius: 50%; border: 0;
+    background: var(--card-bg); color: var(--ink);
+    display: grid; place-items: center; cursor: pointer;
+  }
+  .searchbar {
+    background: var(--card-bg); border-radius: 99px;
+    padding: 9px 14px; display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--border);
+  }
+  .searchbar input {
+    border: 0; background: transparent; color: var(--ink);
+    font: 500 13px/1 var(--font-sans); outline: none; flex: 1;
+  }
+  .filter-strip {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    background: var(--card-alt); padding: 3px; border-radius: 12px; gap: 2px;
+  }
+  .filter-strip button {
+    border: 0; background: transparent; color: var(--muted);
+    font: 600 11.5px/1 var(--font-sans); padding: 8px 4px; border-radius: 9px; cursor: pointer;
+  }
+  .filter-strip button.active { background: var(--card-bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  .section-label {
+    font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 6px; margin-bottom: -4px;
+  }
+  [data-toolkit="material"] .section-label { color: var(--accent); }
+  .group {
+    background: var(--card-bg); border-radius: var(--radius-card);
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  [data-toolkit="material"] .group { background: transparent; gap: 3px; border-radius: 0; }
+  .peer-row {
+    display: flex; align-items: center; gap: 11px;
+    padding: 12px 13px; background: var(--card-bg);
+    cursor: pointer; position: relative; transition: background 0.12s;
+  }
+  .peer-row.selected { background: var(--accent-soft); }
+  [data-toolkit="miuix"] .peer-row + .peer-row::before {
+    content: ""; position: absolute; left: 62px; right: 14px; top: 0; height: 1px; background: var(--border);
+  }
+  [data-toolkit="material"] .peer-row { border-radius: 6px; }
+  [data-toolkit="material"] .peer-row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  [data-toolkit="material"] .peer-row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+  .avatar {
+    width: 40px; height: 40px; border-radius: 50%;
+    background: var(--card-alt); display: grid; place-items: center;
+    position: relative; flex-shrink: 0; color: var(--ink);
+  }
+  [data-toolkit="material"] .avatar { border-radius: 12px; background: var(--accent-soft); color: var(--accent-ink); }
+  .avatar.self { background: var(--accent-soft); color: var(--accent-ink); }
+  .online-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #22a45d; border: 2px solid var(--card-bg);
+    position: absolute; right: -1px; bottom: -1px;
+  }
+  .online-dot.off { background: #94a3b8; }
+  .peer-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .peer-name-row { display: flex; align-items: center; gap: 6px; }
+  .peer-name { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .peer-ip { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px; border-radius: 99px;
+    font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  }
+  .pill.mono { font-family: var(--font-mono); font-size: 10px; }
+  .pill.pos { background: var(--pos-bg); color: var(--pos-fg); }
+  .pill.info { background: var(--info-bg); color: var(--info-fg); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill.err { background: var(--err-bg); color: var(--err-fg); }
+  .pill.neu { background: var(--neu-bg); color: var(--neu-fg); }
+  .pill.accent { background: var(--accent-soft); color: var(--accent-ink); }
+  .dot { width: 5.5px; height: 5.5px; border-radius: 50%; background: currentColor; }
+  .peer-right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex-shrink: 0; }
+  .lat { font-family: var(--font-mono); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* Bespoke Peer Detail Identity Hero + Address Matrix */
+  .id-card {
+    background: var(--card-bg);
+    border-radius: var(--radius-card);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    border: 1px solid var(--border);
+  }
+  .id-top { display: flex; align-items: center; gap: 12px; }
+  .id-avatar {
+    width: 48px; height: 48px; border-radius: 15px;
+    background: var(--accent-soft); color: var(--accent-ink);
+    display: grid; place-items: center; position: relative; flex-shrink: 0;
+  }
+  .id-title { font-size: 18px; font-weight: 700; line-height: 1.2; }
+  .id-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .addr-matrix {
+    background: var(--card-alt);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .addr-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; cursor: pointer; position: relative;
+    transition: background 0.12s;
+  }
+  .addr-row:hover { background: rgba(128,128,128,0.08); }
+  .addr-row + .addr-row::before {
+    content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 1px; background: var(--border);
+  }
+  .proto-tag {
+    min-width: 66px; text-align: center;
+    padding: 3px 7px; border-radius: 7px;
+    background: var(--card-bg); color: var(--muted);
+    font: 700 10.5px/1.2 var(--font-mono);
+    border: 1px solid var(--border); flex-shrink: 0;
+  }
+  .addr-val {
+    flex: 1; min-width: 0;
+    font: 500 12px/1.3 var(--font-mono);
+    color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .copy-ico { color: var(--muted); flex-shrink: 0; }
+
+  /* Spec Card */
+  .spec-card {
+    background: var(--card-bg);
+    border-radius: var(--radius-card);
+    padding: 14px 15px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 10px;
+    border: 1px solid var(--border);
+  }
+  .spec-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .spec-item.full { grid-column: 1 / -1; }
+  .spec-k { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .spec-v { font-size: 12.5px; font-weight: 600; color: var(--ink); word-break: break-word; font-variant-numeric: tabular-nums; }
+  .spec-v.mono { font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; }
+
+  /* Subnet list inside detail */
+  .route-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 14px; background: var(--card-bg); cursor: pointer; position: relative;
+  }
+  [data-toolkit="miuix"] .route-row + .route-row::before {
+    content: ""; position: absolute; left: 14px; right: 14px; top: 0; height: 1px; background: var(--border);
+  }
+  [data-toolkit="material"] .route-row { border-radius: 6px; }
+  [data-toolkit="material"] .route-row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  [data-toolkit="material"] .route-row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+
+  /* Ping Modal */
+  .ping-card {
+    background: var(--card-bg);
+    border-radius: var(--radius-card);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border: 1px solid var(--border);
+  }
+  .chart-wrap {
+    background: var(--card-alt);
+    border-radius: 16px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .chart-legend {
+    display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--muted);
+  }
+  .stats-3 { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 6px; }
+  .stat-box { background: var(--card-alt); border-radius: 12px; padding: 7px 9px; }
+  .stat-k { font-size: 10.5px; color: var(--muted); }
+  .stat-v { font: 700 12.5px/1.3 var(--font-mono); margin-top: 2px; }
+  .verdict {
+    background: var(--pos-bg); color: var(--pos-fg);
+    border-radius: 14px; padding: 11px 12px; min-height: 62px;
+    display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  }
+  .verdict.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .verdict b { font-size: 12.5px; }
+  .verdict span { font-size: 11.5px; opacity: 0.92; }
+  .reply-log {
+    height: 112px; overflow-y: auto; background: var(--card-alt);
+    border-radius: 14px; padding: 6px 10px; font-family: var(--font-mono); font-size: 11px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .reply-line { display: flex; justify-content: space-between; gap: 6px; }
+  .ping-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ping-pills button {
+    border: 0; background: var(--card-alt); color: var(--muted);
+    font: 600 11px/1 var(--font-sans); padding: 7px 9px; border-radius: 9px; cursor: pointer;
+  }
+  .ping-pills button.active { background: var(--accent-soft); color: var(--accent-ink); }
+  .toast {
+    position: fixed; bottom: 22px; left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: rgba(17, 24, 39, 0.94); color: #fff;
+    padding: 10px 18px; border-radius: 99px; font-size: 13px; font-weight: 500;
+    opacity: 0; pointer-events: none; transition: all 0.2s; z-index: 99;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.28);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body data-toolkit="miuix" data-theme="light" data-lang="zh">
+
+<div class="topbar">
+  <div>
+    <h1 data-i18n="hdr_title">提案 B 交互原型：节点列表（含本机与子网）、详情重塑与稳态 Ping 折线图</h1>
+    <p data-i18n="hdr_sub">点击第 1 屏的节点可联动切换第 2 屏详情；点击任意地址行可体验复制 Toast；第 4 屏可实时对比旧版锯齿 vs 新版稳态曲线。</p>
+  </div>
+  <div class="controls">
+    <div class="seg" data-group="toolkit">
+      <button class="active" data-val="miuix">Miuix</button>
+      <button data-val="material">Material 3</button>
+    </div>
+    <div class="seg" data-group="theme">
+      <button class="active" data-val="light">Light</button>
+      <button data-val="dark">Dark</button>
+      <button data-val="amoled">AMOLED</button>
+    </div>
+    <div class="seg" data-group="lang">
+      <button class="active" data-val="zh">简体中文</button>
+      <button data-val="en">English</button>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+
+  <!-- FRAME 1: REDESIGNED PEERS LIST -->
+  <div class="frame-wrap">
+    <div class="frame-meta">
+      <h2 data-i18n="f1_title">1. 节点列表（置顶本机 + 网段/OS/共享徽章）</h2>
+      <span data-i18n="f1_hint">点击任意行预览详情</span>
+    </div>
+    <div class="phone">
+      <div class="statusbar"><span>18:40</span><span>5G  100%</span></div>
+      <div class="screen">
+        <div class="appbar"><div class="appbar-title" data-i18n="peers">节点</div></div>
+        <div class="searchbar">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted)"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="peerSearch" placeholder="搜索节点、IP、子网或系统…" oninput="renderPeers()" />
+        </div>
+        <div class="filter-strip" id="filterStrip">
+          <button class="active" data-f="all" data-i18n="flt_all">全部</button>
+          <button data-f="online" data-i18n="flt_online">在线</button>
+          <button data-f="exit" data-i18n="flt_exit">出口节点</button>
+          <button data-f="subnet" data-i18n="flt_subnet">子网</button>
+        </div>
+        <div class="group" id="peerList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FRAME 2: REDESIGNED REMOTE PEER DETAIL -->
+  <div class="frame-wrap">
+    <div class="frame-meta">
+      <h2 data-i18n="f2_title">2. 节点详情：结构化地址矩阵 + 元数据</h2>
+      <span data-i18n="f2_hint">点任意地址/网段弹 Toast</span>
+    </div>
+    <div class="phone">
+      <div class="statusbar"><span>18:40</span><span>5G  100%</span></div>
+      <div class="screen" id="remoteDetail"></div>
+    </div>
+  </div>
+
+  <!-- FRAME 3: SELF DEVICE DETAIL -->
+  <div class="frame-wrap">
+    <div class="frame-meta">
+      <h2 data-i18n="f3_title">3. 本机详情：含 Android 与 Linux 内核信息</h2>
+      <span data-i18n="f3_hint">隐藏无关远端操作</span>
+    </div>
+    <div class="phone">
+      <div class="statusbar"><span>18:40</span><span>5G  100%</span></div>
+      <div class="screen" id="selfDetail"></div>
+    </div>
+  </div>
+
+  <!-- FRAME 4: STABILIZED LIVE PING CHART -->
+  <div class="frame-wrap">
+    <div class="frame-meta">
+      <h2 data-i18n="f4_title">4. 稳态 Live Ping 折线图（可切换对比）</h2>
+      <span data-i18n="f4_hint">可点按图上采样点</span>
+    </div>
+    <div class="phone">
+      <div class="statusbar"><span>18:40</span><span>5G  100%</span></div>
+      <div class="screen">
+        <div class="ping-pills">
+          <button class="active" id="scDirect" onclick="setScenario('direct')" data-i18n="sc_direct">直连抖动 12–16ms</button>
+          <button id="scUpgrade" onclick="setScenario('upgrade')" data-i18n="sc_upgrade">DERP → 直连切换</button>
+          <button id="scJitter" onclick="setScenario('jitter')" data-i18n="sc_jitter">高抖动 + 超时</button>
+        </div>
+        <div class="ping-pills">
+          <button class="active" id="modeNew" onclick="setChartMode('new')" data-i18n="chart_new">新版：40ms 起步 + 单调曲线 + 均值线</button>
+          <button id="modeOld" onclick="setChartMode('old')" data-i18n="chart_old">旧版：20ms 紧贴锯齿</button>
+        </div>
+
+        <div class="ping-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-size:15px;font-weight:700">pve</div>
+              <div class="peer-ip">100.88.16.2</div>
+            </div>
+            <span class="pill pos"><span class="dot"></span><span data-i18n="finished">已完成</span></span>
+          </div>
+
+          <div class="chart-wrap">
+            <div class="chart-legend">
+              <span><span style="color:var(--pos-fg)">●</span> <span data-i18n="direct">直连</span></span>
+              <span><span style="color:var(--info-fg)">◆</span> DERP</span>
+              <span><span style="color:var(--err-fg)">×</span> <span data-i18n="timeout">超时</span></span>
+              <span style="margin-left:auto;font-family:var(--font-mono)" id="chartInspect">ms</span>
+            </div>
+            <canvas id="pingCanvas" width="316" height="142" style="width:100%;height:142px;cursor:pointer;"></canvas>
+          </div>
+
+          <div class="stats-3">
+            <div class="stat-box"><div class="stat-k" data-i18n="st_latest">最新</div><div class="stat-v" id="stLatest">13.8 ms</div></div>
+            <div class="stat-box"><div class="stat-k" data-i18n="st_avg">平均</div><div class="stat-v" id="stAvg">13.9 ms</div></div>
+            <div class="stat-box"><div class="stat-k" data-i18n="st_mm">最小 / 最大</div><div class="stat-v" id="stMm">11.9 / 15.8 ms</div></div>
+          </div>
+
+          <div class="verdict" id="verdictBox">
+            <b id="verdictTitle">已建立直连通道</b>
+            <span id="verdictSub">稳定走 111.9.228.232:41641，20/20 到达（0% 丢包）</span>
+          </div>
+
+          <div class="reply-log" id="replyLog"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const PEERS = [
+  {
+    id: "self", isSelf: true, name: "xiaomi-m610bb", dns: "xiaomi-m610bb.tailcdca3.ts.net",
+    ipv4: "100.120.140.98", ipv6: "fd7a:115c:a1e0::f934:8c63", os: "Android", osKind: "android",
+    online: true, path: "self", latency: null, exitOption: false,
+    subnets: [], owner: "kmou424", shared: false, tags: [],
+    keyExpiry: "2027-05-26", created: "2026-11-27", relay: "DERP cn96-2678", endpoint: "",
+    rx: "48.2 MB", tx: "19.4 MB", taildropOk: false,
+    androidVer: "Android 17 (API 37)", kernel: "6.6.56-android15-8-g9c2a", model: "Xiaomi 18 Pro",
+    tailscaledVer: "1.104.7", tailnet: "kmou424.github"
+  },
+  {
+    id: "pve", isSelf: false, name: "pve", dns: "pve.tailcdca3.ts.net",
+    ipv4: "100.88.16.2", ipv6: "fd7a:115c:a1e0::8901:401f", os: "Linux", osKind: "linux",
+    online: true, path: "direct", latency: "13.4 ms", exitOption: false,
+    subnets: [{ cidr: "192.168.0.0/16", primary: true }, { cidr: "10.10.0.0/24", primary: false }],
+    owner: "kmou424", shared: false, tags: ["tag:homelab"],
+    keyExpiry: null, created: "2024-10-22", relay: "DERP 900", endpoint: "111.9.228.232:41641",
+    handshake: "24s", rx: "1.82 GB", tx: "412 MB", taildropOk: true
+  },
+  {
+    id: "aris", isSelf: false, name: "Aris", dns: "aris.tailcdca3.ts.net",
+    ipv4: "100.88.16.3", ipv6: "fd7a:115c:a1e0::1801:4f59", os: "Linux", osKind: "linux",
+    online: true, path: "peerrelay", latency: "24.8 ms", exitOption: true,
+    subnets: [], owner: "kmou424", shared: false, tags: [],
+    keyExpiry: null, created: "2024-11-25", relay: "Peer Relay 100.88.16.2:41641", endpoint: "",
+    handshake: "1m", rx: "340 MB", tx: "120 MB", taildropOk: true
+  },
+  {
+    id: "kotone", isSelf: false, name: "Kotone", dns: "kotone.tailcdca3.ts.net",
+    ipv4: "100.88.32.4", ipv6: "fd7a:115c:a1e0::f337:ad07", os: "macOS", osKind: "macos",
+    online: true, path: "derp", latency: "32.1 ms", exitOption: false,
+    subnets: [], owner: "kmou424", shared: false, tags: [],
+    keyExpiry: "2027-02-18", created: "2025-11-11", relay: "DERP 900", endpoint: "",
+    handshake: "5s", rx: "92.4 MB", tx: "54.0 MB", taildropOk: true
+  },
+  {
+    id: "alice", isSelf: false, name: "alice-mbp", dns: "alice-mbp.tail9f21.ts.net",
+    ipv4: "100.92.41.18", ipv6: "fd7a:115c:a1e0::8812:a104", os: "macOS", osKind: "macos",
+    online: true, path: "idle", latency: null, exitOption: false,
+    subnets: [], owner: "alice@github", shared: true, tags: [],
+    keyExpiry: "2027-01-10", created: "2025-08-03", relay: "DERP 900", endpoint: "",
+    handshake: null, rx: "0 B", tx: "0 B", taildropOk: false
+  },
+  {
+    id: "excalibur", isSelf: false, name: "Excalibur", dns: "excalibur.tailcdca3.ts.net",
+    ipv4: "100.88.32.1", ipv6: "fd7a:115c:a1e0::c101:e1f", os: "Windows", osKind: "windows",
+    online: false, path: "offline", latency: null, exitOption: false,
+    subnets: [], owner: "kmou424", shared: false, tags: [],
+    keyExpiry: "2027-03-01", created: "2024-10-27", relay: "DERP 900", endpoint: "",
+    lastSeen: "2026-09-25 16:42", rx: "0 B", tx: "0 B", taildropOk: true
+  }
+];
+
+const SCENARIOS = {
+  direct: [
+    {s:1,ms:14.2,p:"direct"},{s:2,ms:12.6,p:"direct"},{s:3,ms:15.1,p:"direct"},{s:4,ms:13.4,p:"direct"},
+    {s:5,ms:11.9,p:"direct"},{s:6,ms:14.8,p:"direct"},{s:7,ms:13.2,p:"direct"},{s:8,ms:15.8,p:"direct"},
+    {s:9,ms:12.9,p:"direct"},{s:10,ms:14.1,p:"direct"},{s:11,ms:13.6,p:"direct"},{s:12,ms:14.9,p:"direct"},
+    {s:13,ms:12.4,p:"direct"},{s:14,ms:13.9,p:"direct"},{s:15,ms:15.3,p:"direct"},{s:16,ms:13.1,p:"direct"},
+    {s:17,ms:14.5,p:"direct"},{s:18,ms:13.7,p:"direct"},{s:19,ms:14.0,p:"direct"},{s:20,ms:13.8,p:"direct"}
+  ],
+  upgrade: [
+    {s:1,ms:52.4,p:"derp"},{s:2,ms:48.1,p:"derp"},{s:3,ms:46.7,p:"derp"},{s:4,ms:16.2,p:"direct"},
+    {s:5,ms:14.1,p:"direct"},{s:6,ms:13.8,p:"direct"},{s:7,ms:15.0,p:"direct"},{s:8,ms:13.5,p:"direct"},
+    {s:9,ms:14.2,p:"direct"},{s:10,ms:13.9,p:"direct"},{s:11,ms:14.4,p:"direct"},{s:12,ms:13.2,p:"direct"}
+  ],
+  jitter: [
+    {s:1,ms:42.0,p:"derp"},{s:2,ms:68.5,p:"derp"},{s:3,ms:null,p:"timeout"},{s:4,ms:55.1,p:"derp"},
+    {s:5,ms:49.3,p:"derp"},{s:6,ms:112.4,p:"derp"},{s:7,ms:58.2,p:"derp"},{s:8,ms:null,p:"timeout"},
+    {s:9,ms:47.8,p:"derp"},{s:10,ms:51.6,p:"derp"}
+  ]
+};
+
+const I18N = {
+  zh: {
+    hdr_title: "提案 B 交互原型：节点列表（含本机与子网）、详情重塑与稳态 Ping 折线图",
+    hdr_sub: "点击第 1 屏的节点可联动切换第 2 屏详情；点击任意地址行可体验复制 Toast；第 4 屏可实时对比旧版锯齿 vs 新版稳态曲线。",
+    f1_title: "1. 节点列表（置顶本机 + 网段/OS/共享徽章）", f1_hint: "点击任意行预览详情",
+    f2_title: "2. 节点详情：结构化地址矩阵 + 元数据", f2_hint: "点任意地址/网段弹 Toast",
+    f3_title: "3. 本机详情：含 Android 与 Linux 内核信息", f3_hint: "隐藏无关远端操作",
+    f4_title: "4. 稳态 Live Ping 折线图（可切换对比）", f4_hint: "可点按图上采样点",
+    peers: "节点", flt_all: "全部", flt_online: "在线", flt_exit: "出口节点", flt_subnet: "子网",
+    this_device: "本机", shared: "共享", exit_node: "出口节点",
+    direct: "直连", peerrelay: "Peer Relay", derp: "DERP", idle: "空闲", offline: "离线",
+    finished: "已完成", timeout: "超时",
+    sc_direct: "直连抖动 12–16ms", sc_upgrade: "DERP → 直连切换", sc_jitter: "高抖动 + 超时",
+    chart_new: "新版：40ms 起步 + 单调曲线 + 均值线", chart_old: "旧版：20ms 紧贴锯齿",
+    st_latest: "最新", st_avg: "平均", st_mm: "最小 / 最大",
+    sec_subnets: "子网路由", primary_route: "主路由", standby_route: "备用",
+    sec_device: "设备与归属", sec_reach: "连接与流量", sec_actions: "操作",
+    sec_local: "本机系统与运行环境",
+    k_os: "操作系统", k_owner: "归属账号", k_expiry: "密钥到期", k_created: "加入时间",
+    k_never: "永不过期", k_endpoint: "直连端点", k_relay: "中继路径", k_traffic: "会话流量",
+    k_handshake: "上次握手", k_lastseen: "上次在线", k_kernel: "Linux 内核", k_model: "设备型号",
+    k_tailscaled: "tailscaled 版本", k_tailnet: "Tailnet",
+    act_ping: "延迟测试 (Ping)", act_exit: "设为出口节点", act_send: "通过 Taildrop 发送文件",
+    act_send_blocked: "外部共享设备未开放 Taildrop",
+    copied: "已复制"
+  },
+  en: {
+    hdr_title: "Proposal B Prototype: Peers Identity Redesign & Stabilized Live Ping Chart",
+    hdr_sub: "Click any peer in Frame 1 to inspect it in Frame 2. Tap any address or subnet row for copy Toast. Compare Old vs New Ping chart in Frame 4.",
+    f1_title: "1. Peers List (Pinned Self + CIDR / OS / Shared Badges)", f1_hint: "Tap a row to preview",
+    f2_title: "2. Peer Detail: Bespoke Address Matrix & Metadata", f2_hint: "Tap any address for Toast",
+    f3_title: "3. Self Detail: Local Android & Linux Kernel Info", f3_hint: "Remote actions omitted",
+    f4_title: "4. Stabilized Live Ping Chart (Compare Modes)", f4_hint: "Tap points to inspect",
+    peers: "Peers", flt_all: "All", flt_online: "Online", flt_exit: "Exit Nodes", flt_subnet: "Subnets",
+    this_device: "This device", shared: "Shared", exit_node: "Exit",
+    direct: "Direct", peerrelay: "Peer Relay", derp: "DERP", idle: "Idle", offline: "Offline",
+    finished: "Finished", timeout: "Timeout",
+    sc_direct: "Direct 12–16ms", sc_upgrade: "DERP → Direct", sc_jitter: "High Jitter + Loss",
+    chart_new: "New: 40ms Floor + Monotone + Avg", chart_old: "Old: 20ms Tight Sawtooth",
+    st_latest: "Latest", st_avg: "Average", st_mm: "Min / Max",
+    sec_subnets: "Subnet Routes", primary_route: "Primary", standby_route: "Standby",
+    sec_device: "Device & Ownership", sec_reach: "Connection & Traffic", sec_actions: "Actions",
+    sec_local: "Local System & Runtime",
+    k_os: "Operating System", k_owner: "Owner", k_expiry: "Key Expiry", k_created: "Created",
+    k_never: "Never expires", k_endpoint: "Direct Endpoint", k_relay: "Relay", k_traffic: "Session Traffic",
+    k_handshake: "Last Handshake", k_lastseen: "Last Seen", k_kernel: "Linux Kernel", k_model: "Device Model",
+    k_tailscaled: "tailscaled", k_tailnet: "Tailnet",
+    act_ping: "Ping peer", act_exit: "Use as exit node", act_send: "Send via Taildrop",
+    act_send_blocked: "Cross-user Taildrop unavailable",
+    copied: "Copied"
+  }
+};
+
+let lang = "zh", activeFilter = "all", selectedRemote = "pve", scenario = "direct", chartMode = "new", inspectedSeq = null, toastTimer;
+
+function t(k) { return I18N[lang][k] || k; }
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg; el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+}
+function osSvg(kind) {
+  if (kind === "android") return `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M10 18h4"/></svg>`;
+  if (kind === "macos" || kind === "windows") return `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>`;
+  return `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg>`;
+}
+function pathBadge(p) {
+  if (p.isSelf) return `<span class="pill accent"><span class="dot"></span>${t("this_device")}</span>`;
+  if (p.path === "direct") return `<span class="pill pos"><span class="dot"></span>${t("direct")}</span>`;
+  if (p.path === "peerrelay") return `<span class="pill info"><span class="dot"></span>${t("peerrelay")}</span>`;
+  if (p.path === "derp") return `<span class="pill info"><span class="dot"></span>${t("derp")}</span>`;
+  if (p.path === "idle") return `<span class="pill neu"><span class="dot"></span>${t("idle")}</span>`;
+  return `<span class="pill neu"><span class="dot"></span>${t("offline")}</span>`;
+}
+
+function renderPeers() {
+  const q = (document.getElementById("peerSearch").value || "").trim().toLowerCase();
+  const list = PEERS.filter(p => {
+    if (activeFilter === "online" && !p.online) return false;
+    if (activeFilter === "exit" && !p.exitOption) return false;
+    if (activeFilter === "subnet" && p.subnets.length === 0) return false;
+    if (q) {
+      const hay = [p.name, p.dns, p.ipv4, p.os, ...p.subnets.map(s=>s.cidr), ...p.tags].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const el = document.getElementById("peerList");
+  el.innerHTML = list.map(p => {
+    const subChips = p.subnets.length
+      ? `<span class="pill info mono">${p.subnets[0].cidr}</span>` + (p.subnets.length > 1 ? `<span class="pill info mono">+${p.subnets.length - 1}</span>` : "")
+      : "";
+    const osChip = `<span class="pill neu">${p.os}</span>`;
+    const exitChip = p.exitOption ? `<span class="pill pos">${t("exit_node")}</span>` : "";
+    const sharedChip = p.shared ? `<span class="pill warn">${t("shared")}</span>` : "";
+    const tagChip = p.tags.length ? `<span class="pill neu mono">${p.tags[0]}</span>` : "";
+    const latColor = p.path === "direct" ? "var(--pos-fg)" : "var(--info-fg)";
+    return `<div class="peer-row ${!p.isSelf && p.id === selectedRemote ? "selected" : ""}" onclick="selectPeer('${p.id}')">
+      <div class="avatar ${p.isSelf ? "self" : ""}">
+        ${osSvg(p.osKind)}
+        <span class="online-dot ${p.online ? "" : "off"}"></span>
+      </div>
+      <div class="peer-main">
+        <div class="peer-name-row"><div class="peer-name">${p.name}</div></div>
+        <div class="peer-ip">${p.ipv4}</div>
+        <div class="badges">${osChip}${subChips}${exitChip}${sharedChip}${tagChip}</div>
+      </div>
+      <div class="peer-right">
+        ${pathBadge(p)}
+        ${p.latency ? `<div class="lat" style="color:${latColor}">${p.latency}</div>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function selectPeer(id) {
+  if (id === "self") {
+    showToast(lang === "zh" ? "本机详情已在第 3 屏展示" : "Self device shown in Frame 3");
+    return;
+  }
+  selectedRemote = id;
+  renderPeers();
+  renderRemoteDetail();
+}
+
+function copyVal(label, val) {
+  showToast(`${t("copied")} ${label}: ${val}`);
+}
+
+function copyIconSvg() {
+  return `<svg class="copy-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+}
+
+function addressMatrix(p) {
+  const rows = [
+    ["MagicDNS", p.dns],
+    ["IPv4", p.ipv4],
+    ["IPv6", p.ipv6]
+  ];
+  return `<div class="addr-matrix">${rows.map(([k, v]) => `
+    <div class="addr-row" onclick="copyVal('${k}', '${v}')">
+      <span class="proto-tag">${k}</span>
+      <span class="addr-val">${v}</span>
+      ${copyIconSvg()}
+    </div>`).join("")}</div>`;
+}
+
+function renderRemoteDetail() {
+  const p = PEERS.find(x => x.id === selectedRemote) || PEERS[1];
+  const badges = [
+    `<span class="pill neu">${p.os}</span>`,
+    p.shared ? `<span class="pill warn">${t("shared")} · ${p.owner}</span>` : `<span class="pill neu">${p.owner}</span>`,
+    ...(p.tags.map(tg => `<span class="pill neu mono">${tg}</span>`)),
+    p.exitOption ? `<span class="pill pos">${t("exit_node")}</span>` : ""
+  ].join("");
+
+  const subnetHtml = p.subnets.length ? `
+    <div class="section-label">${t("sec_subnets")}</div>
+    <div class="group">${p.subnets.map(s => `
+      <div class="route-row" onclick="copyVal('CIDR', '${s.cidr}')">
+        <span class="addr-val" style="flex:none">${s.cidr}</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="pill ${s.primary ? "info" : "neu"}">${s.primary ? t("primary_route") : t("standby_route")}</span>
+          ${copyIconSvg()}
+        </div>
+      </div>`).join("")}</div>` : "";
+
+  document.getElementById("remoteDetail").innerHTML = `
+    <div class="appbar">
+      <button class="back-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <div class="appbar-sub-title">${p.name}</div>
+    </div>
+    <div class="id-card">
+      <div class="id-top">
+        <div class="id-avatar">${osSvg(p.osKind)}<span class="online-dot ${p.online ? "" : "off"}"></span></div>
+        <div style="flex:1;min-width:0">
+          <div class="id-title">${p.name}</div>
+          <div class="badges" style="margin-top:5px">${badges}</div>
+        </div>
+        ${pathBadge(p)}
+      </div>
+      ${addressMatrix(p)}
+    </div>
+    ${subnetHtml}
+    <div class="section-label">${t("sec_device")} &amp; ${t("sec_reach")}</div>
+    <div class="spec-card">
+      <div class="spec-item"><span class="spec-k">${t("k_os")}</span><span class="spec-v">${p.os}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_expiry")}</span><span class="spec-v">${p.keyExpiry || t("k_never")}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_endpoint")}</span><span class="spec-v mono">${p.endpoint || "—"}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_relay")}</span><span class="spec-v mono">${p.relay}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_traffic")}</span><span class="spec-v mono">↓ ${p.rx}  ↑ ${p.tx}</span></div>
+      <div class="spec-item"><span class="spec-k">${p.online ? t("k_handshake") : t("k_lastseen")}</span><span class="spec-v mono">${p.online ? (p.handshake || "—") : (p.lastSeen || "—")}</span></div>
+    </div>
+    <div class="section-label">${t("sec_actions")}</div>
+    <div class="group">
+      <div class="peer-row" onclick="showToast('Live Ping → ${p.name}')">
+        <div class="peer-main"><div class="peer-name">${t("act_ping")}</div><div class="peer-ip">${p.latency ? p.latency : "20 probes"}</div></div>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+      </div>
+      <div class="peer-row" style="${p.taildropOk ? "" : "opacity:.5"}" onclick="showToast('${p.taildropOk ? "Taildrop → " + p.name : t("act_send_blocked")}')">
+        <div class="peer-main">
+          <div class="peer-name">${t("act_send")}</div>
+          ${p.taildropOk ? "" : `<div class="peer-ip" style="font-family:var(--font-sans)">${t("act_send_blocked")}</div>`}
+        </div>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+      </div>
+    </div>
+  `;
+}
+
+function renderSelfDetail() {
+  const p = PEERS[0];
+  document.getElementById("selfDetail").innerHTML = `
+    <div class="appbar">
+      <button class="back-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <div class="appbar-sub-title">${p.name}</div>
+    </div>
+    <div class="id-card">
+      <div class="id-top">
+        <div class="id-avatar">${osSvg("android")}<span class="online-dot"></span></div>
+        <div style="flex:1;min-width:0">
+          <div class="id-title">${p.name}</div>
+          <div class="badges" style="margin-top:5px">
+            <span class="pill accent">${t("this_device")}</span>
+            <span class="pill neu">${p.os}</span>
+            <span class="pill neu">${p.owner}</span>
+          </div>
+        </div>
+      </div>
+      ${addressMatrix(p)}
+    </div>
+    <div class="section-label">${t("sec_local")}</div>
+    <div class="spec-card">
+      <div class="spec-item"><span class="spec-k">${t("k_os")}</span><span class="spec-v">${p.androidVer}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_model")}</span><span class="spec-v">${p.model}</span></div>
+      <div class="spec-item full"><span class="spec-k">${t("k_kernel")}</span><span class="spec-v mono">${p.kernel}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_tailscaled")}</span><span class="spec-v mono">v${p.tailscaledVer}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_tailnet")}</span><span class="spec-v mono">${p.tailnet}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_expiry")}</span><span class="spec-v mono">${p.keyExpiry}</span></div>
+      <div class="spec-item"><span class="spec-k">${t("k_relay")}</span><span class="spec-v mono">${p.relay}</span></div>
+    </div>
+    <div class="spec-card" style="grid-template-columns:1fr;background:var(--accent-soft);border-color:transparent">
+      <div class="spec-v" style="color:var(--accent-ink);font-size:11.5px;line-height:1.45">
+        ${lang === "zh"
+          ? "说明：Linux 内核版本与机型来自本机 Os.uname() 与 Build.MODEL；远端节点的内核版本会被 Tailscale 控制面在 netmap 下发时裁剪，因此不编造远端字段。"
+          : "Note: Linux kernel & model come from local Os.uname() and Build.MODEL; Tailscale's controlplane strips remote peers' OSVersion from netmap updates."}
+      </div>
+    </div>
+  `;
+}
+
+// Monotone Fritsch-Carlson cubic tangents
+function computeTangents(pts) {
+  const n = pts.length;
+  if (n < 2) return pts.map(() => 0);
+  const d = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i+1].x - pts[i].x || 1;
+    d.push((pts[i+1].y - pts[i].y) / dx);
+  }
+  const m = new Array(n).fill(0);
+  m[0] = d[0]; m[n-1] = d[n-2];
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i-1] * d[i] <= 0) m[i] = 0;
+    else m[i] = (d[i-1] + d[i]) / 2;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i+1] = 0; }
+    else {
+      const a = m[i] / d[i], b = m[i+1] / d[i], h = Math.hypot(a, b);
+      if (h > 3) { const s = 3 / h; m[i] = s * a * d[i]; m[i+1] = s * b * d[i]; }
+    }
+  }
+  return m;
+}
+
+function drawChart() {
+  const canvas = document.getElementById("pingCanvas");
+  const dpr = window.devicePixelRatio || 1;
+  const w = 316, h = 142;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const cs = getComputedStyle(document.body);
+  const labelCol = cs.getPropertyValue("--muted").trim();
+  const posCol = cs.getPropertyValue("--pos-fg").trim();
+  const infoCol = cs.getPropertyValue("--info-fg").trim();
+  const errCol = cs.getPropertyValue("--err-fg").trim();
+  const bgCol = cs.getPropertyValue("--card-alt").trim();
+
+  const samples = SCENARIOS[scenario];
+  const valid = samples.filter(s => s.ms !== null);
+  const highest = Math.max(...valid.map(s => s.ms), 0);
+  const avg = valid.reduce((a, b) => a + b.ms, 0) / (valid.length || 1);
+  const minV = Math.min(...valid.map(s => s.ms));
+
+  let ceiling;
+  if (chartMode === "old") {
+    ceiling = Math.max(20, Math.ceil(highest / 20) * 20);
+  } else {
+    const tiers = [40, 80, 160, 320, 600, 1200, 2400];
+    ceiling = tiers.find(tr => tr >= highest * 1.25) || Math.ceil(highest * 1.25 / 100) * 100;
+  }
+
+  const left = 30, right = w - 10, top = 10, bottom = h - 20;
+  const slots = samples.length;
+  const x = seq => left + (right - left) * (seq - 1) / Math.max(1, slots - 1);
+  const y = ms => bottom - (bottom - top) * Math.min(1, Math.max(0, ms / ceiling));
+
+  // Grid ticks
+  ctx.font = "10px ui-monospace, monospace";
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  [0, ceiling / 2, ceiling].forEach(tk => {
+    const py = y(tk);
+    ctx.strokeStyle = "rgba(148,163,184,0.28)";
+    ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(left, py); ctx.lineTo(right, py); ctx.stroke();
+    ctx.fillStyle = labelCol;
+    ctx.fillText(Math.round(tk), left - 5, py);
+  });
+
+  // Avg reference line in new mode
+  if (chartMode === "new" && valid.length) {
+    const ay = y(avg);
+    ctx.strokeStyle = posCol;
+    ctx.globalAlpha = 0.38;
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(left, ay); ctx.lineTo(right, ay); ctx.stroke();
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = posCol;
+    ctx.textAlign = "right";
+    ctx.fillText(`avg ${avg.toFixed(1)}`, right, ay - 7);
+    ctx.globalAlpha = 1;
+  }
+  ctx.setLineDash([]);
+
+  // Segments
+  let seg = [];
+  const flush = () => {
+    if (seg.length < 2) { seg = []; return; }
+    const lineCol = scenario === "jitter" ? infoCol : (chartMode === "new" && scenario === "direct" ? posCol : infoCol);
+    ctx.beginPath();
+    ctx.moveTo(seg[0].x, seg[0].y);
+    if (chartMode === "new") {
+      const m = computeTangents(seg);
+      for (let i = 0; i < seg.length - 1; i++) {
+        const dx = seg[i+1].x - seg[i].x;
+        ctx.bezierCurveTo(
+          seg[i].x + dx / 3, seg[i].y + m[i] * dx / 3,
+          seg[i+1].x - dx / 3, seg[i+1].y - m[i+1] * dx / 3,
+          seg[i+1].x, seg[i+1].y
+        );
+      }
+    } else {
+      for (let i = 1; i < seg.length; i++) ctx.lineTo(seg[i].x, seg[i].y);
+    }
+    ctx.strokeStyle = lineCol; ctx.lineWidth = 2.1; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.stroke();
+
+    // Area fill
+    ctx.lineTo(seg[seg.length - 1].x, bottom);
+    ctx.lineTo(seg[0].x, bottom);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, top, 0, bottom);
+    grad.addColorStop(0, lineCol + "2e");
+    grad.addColorStop(1, lineCol + "00");
+    ctx.fillStyle = grad;
+    ctx.fill();
+    seg = [];
+  };
+
+  samples.forEach(s => {
+    if (s.ms === null) flush();
+    else seg.push({ x: x(s.s), y: y(s.ms) });
+  });
+  flush();
+
+  // Markers
+  samples.forEach((s, idx) => {
+    const px = x(s.s), py = s.ms === null ? bottom - 6 : y(s.ms);
+    const isSel = inspectedSeq === s.s || (inspectedSeq === null && idx === samples.length - 1);
+    const r = chartMode === "new" ? (isSel ? 4.3 : 2.6) : 3.8;
+    if (s.ms === null) {
+      ctx.strokeStyle = errCol; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(px - 3, py - 3); ctx.lineTo(px + 3, py + 3);
+      ctx.moveTo(px + 3, py - 3); ctx.lineTo(px - 3, py + 3); ctx.stroke();
+    } else if (s.p === "direct") {
+      ctx.fillStyle = posCol;
+      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = bgCol; ctx.lineWidth = 1.1; ctx.stroke();
+    } else {
+      ctx.fillStyle = infoCol;
+      ctx.beginPath();
+      ctx.moveTo(px, py - r - 0.5); ctx.lineTo(px + r + 0.5, py);
+      ctx.lineTo(px, py + r + 0.5); ctx.lineTo(px - r - 0.5, py); ctx.closePath();
+      ctx.fill(); ctx.strokeStyle = bgCol; ctx.lineWidth = 1; ctx.stroke();
+    }
+  });
+
+  // X axis labels
+  ctx.fillStyle = labelCol; ctx.textAlign = "left";
+  ctx.fillText("#1", left, bottom + 11);
+  ctx.textAlign = "right";
+  ctx.fillText("#" + slots, right, bottom + 11);
+
+  // Stats & log
+  const lastOk = valid[valid.length - 1];
+  document.getElementById("stLatest").textContent = lastOk ? `${lastOk.ms.toFixed(1)} ms` : "--";
+  document.getElementById("stAvg").textContent = `${avg.toFixed(1)} ms`;
+  document.getElementById("stMm").textContent = `${minV.toFixed(1)} / ${highest.toFixed(1)} ms`;
+  const vBox = document.getElementById("verdictBox");
+  vBox.classList.toggle("warn", scenario === "jitter");
+  document.getElementById("verdictTitle").textContent = scenario === "jitter"
+    ? (lang === "zh" ? "当前经由 DERP 中继（含丢包）" : "Relayed via DERP (with loss)")
+    : (lang === "zh" ? "已建立直连通道" : "Direct connection established");
+  document.getElementById("verdictSub").textContent = scenario === "jitter"
+    ? (lang === "zh" ? "存在 2 次超时，建议检查 NAT 或防火墙策略" : "2 timeouts detected; check NAT or firewall")
+    : (lang === "zh" ? "经 111.9.228.232:41641 直连，0% 丢包" : "Direct via 111.9.228.232:41641, 0% loss");
+
+  document.getElementById("replyLog").innerHTML = [...samples].reverse().map(s => {
+    const col = s.ms === null ? errCol : (s.p === "direct" ? posCol : infoCol);
+    const label = s.ms === null ? t("timeout") : (s.p === "direct" ? "Direct  111.9.228.232:41641" : "DERP  cn96-2678");
+    const val = s.ms === null ? t("timeout") : `${s.ms.toFixed(1)} ms`;
+    return `<div class="reply-line" style="color:${col}"><span>#${String(s.s).padEnd(2," ")} ${label}</span><span>${val}</span></div>`;
+  }).join("");
+}
+
+document.getElementById("pingCanvas").addEventListener("click", e => {
+  const rect = e.target.getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (e.clientX - rect.left - 30) / (rect.width - 40)));
+  const samples = SCENARIOS[scenario];
+  const seq = 1 + Math.round(frac * (samples.length - 1));
+  inspectedSeq = inspectedSeq === seq ? null : seq;
+  const hit = samples.find(s => s.s === inspectedSeq);
+  document.getElementById("chartInspect").textContent = hit
+    ? `#${hit.s}: ${hit.ms === null ? t("timeout") : hit.ms.toFixed(1) + " ms"}` : "ms";
+  drawChart();
+});
+
+function setScenario(sc) {
+  scenario = sc; inspectedSeq = null;
+  document.getElementById("chartInspect").textContent = "ms";
+  ["Direct","Upgrade","Jitter"].forEach(k => document.getElementById("sc"+k).classList.toggle("active", sc === k.toLowerCase()));
+  drawChart();
+}
+function setChartMode(m) {
+  chartMode = m;
+  document.getElementById("modeNew").classList.toggle("active", m === "new");
+  document.getElementById("modeOld").classList.toggle("active", m === "old");
+  drawChart();
+}
+function applyAll() {
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const k = el.getAttribute("data-i18n");
+    if (I18N[lang][k] !== undefined) el.textContent = I18N[lang][k];
+  });
+  document.getElementById("peerSearch").placeholder = lang === "zh" ? "搜索节点、IP、子网或系统…" : "Search peers, IPs, subnets, or OS…";
+  renderPeers(); renderRemoteDetail(); renderSelfDetail(); drawChart();
+}
+document.querySelectorAll("#filterStrip button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#filterStrip button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active"); activeFilter = btn.getAttribute("data-f"); renderPeers();
+  });
+});
+document.querySelectorAll(".seg").forEach(seg => {
+  const group = seg.getAttribute("data-group");
+  seg.querySelectorAll("button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      seg.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const v = btn.getAttribute("data-val");
+      if (group === "lang") { lang = v; document.body.setAttribute("data-lang", v); applyAll(); }
+      else { document.body.setAttribute("data-" + group, v); drawChart(); }
+    });
+  });
+});
+applyAll();
+</script>
+</body>
+</html>

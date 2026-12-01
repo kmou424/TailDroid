@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TailDroid Proposal A — Taildrop Notifications, Folder Picker &amp; Share Overlay</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Roboto", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    --page-bg: #eef1f6;
+    --shell-bg: #f6f7f9;
+    --card-bg: #ffffff;
+    --card-alt: #f0f2f7;
+    --ink: #111827;
+    --muted: #5b6474;
+    --border: rgba(15, 23, 42, 0.08);
+    --accent: #0d84ff;
+    --accent-soft: rgba(13, 132, 255, 0.12);
+    --accent-ink: #0a58b8;
+    --pos-bg: #d8f5e2; --pos-fg: #0e4f28;
+    --info-bg: #dce8ff; --info-fg: #174ea6;
+    --warn-bg: #ffeed6; --warn-fg: #7d3400;
+    --err-bg: #ffdad6; --err-fg: #93000a;
+    --neu-bg: #eceff4; --neu-fg: #334155;
+    --radius-card: 18px;
+    --radius-btn: 14px;
+    --radius-sheet: 26px;
+    --gap-row: 0px;
+    --row-radius: 0px;
+    --shadow-phone: 0 22px 54px rgba(15, 23, 42, 0.14), 0 2px 10px rgba(15, 23, 42, 0.06);
+  }
+  [data-toolkit="material"] {
+    --shell-bg: #f8f9fc;
+    --card-bg: #eef1f8;
+    --card-alt: #e4e8f2;
+    --accent: #3f51b5;
+    --accent-soft: #dde1ff;
+    --accent-ink: #1e2d7d;
+    --radius-card: 22px;
+    --radius-btn: 999px;
+    --radius-sheet: 28px;
+    --gap-row: 3px;
+    --row-radius: 6px;
+  }
+  [data-theme="dark"] {
+    --page-bg: #0c0e13;
+    --shell-bg: #12141a;
+    --card-bg: #1c1f27;
+    --card-alt: #252934;
+    --ink: #f1f5f9;
+    --muted: #9aa3b2;
+    --border: rgba(255, 255, 255, 0.08);
+    --accent: #4da3ff;
+    --accent-soft: rgba(77, 163, 255, 0.16);
+    --accent-ink: #9ccaff;
+    --pos-bg: #143524; --pos-fg: #a6f4c5;
+    --info-bg: #172c4d; --info-fg: #a8c7fa;
+    --warn-bg: #3a2510; --warn-fg: #ffd699;
+    --err-bg: #42171b; --err-fg: #ffb4ab;
+    --neu-bg: #23262c; --neu-fg: #dce1ea;
+    --shadow-phone: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  [data-theme="dark"][data-toolkit="material"] {
+    --shell-bg: #11131a;
+    --card-bg: #1b1e28;
+    --card-alt: #252938;
+    --accent: #b7c4ff;
+    --accent-soft: #2a3566;
+    --accent-ink: #dde1ff;
+  }
+  [data-theme="amoled"] {
+    --page-bg: #000000;
+    --shell-bg: #000000;
+    --card-bg: #14161b;
+    --card-alt: #1d2028;
+    --ink: #f8fafc;
+    --muted: #94a3b8;
+    --border: rgba(255, 255, 255, 0.09);
+    --accent: #4da3ff;
+    --accent-soft: rgba(77, 163, 255, 0.16);
+    --accent-ink: #9ccaff;
+    --pos-bg: #143524; --pos-fg: #a6f4c5;
+    --info-bg: #172c4d; --info-fg: #a8c7fa;
+    --warn-bg: #3a2510; --warn-fg: #ffd699;
+    --err-bg: #42171b; --err-fg: #ffb4ab;
+    --neu-bg: #1f2229; --neu-fg: #dce1ea;
+    --shadow-phone: 0 0 0 1px rgba(255,255,255,0.12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background: var(--page-bg);
+    color: var(--ink);
+    padding: 24px 20px 64px;
+    transition: background 0.2s, color 0.2s;
+  }
+  .topbar {
+    max-width: 1320px;
+    margin: 0 auto 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+  }
+  .topbar h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .topbar p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  .seg {
+    display: inline-flex;
+    background: var(--card-alt);
+    border-radius: 11px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: 600 12px/1 var(--font-sans);
+    padding: 7px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg button.active {
+    background: var(--card-bg);
+    color: var(--ink);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+  }
+  .grid {
+    max-width: 1320px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 26px;
+    justify-items: center;
+  }
+  .frame-wrap {
+    width: 372px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .frame-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+  }
+  .frame-meta h2 { margin: 0; font-size: 14px; font-weight: 700; }
+  .frame-meta span { font-size: 11px; color: var(--muted); }
+  .phone {
+    width: 372px;
+    height: 760px;
+    border-radius: 40px;
+    background: var(--shell-bg);
+    box-shadow: var(--shadow-phone);
+    border: 6px solid rgba(15, 23, 42, 0.12);
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  [data-theme="dark"] .phone, [data-theme="amoled"] .phone {
+    border-color: rgba(255,255,255,0.12);
+  }
+  .statusbar {
+    height: 36px;
+    padding: 10px 22px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+    z-index: 5;
+  }
+  .screen {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    position: relative;
+  }
+  .appbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 2px;
+  }
+  .appbar-title { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--card-bg);
+    color: var(--ink);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  }
+  .hero {
+    border-radius: var(--radius-card);
+    padding: 16px;
+    background: linear-gradient(135deg, rgba(100,116,139,0.14), rgba(100,116,139,0.05));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .primary-btn {
+    width: 100%;
+    height: 46px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--accent);
+    color: #fff;
+    font: 600 14px/1 var(--font-sans);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+  [data-theme="dark"][data-toolkit="material"] .primary-btn { color: #0f172a; }
+  .hint { font-size: 11.5px; color: var(--muted); text-align: center; margin: 0; }
+  .section-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 0 6px;
+    margin-bottom: -6px;
+  }
+  [data-toolkit="material"] .section-label { color: var(--accent); }
+  .group {
+    background: var(--card-bg);
+    border-radius: var(--radius-card);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  [data-toolkit="material"] .group {
+    background: transparent;
+    gap: 3px;
+    border-radius: 0;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 14px;
+    background: var(--card-bg);
+    cursor: pointer;
+    position: relative;
+    transition: background 0.12s;
+  }
+  .row:hover { filter: brightness(0.98); }
+  [data-theme="dark"] .row:hover, [data-theme="amoled"] .row:hover { filter: brightness(1.08); }
+  [data-toolkit="miuix"] .row + .row::before {
+    content: "";
+    position: absolute;
+    left: 52px;
+    right: 14px;
+    top: 0;
+    height: 1px;
+    background: var(--border);
+  }
+  [data-toolkit="material"] .row { border-radius: 6px; }
+  [data-toolkit="material"] .row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  [data-toolkit="material"] .row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+  .row-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: var(--card-alt);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    color: var(--ink);
+  }
+  .row-body { flex: 1; min-width: 0; }
+  .row-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--font-mono); font-size: 11.5px; }
+  .switch {
+    width: 44px; height: 24px; border-radius: 99px;
+    background: var(--accent); position: relative; flex-shrink: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; width: 18px; height: 18px;
+    border-radius: 50%; background: #fff; top: 3px; right: 3px;
+  }
+  .circle-action {
+    width: 36px; height: 36px; border-radius: 50%; border: 0;
+    background: var(--card-alt); color: var(--muted);
+    display: grid; place-items: center; cursor: pointer; flex-shrink: 0;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 8px; border-radius: 99px;
+    font-size: 11px; font-weight: 600;
+  }
+  .pill.pos { background: var(--pos-bg); color: var(--pos-fg); }
+  .pill.info { background: var(--info-bg); color: var(--info-fg); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill.neu { background: var(--neu-bg); color: var(--neu-fg); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  /* Notification Heads-Up Frame */
+  .wallpaper {
+    flex: 1;
+    background: linear-gradient(155deg, #1b2a4a 0%, #243b67 42%, #13203b 100%);
+    padding: 12px 12px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    position: relative;
+  }
+  .heads-up {
+    background: var(--card-bg);
+    color: var(--ink);
+    border-radius: 22px;
+    padding: 13px 15px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.34);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: transform 0.15s;
+  }
+  .heads-up:active { transform: scale(0.985); }
+  .hu-head {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .hu-badge {
+    width: 20px; height: 20px; border-radius: 6px;
+    background: linear-gradient(135deg, #1e3a8a, #2563eb);
+    display: grid; place-items: center; color: #fff;
+  }
+  .hu-title { font-size: 14px; font-weight: 700; line-height: 1.35; }
+  .hu-sub { font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+  .note-card {
+    background: rgba(255,255,255,0.1);
+    backdrop-filter: blur(12px);
+    color: #e2e8f0;
+    border-radius: 16px;
+    padding: 12px 14px;
+    font-size: 12px;
+    line-height: 1.5;
+    border: 1px solid rgba(255,255,255,0.14);
+  }
+  .mini-toggle {
+    display: flex; gap: 6px; flex-wrap: wrap;
+  }
+  .mini-btn {
+    border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(255,255,255,0.1);
+    color: #fff;
+    padding: 6px 10px;
+    border-radius: 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mini-btn.active { background: #fff; color: #0f172a; border-color: #fff; }
+
+  /* Context menu popup */
+  .popup-menu {
+    position: absolute;
+    right: 16px;
+    top: 465px;
+    width: 176px;
+    background: var(--card-bg);
+    border-radius: 16px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.24);
+    border: 1px solid var(--border);
+    padding: 6px;
+    z-index: 20;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .popup-menu.open { display: flex; }
+  .popup-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; border-radius: 11px;
+    border: 0; background: transparent; color: var(--ink);
+    font: 500 13.5px/1 var(--font-sans); cursor: pointer; text-align: left;
+  }
+  .popup-item:hover { background: var(--card-alt); }
+
+  /* Dialog overlay */
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.44);
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 14px;
+    z-index: 30;
+  }
+  .scrim.open { display: flex; }
+  [data-toolkit="material"] .scrim.center { align-items: center; }
+  .dialog {
+    width: 100%;
+    background: var(--card-bg);
+    border-radius: 26px;
+    padding: 20px 18px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 20px 48px rgba(0,0,0,0.3);
+  }
+  .dialog h3 { margin: 0; font-size: 17px; font-weight: 700; text-align: center; }
+  [data-toolkit="material"] .dialog h3 { text-align: left; }
+  .input-box {
+    width: 100%;
+    padding: 12px 13px;
+    border-radius: 14px;
+    border: 1.5px solid var(--border);
+    background: var(--card-alt);
+    color: var(--ink);
+    font: 500 12.5px/1.3 var(--font-mono);
+    outline: none;
+  }
+  .input-box:focus { border-color: var(--accent); }
+  .input-box.err { border-color: #dc2626; }
+  .err-msg { font-size: 11.5px; color: #dc2626; min-height: 15px; }
+  .chip-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .soft-btn {
+    border: 0;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font: 600 12px/1 var(--font-sans);
+    padding: 8px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .dialog-actions { display: flex; gap: 8px; margin-top: 4px; }
+  .dialog-actions button {
+    flex: 1; height: 42px; border-radius: var(--radius-btn); border: 0;
+    font: 600 13.5px/1 var(--font-sans); cursor: pointer;
+  }
+  .btn-sec { background: var(--card-alt); color: var(--ink); }
+  .btn-pri { background: var(--accent); color: #fff; }
+  [data-theme="dark"][data-toolkit="material"] .btn-pri { color: #0f172a; }
+
+  /* Translucent Share Overlay Frame */
+  .caller-app {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, #1e242d 0%, #14181f 100%);
+    padding: 46px 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .caller-header { color: rgba(255,255,255,0.85); font-size: 16px; font-weight: 700; display: flex; justify-content: space-between; }
+  .gallery-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; opacity: 0.72;
+  }
+  .thumb {
+    aspect-ratio: 1; border-radius: 10px;
+    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  }
+  .thumb:nth-child(2) { background: linear-gradient(135deg, #10b981, #0ea5e9); }
+  .thumb:nth-child(3) { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+  .thumb:nth-child(4) { background: linear-gradient(135deg, #ec4899, #6366f1); }
+  .thumb:nth-child(5) { background: linear-gradient(135deg, #14b8a6, #3b82f6); }
+  .thumb:nth-child(6) { background: linear-gradient(135deg, #64748b, #334155); }
+  .overlay-dim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.46);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    z-index: 10;
+  }
+  .sheet {
+    background: var(--shell-bg);
+    border-top-left-radius: var(--radius-sheet);
+    border-top-right-radius: var(--radius-sheet);
+    padding: 10px 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: 76%;
+    box-shadow: 0 -10px 36px rgba(0,0,0,0.35);
+  }
+  .grabber { width: 36px; height: 4px; border-radius: 99px; background: var(--muted); opacity: 0.35; margin: 0 auto; }
+  .sheet-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px;
+  }
+  .sheet-title { font-size: 17px; font-weight: 700; }
+  .file-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 99px;
+    background: var(--accent-soft); color: var(--accent-ink);
+    font-size: 11.5px; font-weight: 600;
+  }
+  .peer-avatar {
+    width: 38px; height: 38px; border-radius: 50%;
+    background: var(--card-alt); display: grid; place-items: center;
+    position: relative; flex-shrink: 0; color: var(--ink);
+  }
+  [data-toolkit="material"] .peer-avatar { border-radius: 12px; background: var(--accent-soft); color: var(--accent-ink); }
+  .online-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #22a45d; border: 2px solid var(--card-bg);
+    position: absolute; right: -1px; bottom: -1px;
+  }
+  .online-dot.off { background: #94a3b8; }
+  .sheet-footnote {
+    font-size: 11px; color: var(--muted); padding: 2px 6px 0; line-height: 1.45;
+  }
+  .toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: rgba(17, 24, 39, 0.94);
+    color: #fff;
+    padding: 10px 18px;
+    border-radius: 99px;
+    font-size: 13px;
+    font-weight: 500;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.2s;
+    z-index: 99;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.28);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body data-toolkit="miuix" data-theme="light" data-lang="zh">
+
+<div class="topbar">
+  <div>
+    <h1 data-i18n="hdr_title">提案 A 交互原型：Taildrop 横幅通知、目录选择与透明分享浮层</h1>
+    <p data-i18n="hdr_sub">支持切换 Miuix / Material 3、浅色 / 深色 / AMOLED 与中英文；点击文件、长按菜单、保存位置与分享浮层均可交互体验。</p>
+  </div>
+  <div class="controls">
+    <div class="seg" data-group="toolkit">
+      <button class="active" data-val="miuix">Miuix</button>
+      <button data-val="material">Material 3</button>
+    </div>
+    <div class="seg" data-group="theme">
+      <button class="active" data-val="light">Light</button>
+      <button data-val="dark">Dark</button>
+      <button data-val="amoled">AMOLED</button>
+    </div>
+    <div class="seg" data-group="lang">
+      <button class="active" data-val="zh">简体中文</button>
+      <button data-val="en">English</button>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+
+  <!-- FRAME 1: HEADS-UP NOTIFICATION -->
+  <div class="frame-wrap">
+    <div class="frame-meta">
+      <h2 data-i18n="f1_title">1. 高优先级横幅通知（IMPORTANCE_HIGH）</h2>
+      <span>channel: taildrop_received</span>
+    </div>
+    <div class="phone">
+      <div class="statusbar" style="background:#1b2a4a;color:#fff;">
+        <span>18:36</span><span>5G  100%</span>
+      </div>
+      <div class="wallpaper">
+        <div class="heads-up" id="notifCard" onclick="showToast(t('toast_open_taildrop'))">
+          <div class="hu-head">
+            <div class="hu-badge">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="5" r="2.6"/><circle cx="12" cy="5" r="2.6"/><circle cx="19" cy="5" r="2.6"/><circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="19" r="2.6"/><circle cx="5" cy="12" r="2" opacity=".45"/><circle cx="19" cy="12" r="2" opacity=".45"/></svg>
+            </div>
+            <strong style="color:var(--ink)">TailDroid</strong>
+            <span>•</span>
+            <span data-i18n="now">刚刚</span>
+          </div>
+          <div class="hu-title" id="notifTitle">收到来自 kotone 的文件 report-2026.pdf</div>
+          <div class="hu-sub" id="notifSub">已保存至 Download/Taildrop</div>
+        </div>
+
+        <div class="mini-toggle">
+          <button class="mini-btn active" id="btnSenderKnown" onclick="setNotifMode('known')" data-i18n="notif_known">带发送端主机名 (kotone)</button>
+          <button class="mini-btn" id="btnSenderUnknown" onclick="setNotifMode('unknown')" data-i18n="notif_unknown">无发送端回退</button>
+        </div>
+
+        <div class="note-card" data-i18n="notif_note">
+          • 复用既有渠道 ID taildrop_received（卸载重装即刷新为 IMPORTANCE_HIGH），直接走 Android 标准横幅通知，无需滥用实时活动/通话通知。<br>
+          • 发送端主机名直接从 tailscaled PeerAPI 连接的 h.Peer().ComputedName() 传入，避免反查 IP。<br>
+          • 点击横幅进入 TailDroid 的 Taildrop 文件列表页。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FRAME 2: TAILDROP TAB + FOLDER DIALOG + LONG PRESS MENU -->
+  <div class="frame-wrap">
+    <div class="frame-meta">
+      <h2 data-i18n="f2_title">2. Taildrop 页面：打开 / 长按定位 / 自定义目录</h2>
+      <span data-i18n="f2_hint">可点击保存位置与文件项</span>
+    </div>
+    <div class="phone">
+      <div class="statusbar">
+        <span>18:36</span><span>5G  100%</span>
+      </div>
+      <div class="screen">
+        <div class="appbar">
+          <div class="appbar-title">Taildrop</div>
+          <button class="icon-btn" onclick="showToast(t('toast_check_pending'))" title="Check pending">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+          </button>
+        </div>
+
+        <div class="hero">
+          <button class="primary-btn" onclick="showToast(t('toast_pick_files'))">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 19V5m0 0l-5 5m5-5l5 5"/></svg>
+            <span data-i18n="send_files">发送文件</span>
+          </button>
+          <p class="hint" data-i18n="auto_hint">自动接收已开启，到达的文件将直接写入保存位置。</p>
+        </div>
+
+        <div class="section-label" data-i18n="recv_settings">接收设置</div>
+        <div class="group">
+          <div class="row" onclick="showToast(t('toast_toggle_auto'))">
+            <div class="row-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 0 1-15.5 6.36M3 12a9 9 0 0 1 15.5-6.36"/><path d="M21 3v6h-6M3 21v-6h6"/></svg>
+            </div>
+            <div class="row-body">
+              <div class="row-title" data-i18n="auto_recv">自动接收</div>
+              <div class="row-sub" data-i18n="auto_recv_sub">无需打开应用即可自动保存</div>
+            </div>
+            <div class="switch"></div>
+          </div>
+          <div class="row" onclick="openFolderDialog()">
+            <div class="row-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            </div>
+            <div class="row-body">
+              <div class="row-title" data-i18n="save_folder">保存位置</div>
+              <div class="row-sub mono" id="folderDisplay">/sdcard/Download/Taildrop</div>
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+          </div>
+        </div>
+
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center;">
+          <span data-i18n="recent_files">最近接收</span>
+          <span style="font-size:11px;font-weight:500;color:var(--muted)" data-i18n="tap_vs_long">点按打开，长按定位/分享</span>
+        </div>
+        <div class="group">
+          <div class="row" onclick="showToast(t('toast_open_file') + ' report-2026.pdf')" oncontextmenu="event.preventDefault(); toggleFileMenu(true)">
+            <div class="row-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+            </div>
+            <div class="row-body">
+              <div class="row-title">report-2026.pdf</div>
+              <div class="row-sub">2.4 MB   18:35</div>
+            </div>
+            <button class="circle-action" onclick="event.stopPropagation(); toggleFileMenu()" title="Long-press menu preview">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+            </button>
+          </div>
+          <div class="row" onclick="showToast(t('toast_open_file') + ' screenshot_01.png')">
+            <div class="row-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+            </div>
+            <div class="row-body">
+              <div class="row-title">screenshot_01.png</div>
+              <div class="row-sub">1.8 MB   17:12</div>
+            </div>
+            <button class="circle-action" onclick="event.stopPropagation(); showToast(t('toast_share_file'))">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Long-Press Popup Menu -->
+        <div class="popup-menu open" id="fileMenu">
+          <button class="popup-item" onclick="toggleFileMenu(false); showToast(t('toast_locate_file'))">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span data-i18n="locate_file">定位文件</span>
+          </button>
+          <button class="popup-item" onclick="toggleFileMenu(false); showToast(t('toast_share_file'))">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>
+            <span data-i18n="share_file">分享</span>
+          </button>
+        </div>
+
+        <!-- Custom Save Folder Dialog -->
+        <div class="scrim center" id="folderScrim" onclick="if(event.target===this) closeFolderDialog()">
+          <div class="dialog">
+            <h3 data-i18n="save_folder">保存位置</h3>
+            <input class="input-box" id="folderInput" value="/sdcard/Download/Taildrop" oninput="validateFolder()" />
+            <div class="err-msg" id="folderErr"></div>
+            <div class="chip-row">
+              <button class="soft-btn" onclick="pickFolderSim()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                <span data-i18n="pick_folder">选择文件夹</span>
+              </button>
+              <button class="soft-btn" onclick="resetFolderDefault()">
+                <span data-i18n="reset_default">恢复默认</span>
+              </button>
+            </div>
+            <div class="dialog-actions">
+              <button class="btn-sec" onclick="closeFolderDialog()" data-i18n="cancel">取消</button>
+              <button class="btn-pri" id="saveFolderBtn" onclick="saveFolder()" data-i18n="save">保存并热重载</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FRAME 3: TRANSLUCENT SHARE SHEET OVERLAY -->
+  <div class="frame-wrap">
+    <div class="frame-meta">
+      <h2 data-i18n="f3_title">3. 系统分享透明浮层（官方 TaildropTarget 判据）</h2>
+      <span data-i18n="f3_hint">无老底页，点暗区即退出</span>
+    </div>
+    <div class="phone">
+      <div class="caller-app">
+        <div class="caller-header">
+          <span data-i18n="caller_gallery">相册（来源应用）</span>
+          <span style="font-size:12px;opacity:.6">3 selected</span>
+        </div>
+        <div class="gallery-grid">
+          <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
+          <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
+        </div>
+      </div>
+      <div class="overlay-dim" onclick="if(event.target===this) showToast(t('toast_dismiss_overlay'))">
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="sheet-head">
+            <div class="sheet-title" data-i18n="send_via_taildrop">发送到设备</div>
+            <div class="file-chip">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+              <span data-i18n="files_badge">3 个文件 · 4.2 MB</span>
+            </div>
+          </div>
+
+          <div class="group">
+            <div class="row" onclick="showToast(t('toast_sending') + ' kotone')">
+              <div class="peer-avatar">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+                <span class="online-dot"></span>
+              </div>
+              <div class="row-body">
+                <div class="row-title">kotone</div>
+                <div class="row-sub mono">100.88.32.4  macOS</div>
+              </div>
+              <span class="pill pos"><span class="dot"></span><span data-i18n="online">在线</span></span>
+            </div>
+
+            <div class="row" onclick="showToast(t('toast_sending') + ' pve')">
+              <div class="peer-avatar">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>
+                <span class="online-dot"></span>
+              </div>
+              <div class="row-body">
+                <div class="row-title">pve</div>
+                <div class="row-sub mono">100.88.16.2  Linux</div>
+              </div>
+              <span class="pill pos"><span class="dot"></span><span data-i18n="online">在线</span></span>
+            </div>
+
+            <div class="row" onclick="showToast(t('toast_sending_off') + ' excalibur')">
+              <div class="peer-avatar" style="opacity:.7">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+                <span class="online-dot off"></span>
+              </div>
+              <div class="row-body">
+                <div class="row-title">Excalibur</div>
+                <div class="row-sub mono">100.88.32.1  Windows</div>
+              </div>
+              <span class="pill neu"><span class="dot"></span><span data-i18n="offline">离线</span></span>
+            </div>
+          </div>
+
+          <div class="sheet-footnote" data-i18n="parity_note">
+            已按 Tailscale 官方 TaildropTarget 判据过滤：仅显示同账号或 ACL 显式授权的设备；外部朋友共享设备（OwnedByOtherUser）自动排除。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const I18N = {
+  zh: {
+    hdr_title: "提案 A 交互原型：Taildrop 横幅通知、目录选择与透明分享浮层",
+    hdr_sub: "支持切换 Miuix / Material 3、浅色 / 深色 / AMOLED 与中英文；点击文件、长按菜单、保存位置与分享浮层均可交互体验。",
+    f1_title: "1. 高优先级横幅通知（IMPORTANCE_HIGH）",
+    f2_title: "2. Taildrop 页面：打开 / 长按定位 / 自定义目录",
+    f2_hint: "可点击保存位置与文件项",
+    f3_title: "3. 系统分享透明浮层（官方 TaildropTarget 判据）",
+    f3_hint: "无老底页，点暗区即退出",
+    now: "刚刚",
+    notif_known: "带发送端主机名 (kotone)",
+    notif_unknown: "无发送端回退",
+    notif_note: "• 复用既有渠道 ID taildrop_received（卸载重装即刷新为 IMPORTANCE_HIGH），直接走 Android 标准横幅通知，无需滥用实时活动/通话通知。<br>• 发送端主机名直接从 tailscaled PeerAPI 连接的 h.Peer().ComputedName() 传入，避免反查 IP。<br>• 点击横幅进入 TailDroid 的 Taildrop 文件列表页。",
+    send_files: "发送文件",
+    auto_hint: "自动接收已开启，到达的文件将直接写入保存位置。",
+    recv_settings: "接收设置",
+    auto_recv: "自动接收",
+    auto_recv_sub: "无需打开应用即可自动保存",
+    save_folder: "保存位置",
+    recent_files: "最近接收",
+    tap_vs_long: "点按打开，长按定位/分享",
+    locate_file: "定位文件",
+    share_file: "分享",
+    pick_folder: "选择文件夹",
+    reset_default: "恢复默认",
+    cancel: "取消",
+    save: "保存并热重载",
+    caller_gallery: "相册（来源应用）",
+    send_via_taildrop: "发送到设备",
+    files_badge: "3 个文件  4.2 MB",
+    online: "在线",
+    offline: "离线",
+    parity_note: "已按 Tailscale 官方 TaildropTarget 判据过滤：仅显示同账号或 ACL 显式授权的设备；外部朋友共享设备（OwnedByOtherUser）自动排除。",
+    toast_open_taildrop: "点击通知 → 跳转 TailDroid Taildrop 文件列表",
+    toast_check_pending: "正在检查待接收文件…",
+    toast_pick_files: "打开系统文件选择器…",
+    toast_toggle_auto: "切换自动接收开关",
+    toast_open_file: "直接打开文件：",
+    toast_locate_file: "拉起系统文件管理器定位目录 Download/Taildrop",
+    toast_share_file: "弹出系统分享菜单",
+    toast_dismiss_overlay: "点击遮罩 → 直接 finish() 返回来源应用",
+    toast_sending: "开始发送到",
+    toast_sending_off: "目标离线，仍按官方策略尝试投递到",
+    toast_folder_saved: "已写入 TAILDROP_DIR 并通过 LocalAPI 热重载 tailscaled",
+    err_path: "路径必须位于 /sdcard/... 或 /storage/emulated/0/... 下且不含非法字符",
+    notif_title_known: "收到来自 kotone 的文件 report-2026.pdf",
+    notif_title_unknown: "收到文件 archive.zip",
+    notif_sub: "已保存至 Download/Taildrop"
+  },
+  en: {
+    hdr_title: "Proposal A Prototype: Taildrop Heads-Up Notification, Folder Picker & Translucent Share Overlay",
+    hdr_sub: "Switch Miuix / Material 3, Light / Dark / AMOLED, and EN / ZH. Tap files, long-press menu, Save Folder, and the Share overlay to test.",
+    f1_title: "1. Heads-Up Arrival Notification (IMPORTANCE_HIGH)",
+    f2_title: "2. Taildrop Tab: Open / Locate File / Custom Folder",
+    f2_hint: "Click Save Folder or file items",
+    f3_title: "3. Translucent Share Overlay (Official TaildropTarget Parity)",
+    f3_hint: "Zero legacy backdrop; tap scrim to finish",
+    now: "now",
+    notif_known: "With sender hostname (kotone)",
+    notif_unknown: "Unknown sender fallback",
+    notif_note: "• Keeps channel ID taildrop_received at IMPORTANCE_HIGH (refreshes cleanly on reinstall), using standard Android heads-up banners instead of Live Updates.<br>• Sender hostname comes directly from tailscaled PeerAPI's authenticated h.Peer().ComputedName().<br>• Tapping the banner opens TailDroid directly on the Taildrop tab.",
+    send_files: "Send Files",
+    auto_hint: "Auto-receive is active. Incoming files save directly to the folder below.",
+    recv_settings: "Receive Settings",
+    auto_recv: "Auto-Receive",
+    auto_recv_sub: "Save files on arrival without opening the app",
+    save_folder: "Save Folder",
+    recent_files: "Recently Received",
+    tap_vs_long: "Tap to open, long-press to locate or share",
+    locate_file: "Locate file",
+    share_file: "Share",
+    pick_folder: "Pick folder",
+    reset_default: "Reset default",
+    cancel: "Cancel",
+    save: "Save & Hot-Reload",
+    caller_gallery: "Gallery (Source App)",
+    send_via_taildrop: "Send to Device",
+    files_badge: "3 files  4.2 MB",
+    online: "Online",
+    offline: "Offline",
+    parity_note: "Filtered by official Tailscale TaildropTarget rules: same-user or ACL-granted peers only; cross-user shared devices (OwnedByOtherUser) are excluded.",
+    toast_open_taildrop: "Notification tapped → open TailDroid Taildrop tab",
+    toast_check_pending: "Checking waiting Taildrop files…",
+    toast_pick_files: "Opening system document picker…",
+    toast_toggle_auto: "Toggled Auto-Receive",
+    toast_open_file: "Opening file: ",
+    toast_locate_file: "Opening system Files at Download/Taildrop",
+    toast_share_file: "Opening Android Share sheet",
+    toast_dismiss_overlay: "Scrim tapped → finish() back to caller app",
+    toast_sending: "Sending to ",
+    toast_sending_off: "Peer offline; attempting delivery to ",
+    toast_folder_saved: "Saved TAILDROP_DIR & hot-reloaded tailscaled via LocalAPI",
+    err_path: "Path must be inside /sdcard/... or /storage/emulated/0/... with safe characters",
+    notif_title_known: "Received report-2026.pdf from kotone",
+    notif_title_unknown: "Received archive.zip",
+    notif_sub: "Saved to Download/Taildrop"
+  }
+};
+
+let lang = "zh";
+let notifMode = "known";
+let toastTimer;
+
+function t(k) { return I18N[lang][k] || k; }
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+function applyI18n() {
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const k = el.getAttribute("data-i18n");
+    if (I18N[lang][k] !== undefined) el.innerHTML = I18N[lang][k];
+  });
+  setNotifMode(notifMode);
+  validateFolder();
+}
+function setNotifMode(m) {
+  notifMode = m;
+  document.getElementById("btnSenderKnown").classList.toggle("active", m === "known");
+  document.getElementById("btnSenderUnknown").classList.toggle("active", m === "unknown");
+  document.getElementById("notifTitle").textContent = m === "known" ? t("notif_title_known") : t("notif_title_unknown");
+  document.getElementById("notifSub").textContent = t("notif_sub");
+}
+function toggleFileMenu(force) {
+  const m = document.getElementById("fileMenu");
+  m.classList.toggle("open", force !== undefined ? force : !m.classList.contains("open"));
+}
+function openFolderDialog() {
+  toggleFileMenu(false);
+  document.getElementById("folderScrim").classList.add("open");
+  validateFolder();
+}
+function closeFolderDialog() { document.getElementById("folderScrim").classList.remove("open"); }
+function validateFolder() {
+  const inp = document.getElementById("folderInput");
+  const err = document.getElementById("folderErr");
+  const btn = document.getElementById("saveFolderBtn");
+  const v = inp.value.trim();
+  const ok = /^(\/sdcard|\/storage\/emulated\/0)\/[A-Za-z0-9._\-\/+@%, ']+$/.test(v) && !v.includes("..") && !v.includes("//");
+  inp.classList.toggle("err", !ok);
+  err.textContent = ok ? "" : t("err_path");
+  btn.disabled = !ok;
+  btn.style.opacity = ok ? "1" : "0.45";
+  return ok;
+}
+function pickFolderSim() {
+  document.getElementById("folderInput").value = "/sdcard/Documents/TaildropInbox";
+  validateFolder();
+  showToast(lang === "zh" ? "已从系统文件夹选择器填入路径" : "Filled path from system folder picker");
+}
+function resetFolderDefault() {
+  document.getElementById("folderInput").value = "/sdcard/Download/Taildrop";
+  validateFolder();
+}
+function saveFolder() {
+  if (!validateFolder()) return;
+  document.getElementById("folderDisplay").textContent = document.getElementById("folderInput").value.trim();
+  closeFolderDialog();
+  showToast(t("toast_folder_saved"));
+}
+
+document.querySelectorAll(".seg").forEach(seg => {
+  const group = seg.getAttribute("data-group");
+  seg.querySelectorAll("button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      seg.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const v = btn.getAttribute("data-val");
+      if (group === "lang") { lang = v; document.body.setAttribute("data-lang", v); applyI18n(); }
+      else document.body.setAttribute("data-" + group, v);
+    });
+  });
+});
+applyI18n();
+</script>
+</body>
+</html>
