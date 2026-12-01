@@ -47,3 +47,5 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 - [2026-12-01-decoupled-tailnet-and-magicdns-modes](proposals/implemented/2026-12-01-decoupled-tailnet-and-magicdns-modes/proposal.md)
 - [2026-12-01-cancellable-login-and-live-ping](proposals/implemented/2026-12-01-cancellable-login-and-live-ping/proposal.md)
 - [2026-12-01-split-app-module-versioning-and-health-banner](proposals/implemented/2026-12-01-split-app-module-versioning-and-health-banner/proposal.md)
+- [2026-12-01-taildrop-notifications-share-overlay-and-target-parity](proposals/implemented/2026-12-01-taildrop-notifications-share-overlay-and-target-parity/proposal.md)
+- [2026-12-01-peers-identity-redesign-and-ping-chart-stability](proposals/implemented/2026-12-01-peers-identity-redesign-and-ping-chart-stability/proposal.md)

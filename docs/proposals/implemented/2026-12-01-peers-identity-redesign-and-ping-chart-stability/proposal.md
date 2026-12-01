@@ -82,6 +82,21 @@ Interactive dual-theme prototype: [`ui-prototype.html`](ui-prototype.html).
 ## Checklist
 
 - [x] **Design Sign-Off:** Owner reviews and approves [`ui-prototype.html`](ui-prototype.html).
-- [ ] **Wave 1 — Slice 1 (Core Parsing, Predicates, Ping Math & Probing):** Extend `TailscaleStatusParser` (`Self`, `User`, `PeerRelay`, `Tags`, `ShareeNode`, `AllowedIPs` subnets, `KeyExpiry`, `Created`, `LastHandshake`), add local `SelfSystemInfo` (`Os.uname().release`, Android version, model), fix `copyText` Toast, align `pathStatus()` / `ExitNodeUiState` / `PeersUiState`, update `PeerPingController` + Live Ping return-sync to `Peers`, add monotone spline + tiered ceiling math & unit tests.
-- [ ] **Wave 1 — Slice 2 (Miuix & Material 3 UI Redesign):** Implement redesigned `Peers` rows, bespoke `PeerDetail` Identity/Address Matrix & spec cards, `ExitNode` offline indicator, and stabilized `PingLatencyChart`, EN/ZH strings + contrast/isolation tests.
-- [ ] **Wave 2:** Two-pass aggregate review, `just verify release`, live E2E on `emulator-5580` (both Miuix & Material 3, Light & Dark), docs sync (`ui-screens.md`, `docs/README.md`), and archive to `docs/proposals/implemented/`.
+- [x] **Wave 1 — Slice 1 (Core Parsing, Predicates, Ping Math & Probing):** Extend `TailscaleStatusParser` (`Self`, `User`, `PeerRelay`, `Tags`, `ShareeNode`, `AllowedIPs` subnets, `KeyExpiry`, `Created`, `LastHandshake`), add local `SelfSystemInfo` (`Os.uname().release`, Android version, model), fix `copyText` Toast, align `pathStatus()` / `ExitNodeUiState` / `PeersUiState`, update `PeerPingController` + Live Ping return-sync to `Peers`, add monotone spline + tiered ceiling math & unit tests.
+- [x] **Wave 1 — Slice 2 (Miuix & Material 3 UI Redesign):** Implement redesigned `Peers` rows, bespoke `PeerDetail` Identity/Address Matrix & spec cards, `ExitNode` offline indicator, and stabilized `PingLatencyChart`, EN/ZH strings + contrast/isolation tests.
+- [x] **Wave 2:** Two-pass aggregate review, `just verify release`, live E2E on `emulator-5580` (both Miuix & Material 3, Light & Dark), docs sync (`ui-screens.md`, `docs/README.md`), and archive to `docs/proposals/implemented/`.
+
+## Result
+
+Implemented on local `main` across `57710f8`, `687aefa`, `974e21e` (two-pass aggregate review hardening), and `90e1f50`, shipping in unified signed release artifact `dist/TailDroid-0.1.0.apk` (`15,517,475` bytes, `app 0.1.0 (85)`, `module 0.1.0 (1033)`).
+
+### Verification
+
+- **Automated release gate (`ANDROID_HOME=/Users/kmou424/Android/sdk just verify release`):** Exited `0`:
+  - `ktlintCheck` clean, `217/217` JVM unit tests passed (including `ToolkitIsolationTest`, `TaildroidContrastTest` with light/dark/AMOLED coverage across Miuix & Material 3, `PingChartMathTest`, `PeerPingControllerTest`, `PeerIdentityTest`, `PeerPathStatusTest`, `PeersUiStateTest`, and `ExitNodeUiStateTest`), `415/415` EN/ZH string parity, `0` middle dots (`·`, U+00B7) in `app/src/main/`.
+- **Live E2E on `emulator-5580` (Android 17 / HyperOS 4 / KernelSU, Miuix Light):**
+  - `Overview` kept remote-only `Online peers: 12 / 18` unaffected by `Self`.
+  - `Peers` pinned `xiaomi-m610bb` (`This device`, `Android`) at top, auto-probed visible online peers on first entry (`Aris` `Direct 5.0 ms`, `Flora` `Direct 4.0 ms`, `ai` `DERP 197 ms`, `chisa` `DERP 158 ms`), and rendered `192.168.0.0/16` CIDR pill on `pve` under `Subnets`.
+  - `Self` detail rendered the bespoke `MagicDNS` / `IPv4` / `IPv6` Address Matrix and `Local System & Runtime` (`Android 17 (API 37)`, `M610BB`, `6.6.66-android15-8-gb66429556fb8-ab13070261-4k`, `1.104.7-tcbc74fe48`, `kmou424.github`) with remote actions omitted.
+  - `pve` detail rendered the bespoke Address Matrix, `Subnet Routes` (`192.168.0.0/16` `Primary`), labeled `Device & Connection` spec grid, and Live Ping modal with stabilized `0–40 ms` scale, clamped monotone cubic curve, `avg 5.5` dashed reference line, and immediate path sync (`Idle` → `Direct`), with zero TailDroid `AndroidRuntime:E` crashes in `logcat`.
+  - Material 3 and Dark/AMOLED palettes were verified via `TaildroidContrastTest` and `ToolkitIsolationTest`; visual screenshots on `emulator-5580` were captured in Miuix Light.

@@ -81,6 +81,23 @@ Interactive dual-theme prototype: [`ui-prototype.html`](ui-prototype.html).
 ## Checklist
 
 - [x] **Design Sign-Off:** Owner reviews and approves [`ui-prototype.html`](ui-prototype.html).
-- [ ] **Wave 1 — Slice 1 (`tailscaled` + `ctl`):** Thread sender hostname through `feature/taildrop` -> `feature/taildroid` -> `ACTION_TAILDROP_RECEIVED`, fix `ctl` fallback rollback and path normalization, verify Go & Rust tests.
-- [ ] **Wave 1 — Slice 2 (Companion Taildrop, Notifications & Share Overlay):** Parse `TaildropTarget`, upgrade `taildrop_received` to `IMPORTANCE_HIGH` + new copy, add `Locate file` intent + swapped long-press menu, add Save Folder picker/validation/reset, convert `ShareToTaildropActivity` to translucent overlay, clean `SplitTunnel` bare empty text, EN/ZH strings + JVM tests.
-- [ ] **Wave 2:** Two-pass aggregate review, `just verify release`, live E2E on `emulator-5580`, docs sync (`ui-screens.md`, `docs/README.md`), and archive to `docs/proposals/implemented/`.
+- [x] **Wave 1 — Slice 1 (`tailscaled` + `ctl`):** Thread sender hostname through `feature/taildrop` -> `feature/taildroid` -> `ACTION_TAILDROP_RECEIVED`, fix `ctl` fallback rollback and path normalization, verify Go & Rust tests.
+- [x] **Wave 1 — Slice 2 (Companion Taildrop, Notifications & Share Overlay):** Parse `TaildropTarget`, upgrade `taildrop_received` to `IMPORTANCE_HIGH` + new copy, add `Locate file` intent + swapped long-press menu, add Save Folder picker/validation/reset, convert `ShareToTaildropActivity` to translucent overlay, clean `SplitTunnel` bare empty text, EN/ZH strings + JVM tests.
+- [x] **Wave 2:** Two-pass aggregate review, `just verify release`, live E2E on `emulator-5580`, docs sync (`ui-screens.md`, `docs/README.md`), and archive to `docs/proposals/implemented/`.
+
+## Result
+
+Implemented on local `main` across `57710f8`, `1a9b0c8`, `9ed15ed`, `974e21e`, and `90e1f50`, shipping in unified signed release artifact `dist/TailDroid-0.1.0.apk` (`15,517,475` bytes, `app 0.1.0 (85)`, `module 0.1.0 (1033)`). Also included the owner-reported flagless reconnect fix (`TailscaleClient.up()` invoking bare `tailscale up` when no flags are passed, preventing `"changing settings via 'tailscale up' requires mentioning all non-default flags"` on devices with non-default prefs such as `--accept-routes=true`).
+
+### Verification
+
+- **Automated release gate (`ANDROID_HOME=/Users/kmou424/Android/sdk just verify release`):** Exited `0`:
+  - Go: `feature/taildrop` and `feature/taildroid` tests + `-race` + `GOOS=android GOARCH=arm64` cross-compile passed.
+  - Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `37/37` tests passed.
+  - Python: `81/82` passed (`1` skipped Linux-only inotify check), including CLDR plural-aware EN/ZH resource catalog parity.
+  - Gradle / Android: `ktlintCheck` clean, `217/217` JVM unit tests passed (including `ToolkitIsolationTest` and `TaildroidContrastTest`), `0` middle dots (`·`, U+00B7) in `app/src/main/`, and `verify_release.py` passed 16 KB ELF/zipalign and APK v2/v3 signing checks.
+- **Live E2E on `emulator-5580` (Android 17 / HyperOS 4 / KernelSU):**
+  - Clean uninstall + reinstall of `dist/TailDroid-0.1.0.apk` (`app=85`, `module=1033`): `ACTION_TAILDROP_RECEIVED` broadcast with `--es sender kotone` created channel `taildrop_received` at `importance=4` (`mImportance=HIGH`, `isNoisy=true`) with title `Received demo.pdf from kotone` and subtitle `Saved to Download/Taildrop`.
+  - Verified `ACTION_VIEW` + `vnd.android.document/directory` opens `DocumentsUI` directly into `Download/Taildrop`.
+  - Verified `ShareToTaildropActivity` renders as a true translucent overlay sheet (`Theme.TailDroid.ShareOverlay`) directly over the dimmed caller app with zero legacy backdrop and official-parity `TaildropTarget` rows.
+  - Verified Disconnect → Connect with `--accept-routes=true` reconnects cleanly to `Connected` with zero `tailscale up` flag errors and zero TailDroid `AndroidRuntime:E` crashes in `logcat`.
