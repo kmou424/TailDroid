@@ -21,6 +21,7 @@ import moe.kmou424.taildroid.core.hasNotificationPermission
 import moe.kmou424.taildroid.ui.theme.AppLanguage
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 internal object TaildropArrivalEvents {
@@ -46,8 +47,9 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
                 val file = validateTaildropPath(path) ?: return@launch
                 withTimeoutOrNull(3_000L) {
                     suspendCancellableCoroutine<Unit> { cont ->
+                        val resumed = AtomicBoolean(false)
                         MediaScannerConnection.scanFile(app, arrayOf(file.path), null) { _, _ ->
-                            if (cont.isActive) cont.resume(Unit)
+                            if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(Unit)
                         }
                     }
                 }

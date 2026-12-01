@@ -246,9 +246,10 @@ class TaildroidViewModel(
                 snapshot = moduleProbe.probe()
                 val shouldReadCtl = snapshot.ctlExecutable && !snapshot.disabled
                 if (shouldReadCtl) module = recover { ctl.status() }
-                val liveCode = module?.moduleVersionCode ?: snapshot.liveVersionCode
+                val liveCode = module?.moduleVersionCode?.takeIf { it > 0 } ?: snapshot.liveVersionCode?.takeIf { it > 0 }
+                val stagedCode = snapshot.stagedVersionCode?.takeIf { it > 0 }
                 val expected = BuildConfig.MODULE_VERSION_CODE
-                if (liveCode == expected && !snapshot.updateFlag && snapshot.stagedVersionCode == null) {
+                if (liveCode == expected && !snapshot.updateFlag && stagedCode == null) {
                     pendingRebootStore.clear()
                 }
                 resolveModuleHealth(
@@ -371,14 +372,22 @@ class TaildroidViewModel(
 
     fun installModule() =
         action(refresh = true) {
-            check(updates.value.health in setOf(ModuleHealth.Missing, ModuleHealth.Outdated))
-            installer.install(updates.value.module)
+            refreshSnapshot()
+            if (updates.value.health !in setOf(ModuleHealth.Missing, ModuleHealth.Outdated)) return@action
+            installer.install(
+                updates.value.module,
+                allowStagedReplace =
+                    updates.value.moduleProbe
+                        ?.stagedVersionCode
+                        ?.let { it < BuildConfig.MODULE_VERSION_CODE } == true,
+            )
             pendingRebootStore.markPendingReboot(BuildConfig.MODULE_VERSION_CODE)
             messages.trySend(localString(R.string.install_queued))
         }
 
     fun rebootDevice() =
         action {
+            refreshSnapshot()
             if (updates.value.health !in setOf(ModuleHealth.PendingReboot, ModuleHealth.PendingRemoval)) return@action
             val result = runner.execute("/system/bin/svc power reboot || /system/bin/reboot")
             if (result.code != 0) throw CommandFailure(result)
@@ -677,12 +686,11 @@ class TaildroidViewModel(
 
     fun setTaildropAutoReceive(enabled: Boolean) = setConfig(ConfigKey.TAILDROP_AUTO_RECEIVE, enabled.toString())
 
-    fun recentFiles() =
-        action {
-            if (updates.value.module != null) {
-                loadReceivedFiles()
-            }
+    suspend fun refreshRecentFiles() {
+        mutex.withLock {
+            if (updates.value.module != null) recover { loadReceivedFiles() }
         }
+    }
 
     private suspend fun receiveFiles() {
         try {

@@ -29,7 +29,8 @@ private const val PROBE_SCRIPT = """
     print_prop() {
         printf '%s_PROP_BEGIN\n' "${'$'}1"
         if [ -f "${'$'}2" ]; then
-            /system/bin/head -c 8192 "${'$'}2" || exit 1
+            [ "${'$'}(/system/bin/wc -c < "${'$'}2")" -le 8192 ] || exit 1
+            /system/bin/cat "${'$'}2" || exit 1
         fi
         printf '\n%s_PROP_END\n' "${'$'}1"
     }
@@ -83,22 +84,20 @@ internal fun resolveModuleHealth(
     expectedModuleVersionCode: Int,
     pendingRebootRecorded: Boolean,
 ): ModuleHealth {
-    val liveCode = ctlStatus?.moduleVersionCode ?: snapshot.liveVersionCode
-    val stagedCode = snapshot.stagedVersionCode
-    val pendingReboot =
-        if (stagedCode != null) {
-            stagedCode >= expectedModuleVersionCode
-        } else {
-            pendingRebootRecorded && (snapshot.updateFlag || liveCode != expectedModuleVersionCode)
-        }
+    val liveCode = ctlStatus?.moduleVersionCode?.takeIf { it > 0 } ?: snapshot.liveVersionCode?.takeIf { it > 0 }
+    val stagedCode = snapshot.stagedVersionCode?.takeIf { it > 0 }
     return when {
         snapshot.pendingRemoval -> ModuleHealth.PendingRemoval
         snapshot.disabled -> ModuleHealth.Disabled
-        pendingReboot -> ModuleHealth.PendingReboot
+        stagedCode == expectedModuleVersionCode -> ModuleHealth.PendingReboot
+        stagedCode != null && stagedCode > expectedModuleVersionCode -> ModuleHealth.Newer
+        stagedCode != null && stagedCode < expectedModuleVersionCode -> ModuleHealth.Outdated
+        stagedCode == null && pendingRebootRecorded && (snapshot.updateFlag || liveCode != expectedModuleVersionCode) ->
+            ModuleHealth.PendingReboot
         !snapshot.ctlExecutable && liveCode == null && stagedCode == null -> ModuleHealth.Missing
         liveCode != null && liveCode < expectedModuleVersionCode -> ModuleHealth.Outdated
         liveCode != null && liveCode > expectedModuleVersionCode -> ModuleHealth.Newer
-        !snapshot.ctlExecutable || ctlFailed || ctlStatus == null -> ModuleHealth.Error
+        !snapshot.ctlExecutable || ctlFailed || ctlStatus == null || liveCode == null -> ModuleHealth.Error
         else -> ModuleHealth.Ready
     }
 }

@@ -45,8 +45,9 @@ abstract class AppVersionSource : ValueSource<AppVersion, VersionParameters> {
 
     override fun obtain(): AppVersion {
         val shallow = git("rev-parse", "--is-shallow-repository") == "true"
+        if (shallow) return AppVersion(1, "0.1.0", false, 1, false)
         return AppVersion(
-            count = if (shallow) 1 else git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1,
+            count = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1,
             tag = git("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0")?.removePrefix("v") ?: "0.1.0",
             dirtyRuntime = isDirty(*Versioning.APP_RUNTIME_PATHS),
             moduleCount = git("rev-list", "--count", "HEAD", "--", *Versioning.MODULE_RUNTIME_PATHS)?.toIntOrNull() ?: 1,

@@ -293,9 +293,12 @@ class ModuleSelfInstaller(
             }
         }
 
-    suspend fun install(installed: ModuleStatus?): String {
+    suspend fun install(
+        installed: ModuleStatus?,
+        allowStagedReplace: Boolean = false,
+    ): String {
         check(available())
-        check(installed?.moduleVersionCode != BuildConfig.MODULE_VERSION_CODE)
+        check(installed?.moduleVersionCode != BuildConfig.MODULE_VERSION_CODE || allowStagedReplace)
         val manager =
             managers.firstOrNull { (path, _) ->
                 runner.execute(ShellEscaper.command("/system/bin/test", "-x", path)).code == 0

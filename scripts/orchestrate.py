@@ -71,6 +71,10 @@ def main() -> int:
     root = toolchain.repo_root()
     start = time.monotonic()
     try:
+        if args.command in ("package", "verify") and args.profile == "release":
+            shallow = subprocess.check_output(("git", "rev-parse", "--is-shallow-repository"), cwd=root, text=True).strip()
+            if shallow == "true":
+                raise ValueError("Shallow Git repository cannot compute release versionCode; run `git fetch --unshallow`.")
         if args.command == "tailscale":
             tailscale(root)
         if args.command == "ctl":

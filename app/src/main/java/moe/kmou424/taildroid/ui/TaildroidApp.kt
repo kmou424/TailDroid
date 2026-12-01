@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -192,8 +193,9 @@ internal fun TaildroidApp(
                     if (active && state.module != null) {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                             TaildropArrivalEvents.arrivals
-                                .onSubscription { model.recentFiles() }
-                                .collect { model.recentFiles() }
+                                .onSubscription { model.refreshRecentFiles() }
+                                .conflate()
+                                .collect { model.refreshRecentFiles() }
                         }
                     }
                 }

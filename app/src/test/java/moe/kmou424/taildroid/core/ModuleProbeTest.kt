@@ -97,17 +97,24 @@ class ModuleProbeTest {
     }
 
     @Test
-    fun freshStagedInstallAndExternalUpgradesWaitForReboot() {
+    fun stagedExpectedVersionWaitsForReboot() {
         assertEquals(ModuleHealth.PendingReboot, resolve(RootModuleSnapshot(stagedVersionCode = expected)))
         assertEquals(ModuleHealth.PendingReboot, resolve(working.copy(stagedVersionCode = expected), legacyStatus, recorded = false))
-        assertEquals(ModuleHealth.PendingReboot, resolve(working.copy(stagedVersionCode = expected + 1), expectedStatus))
     }
 
     @Test
-    fun staleStageDoesNotMaskAnOutdatedLiveModuleEvenWithARecord() {
+    fun newerStagedVersionTakesPrecedenceOverLiveVersionAndRebootRecord() {
+        val staged = working.copy(stagedVersionCode = expected + 1, updateFlag = true)
+        assertEquals(ModuleHealth.Newer, resolve(staged, legacyStatus, recorded = true))
+        assertEquals(ModuleHealth.Newer, resolve(staged, expectedStatus))
+    }
+
+    @Test
+    fun staleStagedVersionIsOutdatedRegardlessOfLiveVersion() {
         val staged = working.copy(stagedVersionCode = expected - 1, updateFlag = true)
         assertEquals(ModuleHealth.Outdated, resolve(staged, legacyStatus, recorded = true))
-        assertEquals(ModuleHealth.Ready, resolve(staged, expectedStatus, recorded = true))
+        assertEquals(ModuleHealth.Outdated, resolve(staged, expectedStatus, recorded = true))
+        assertEquals(ModuleHealth.Outdated, resolve(RootModuleSnapshot(stagedVersionCode = expected - 1)))
     }
 
     @Test
@@ -123,7 +130,7 @@ class ModuleProbeTest {
     @Test
     fun missingRequiresNoExecutableAndNoKnownLiveOrStagedCode() {
         assertEquals(ModuleHealth.Missing, resolve(RootModuleSnapshot()))
-        assertEquals(ModuleHealth.Error, resolve(RootModuleSnapshot(stagedVersionCode = expected - 1)))
+        assertEquals(ModuleHealth.Missing, resolve(RootModuleSnapshot(liveVersionCode = 0, stagedVersionCode = -1)))
     }
 
     @Test
@@ -132,6 +139,24 @@ class ModuleProbeTest {
         assertEquals(ModuleHealth.Newer, resolve(working, expectedStatus.copy(moduleVersionCode = expected + 1)))
         assertEquals(ModuleHealth.Outdated, resolve(working.copy(liveVersionCode = expected - 1), ctlFailed = true))
         assertEquals(ModuleHealth.Newer, resolve(RootModuleSnapshot(liveVersionCode = expected + 1)))
+    }
+
+    @Test
+    fun nonPositiveCtlVersionFallsBackToModuleProp() {
+        val unknownStatus = expectedStatus.copy(moduleVersionCode = 0)
+        assertEquals(ModuleHealth.Ready, resolve(working, unknownStatus))
+        assertEquals(ModuleHealth.Outdated, resolve(working.copy(liveVersionCode = expected - 1), unknownStatus))
+        assertEquals(ModuleHealth.Error, resolve(working.copy(liveVersionCode = 0), unknownStatus))
+        assertEquals(ModuleHealth.Error, resolve(working.copy(liveVersionCode = -1), unknownStatus))
+    }
+
+    @Test
+    fun nonPositiveStagedVersionUsesTheUnstagedFallback() {
+        assertEquals(
+            ModuleHealth.PendingReboot,
+            resolve(working.copy(stagedVersionCode = 0, updateFlag = true), expectedStatus, recorded = true),
+        )
+        assertEquals(ModuleHealth.Ready, resolve(working.copy(stagedVersionCode = -1), expectedStatus, recorded = true))
     }
 
     @Test
