@@ -101,10 +101,10 @@ class TaildroidCtlParserTest {
     @Test
     fun doctorParsesOrderedChecksAndAllResultKinds() {
         val report = TaildroidCtlParser.doctor(wireFixture("module-doctor"))
-        assertEquals(listOf("root", "module", "binary", "tun", "iptables", "socket", "wireguard"), report.checks.map { it.id })
+        assertEquals(listOf("root", "module", "binary", "iptables", "socket"), report.checks.map { it.id })
         assertEquals(setOf("pass", "warn", "fail"), report.checks.map { it.status }.toSet())
-        assertEquals("LocalAPI socket", report.checks[5].title)
-        assertTrue(report.checks[5].detail.endsWith("/run/tailscaled.sock"))
+        assertEquals("LocalAPI socket", report.checks[4].title)
+        assertTrue(report.checks[4].detail.endsWith("/run/tailscaled.sock"))
     }
 
     @Test

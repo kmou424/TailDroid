@@ -87,7 +87,7 @@ class TaildropArrivalProvider : ContentProvider() {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        return Bundle.EMPTY
+        return Bundle(1).apply { putBoolean(EXTRA_RESULT_OK, true) }
     }
 
     private fun notifyArrival(
@@ -134,6 +134,7 @@ class TaildropArrivalProvider : ContentProvider() {
         internal const val ACTION_OPEN_TAILDROP = "moe.kmou424.taildroid.ACTION_OPEN_TAILDROP"
         internal const val EXTRA_TAILDROP_PATH = "path"
         internal const val EXTRA_TAILDROP_SENDER = "sender"
+        internal const val EXTRA_RESULT_OK = "ok"
 
         private const val CHANNEL = "taildrop_received"
     }

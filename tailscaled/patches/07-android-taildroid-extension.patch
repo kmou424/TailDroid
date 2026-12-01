@@ -209,7 +209,7 @@ diff --git a/feature/taildroid/ext.go b/feature/taildroid/ext.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/ext.go
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,171 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +// Package taildroid provides runtime integration for the TailDroid Android port.
@@ -242,14 +242,14 @@ new file mode 100644
 +}
 +
 +type extension struct {
-+	logf        logger.Logf
-+	moduleProp  moduleProp
-+	notifySlots chan struct{}
-+	netMon      *netmon.Monitor
-+	dnsMgr      *dns.Manager
-+	stopDNS     func()
-+	dnsListen   syncs.AtomicValue[string]
-+	dnsProxy    *dnsProxy
++	logf       logger.Logf
++	moduleProp moduleProp
++	notify     *arrivalNotifier
++	netMon     *netmon.Monitor
++	dnsMgr     *dns.Manager
++	stopDNS    func()
++	dnsListen  syncs.AtomicValue[string]
++	dnsProxy   *dnsProxy
 +}
 +
 +func newExtension(logf logger.Logf, b ipnext.SafeBackend) (ipnext.Extension, error) {
@@ -257,10 +257,11 @@ new file mode 100644
 +	if modDir == "" {
 +		modDir = "/data/adb/modules/taildroid"
 +	}
++	prefixed := logger.WithPrefix(logf, "taildroid: ")
 +	e := &extension{
-+		logf:        logger.WithPrefix(logf, "taildroid: "),
-+		moduleProp:  moduleProp{path: filepath.Join(modDir, "module.prop")},
-+		notifySlots: make(chan struct{}, 4),
++		logf:       prefixed,
++		moduleProp: moduleProp{path: filepath.Join(modDir, "module.prop")},
++		notify:     newArrivalNotifier(prefixed, defaultNotifyExec),
 +	}
 +	if runtime.GOOS == "android" {
 +		sys := b.Sys()
@@ -310,6 +311,9 @@ new file mode 100644
 +}
 +
 +func (e *extension) Shutdown() error {
++	if e.notify != nil {
++		e.notify.close()
++	}
 +	if e.dnsProxy != nil {
 +		e.dnsProxy.close()
 +		e.dnsListen.Store("")
@@ -318,6 +322,10 @@ new file mode 100644
 +		e.stopDNS()
 +	}
 +	return e.moduleProp.stateChanged(ipn.Stopped)
++}
++
++func (e *extension) notifyFileReceived(finalPath, sender string) {
++	e.notify.enqueue(finalPath, sender)
 +}
 +
 +func (e *extension) startDNSNetworkChanges(register func(netmon.ChangeFunc) func(), flush func(*netmon.ChangeDelta) bool, recompile func() error) {
@@ -377,7 +385,7 @@ diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/ext_test.go
-@@ -0,0 +1,627 @@
+@@ -0,0 +1,698 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -877,6 +885,77 @@ new file mode 100644
 +	}
 +}
 +
++func TestCheckContentCallResult(t *testing.T) {
++	require.NoError(t, checkContentCallResult("Result: Bundle[{ok=true}]\n", "", nil))
++	require.NoError(t, checkContentCallResult("Result: Bundle[{ok=true}]\r\n", "", nil))
++
++	err := checkContentCallResult("", "Error while accessing provider:moe.kmou424.taildroid.push\njava.lang.IllegalStateException\n", nil)
++	require.Error(t, err)
++	assert.Contains(t, err.Error(), "Error while accessing provider:moe.kmou424.taildroid.push")
++
++	err = checkContentCallResult("No result found.\n", "", nil)
++	require.Error(t, err)
++	assert.Contains(t, err.Error(), "No result found.")
++
++	err = checkContentCallResult("", "", nil)
++	require.Error(t, err)
++	assert.Contains(t, err.Error(), "empty content call result")
++
++	err = checkContentCallResult("", "permission denied\n", errors.New("exit status 1"))
++	require.Error(t, err)
++	assert.Contains(t, err.Error(), "permission denied")
++}
++
++func TestArrivalNotifierQueuesBurstsAndLogsOverflow(t *testing.T) {
++	release := make(chan struct{})
++	started := make(chan string, 8)
++	var done atomic.Int32
++	var logsMu sync.Mutex
++	var logs []string
++	logf := func(format string, args ...any) {
++		logsMu.Lock()
++		defer logsMu.Unlock()
++		logs = append(logs, format)
++	}
++
++	n := newArrivalNotifierWithLimits(logf, func(ctx context.Context, path, sender string) error {
++		started <- path
++		select {
++		case <-release:
++		case <-ctx.Done():
++			return ctx.Err()
++		}
++		done.Add(1)
++		return nil
++	}, 2, 4)
++	defer n.close()
++
++	// Fill 2 active workers and 4 queued slots, then overflow by 1.
++	n.enqueue("/sdcard/Download/Taildrop/1.txt", "a")
++	n.enqueue("/sdcard/Download/Taildrop/2.txt", "a")
++	<-started
++	<-started
++	for _, name := range []string{"3.txt", "4.txt", "5.txt", "6.txt", "7.txt"} {
++		n.enqueue("/sdcard/Download/Taildrop/"+name, "a")
++	}
++
++	close(release)
++	require.NoError(t, tstest.WaitFor(5*time.Second, func() error {
++		if got := done.Load(); got != 6 {
++			return errors.New("waiting for queued arrival notifications to finish")
++		}
++		return nil
++	}))
++	n.close()
++	// Enqueue after close must be a safe no-op.
++	n.enqueue("/sdcard/Download/Taildrop/8.txt", "a")
++
++	logsMu.Lock()
++	defer logsMu.Unlock()
++	require.Len(t, logs, 1)
++	assert.Contains(t, logs[0], "queue full")
++}
++
 +func TestLiveTaildropReloadAndReceivedHook(t *testing.T) {
 +	netns.SetEnabled(false)
 +	t.Cleanup(func() { netns.SetEnabled(true) })
@@ -1280,12 +1359,129 @@ diff --git a/feature/taildroid/notify.go b/feature/taildroid/notify.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/notify.go
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,164 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
 +
-+import "strings"
++import (
++	"context"
++	"errors"
++	"fmt"
++	"strings"
++	"sync"
++
++	"tailscale.com/types/logger"
++)
++
++const (
++	taildropNotifyWorkers   = 4
++	taildropNotifyQueueSize = 64
++)
++
++type taildropArrival struct {
++	path   string
++	sender string
++}
++
++type arrivalNotifier struct {
++	logf    logger.Logf
++	exec    func(ctx context.Context, path, sender string) error
++	workers int
++	queue   chan taildropArrival
++
++	mu      sync.Mutex
++	started bool
++	closed  bool
++	cancel  context.CancelFunc
++	wg      sync.WaitGroup
++}
++
++func newArrivalNotifier(logf logger.Logf, exec func(ctx context.Context, path, sender string) error) *arrivalNotifier {
++	return newArrivalNotifierWithLimits(logf, exec, taildropNotifyWorkers, taildropNotifyQueueSize)
++}
++
++func newArrivalNotifierWithLimits(
++	logf logger.Logf,
++	exec func(ctx context.Context, path, sender string) error,
++	workers, queueSize int,
++) *arrivalNotifier {
++	if workers < 1 {
++		workers = 1
++	}
++	if queueSize < 1 {
++		queueSize = 1
++	}
++	return &arrivalNotifier{
++		logf:    logf,
++		exec:    exec,
++		workers: workers,
++		queue:   make(chan taildropArrival, queueSize),
++	}
++}
++
++func (n *arrivalNotifier) enqueue(finalPath, sender string) {
++	if n == nil || n.exec == nil {
++		return
++	}
++	n.mu.Lock()
++	if n.closed {
++		n.mu.Unlock()
++		return
++	}
++	if !n.started {
++		n.started = true
++		ctx, cancel := context.WithCancel(context.Background())
++		n.cancel = cancel
++		for range n.workers {
++			n.wg.Go(func() { n.worker(ctx) })
++		}
++	}
++	var dropped bool
++	select {
++	case n.queue <- taildropArrival{path: finalPath, sender: sender}:
++	default:
++		dropped = true
++	}
++	n.mu.Unlock()
++	if dropped && n.logf != nil {
++		n.logf("Taildrop arrival notification queue full; dropping arrival notification")
++	}
++}
++
++func (n *arrivalNotifier) worker(ctx context.Context) {
++	for {
++		select {
++		case <-ctx.Done():
++			return
++		case req := <-n.queue:
++			if ctx.Err() != nil {
++				return
++			}
++			if err := n.exec(ctx, req.path, req.sender); err != nil && ctx.Err() == nil && n.logf != nil {
++				n.logf("Taildrop arrival provider call: %v", err)
++			}
++		}
++	}
++}
++
++func (n *arrivalNotifier) close() {
++	if n == nil {
++		return
++	}
++	n.mu.Lock()
++	if n.closed {
++		n.mu.Unlock()
++		return
++	}
++	n.closed = true
++	cancel := n.cancel
++	n.mu.Unlock()
++	if cancel != nil {
++		cancel()
++	}
++	n.wg.Wait()
++}
 +
 +func fileReceivedProviderArgs(path, sender string) []string {
 +	args := []string{"call", "--user", "0", "--uri", "content://moe.kmou424.taildroid.push", "--method", "notify_received", "--arg", path}
@@ -1294,49 +1490,82 @@ new file mode 100644
 +	}
 +	return args
 +}
++
++func firstNonEmptyLine(s string) string {
++	for line := range strings.SplitSeq(s, "\n") {
++		if line = strings.TrimSpace(line); line != "" {
++			if len(line) > 160 {
++				return line[:160]
++			}
++			return line
++		}
++	}
++	return ""
++}
++
++func checkContentCallResult(stdout, stderr string, runErr error) error {
++	if runErr != nil {
++		if line := firstNonEmptyLine(stderr); line != "" {
++			return fmt.Errorf("%w: %s", runErr, line)
++		}
++		return runErr
++	}
++	for line := range strings.SplitSeq(stdout, "\n") {
++		line = strings.TrimSpace(line)
++		if strings.HasPrefix(line, "Result: Bundle[") && strings.Contains(line, "ok=true") {
++			return nil
++		}
++	}
++	if line := firstNonEmptyLine(stderr); line != "" {
++		return errors.New(line)
++	}
++	if line := firstNonEmptyLine(stdout); line != "" {
++		return fmt.Errorf("unexpected content call output: %s", line)
++	}
++	return errors.New("empty content call result")
++}
 diff --git a/feature/taildroid/notify_android.go b/feature/taildroid/notify_android.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/notify_android.go
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,23 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
 +
 +import (
++	"bytes"
 +	"context"
 +	"os/exec"
 +	"time"
 +)
 +
-+func (e *extension) notifyFileReceived(finalPath, sender string) {
-+	select {
-+	case e.notifySlots <- struct{}{}:
-+		go func() {
-+			defer func() { <-e.notifySlots }()
-+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-+			defer cancel()
-+			cmd := exec.CommandContext(ctx, "/system/bin/content", fileReceivedProviderArgs(finalPath, sender)...)
-+			if err := cmd.Run(); err != nil {
-+				e.logf("Taildrop arrival provider call: %v", err)
-+			}
-+		}()
-+	default:
-+		// Arrival notifications are best-effort and cannot delay a transfer.
-+	}
++var defaultNotifyExec = runContentArrivalCall
++
++func runContentArrivalCall(ctx context.Context, finalPath, sender string) error {
++	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
++	defer cancel()
++	cmd := exec.CommandContext(callCtx, "/system/bin/content", fileReceivedProviderArgs(finalPath, sender)...)
++	var stdout, stderr bytes.Buffer
++	cmd.Stdout = &stdout
++	cmd.Stderr = &stderr
++	err := cmd.Run()
++	return checkContentCallResult(stdout.String(), stderr.String(), err)
 +}
 diff --git a/feature/taildroid/notify_other.go b/feature/taildroid/notify_other.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/notify_other.go
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,9 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +//go:build !android
 +
 +package taildroid
 +
-+func (*extension) notifyFileReceived(path, sender string) {}
++import "context"
++
++var defaultNotifyExec func(ctx context.Context, finalPath, sender string) error
 diff --git a/feature/taildrop/ext.go b/feature/taildrop/ext.go
 --- a/feature/taildrop/ext.go
 +++ b/feature/taildrop/ext.go

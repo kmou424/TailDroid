@@ -19,6 +19,7 @@ class TaildropArrivalProviderTest {
     fun exposesArrivalCallContract() {
         assertEquals("moe.kmou424.taildroid.push", TaildropArrivalProvider.AUTHORITY)
         assertEquals("notify_received", TaildropArrivalProvider.METHOD_NOTIFY_RECEIVED)
+        assertEquals("ok", TaildropArrivalProvider.EXTRA_RESULT_OK)
     }
 
     @Test
