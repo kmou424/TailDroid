@@ -223,7 +223,8 @@ class ElfTests(unittest.TestCase):
 class PatchTests(unittest.TestCase):
     def test_topical_patches_parse_in_order(self):
         patches = build.PORT / "patches"
-        self.assertEqual(len(build.PATCHES), 8)
+        self.assertEqual(len(build.PATCHES), 9)
+        self.assertEqual(build.PATCHES[-1], "09-android-dns-portal-tethering-and-464xlat.patch")
         self.assertEqual(sorted(path.name for path in patches.glob("*.patch")), list(build.PATCHES))
         with tempfile.TemporaryDirectory() as directory:
             for name in build.PATCHES:

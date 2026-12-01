@@ -104,11 +104,11 @@ Deliver Android mobile deep adaptation across **three independent, verifiable wa
   - [x] Slice 1D (`ctl/`, `app/`, `docs/`): Remove orphaned `Kernel WireGuard` & `Hardware SocketKeepalive` probes from `ctl` and Companion `Device Capabilities` + sync tests & `docs/design/ui-screens.md`
   - [ ] Wave 1 Verification: Unplugged A/B on `pandora` + Wi-Fi↔5G dual-IP handoff test + `just verify release`
 - [ ] **Wave 2 (DNS/PeerAPI DoH, Portal/Tethering Scope, 464XLAT, `portmapper`):**
-  - [ ] Slice 2A (`tailscaled/`): Android Exit Node PeerAPI DoH upstream resolver, DNS racing error filter, private `dnscache` flush on handoff, recoverable `dnsproxyd`
-  - [ ] Slice 2B (`tailscaled/`): Kernel/Userspace DNS & Portal/Tethering scoping, cancellable Wi-Fi-bound `captivedetection`, idempotent `13001`/`13002` forwarding rules, `nat/ts-postrouting` SNAT fix
-  - [ ] Slice 2C (`tailscaled/`): 464XLAT `192.0.0.4/32` candidate filtering + bidirectional MSS clamping + generation-scoped Wi-Fi-preserving `portmapper`
+  - [x] Slice 2A (`tailscaled/`): Android Exit Node PeerAPI DoH upstream resolver, DNS racing error filter, private `dnscache` flush on handoff, recoverable `dnsproxyd`
+  - [x] Slice 2B (`tailscaled/`): Kernel/Userspace DNS & Portal/Tethering scoping, cancellable Wi-Fi-bound `captivedetection`, idempotent `13001`/`13002` forwarding rules, `nat/ts-postrouting` SNAT fix
+  - [x] Slice 2C (`tailscaled/`): 464XLAT `192.0.0.4/32` candidate filtering + bidirectional MSS clamping + generation-scoped Wi-Fi-preserving `portmapper`
   - [ ] Wave 2 Verification: Portal/Tethering/Exit Node/464XLAT live matrix + `just verify release`
 - [ ] **Wave 3 (Cold Boot / Direct Boot & Measured Resource Calibration):**
-  - [ ] Slice 3A (`ctl/`, `tailscaled/`): Event-driven boot & reaper backoff, Direct Boot Taildrop status, honest `stateEncrypted()`, `hostinfo` timeouts, skip `mwan3`/`modprobe`, rule-generation verification
+  - [x] Slice 3A (`ctl/`, `tailscaled/`): Event-driven boot & reaper backoff, Direct Boot Taildrop status, honest `stateEncrypted()`, `hostinfo` timeouts, skip `mwan3`/`modprobe`, rule-generation verification
   - [ ] Slice 3B (`tailscaled/`): Measured `smaps`/heap/buffer/GRO calibration on `pandora`
   - [ ] Final two-pass review, `just verify release`, live E2E, doc sync, archive proposal
