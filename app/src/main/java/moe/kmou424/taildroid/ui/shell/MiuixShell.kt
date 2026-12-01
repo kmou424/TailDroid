@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -30,10 +31,10 @@ import moe.kmou424.taildroid.ui.component.LocalExternalBottomBar
 import moe.kmou424.taildroid.ui.component.bottombar.BottomBarMiuix
 import moe.kmou424.taildroid.ui.component.bottombar.NavigationRailMiuix
 import moe.kmou424.taildroid.ui.component.bottombar.Tab
-import moe.kmou424.taildroid.ui.component.miuix.LocalExternalPopupHost
 import moe.kmou424.taildroid.ui.component.miuix.supportsMiuixGlass
 import moe.kmou424.taildroid.ui.theme.AppThemeSettings
 import moe.kmou424.taildroid.ui.theme.MiuixTaildroidTheme
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
@@ -42,7 +43,6 @@ import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.rememberNavController
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 
 @Serializable
 private data class MiuixRoute(
@@ -90,8 +90,12 @@ internal fun MiuixShell(
             if (controller.backStack.lastOrNull() != key) controller.push(key)
         }
         val surface = MiuixTheme.colorScheme.surface
-        Box(Modifier.fillMaxSize().background(surface)) {
-            CompositionLocalProvider(LocalExternalPopupHost provides true) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = surface,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) {
+            Box(Modifier.fillMaxSize().background(surface)) {
                 NavDisplay(
                     navController = controller,
                     transition = NavTransitions.MiuixDefault,
@@ -162,7 +166,6 @@ internal fun MiuixShell(
                     }
                 }
             }
-            MiuixPopupUtils.MiuixPopupHost()
         }
     }
 }

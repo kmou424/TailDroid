@@ -84,7 +84,7 @@
     <string name="status_unknown_hint">Check the service in Daemon &amp; Status</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
-    <string name="open_auth">Open sign-in page</string>
+    <string name="open_auth">Open sign-in</string>
     <string name="sign_in">Sign in</string>
     <string name="signing_in">Preparing sign-in…</string>
     <string name="copy_auth">Copy sign-in link</string>
