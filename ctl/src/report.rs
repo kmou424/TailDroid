@@ -6,10 +6,20 @@ use std::{
     process::Stdio,
 };
 
-use crate::{Result, Runtime, atomic_write, command, decimal, json, localapi, split_tunnel, sys};
+use crate::{
+    Result, Runtime, atomic_write, command, daemon::taildrop_dir_ready, decimal, json, localapi,
+    split_tunnel, sys,
+};
 
 impl Runtime {
     pub(crate) fn status_json(&self) -> Result<String> {
+        self.status_json_with_taildrop_probe(taildrop_dir_ready)
+    }
+
+    pub(crate) fn status_json_with_taildrop_probe(
+        &self,
+        ready_dir: impl FnOnce(&Path) -> bool,
+    ) -> Result<String> {
         let config = self.config()?;
         let prop = fs::read(self.prop()).unwrap_or_default();
         let prop = String::from_utf8_lossy(&prop);
@@ -35,9 +45,13 @@ impl Runtime {
                 false,
                 pid.and_then(|pid| self.daemon_taildrop_dir(pid)).is_some(),
             ),
-            localapi::RuntimeProbe::Unavailable => {
-                (false, pid.is_some() && config.direct_taildrop().is_some())
-            }
+            localapi::RuntimeProbe::Unavailable => (
+                false,
+                pid.is_some()
+                    && config
+                        .direct_taildrop()
+                        .is_some_and(|dir| ready_dir(Path::new(dir))),
+            ),
         };
         let split_active = pid.is_some()
             && config.tun() != "userspace-networking"

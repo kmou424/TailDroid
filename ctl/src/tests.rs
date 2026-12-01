@@ -154,6 +154,116 @@ fn supervisor_log_line_has_structured_prefix() {
 }
 
 #[test]
+fn supervisor_boot_wait_is_capped_but_not_cut_off_after_180_seconds() {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut boot = supervise::BootWait::new(start);
+    let mut now = start;
+    for delay in [1, 2, 5, 15, 30, 30, 30, 30, 30, 30] {
+        assert!(!boot.observe(now, false, || false));
+        now += Duration::from_secs(delay);
+        assert_eq!(boot.deadline, Some(now));
+    }
+
+    let ready_at = now - Duration::from_secs(1);
+    assert!(ready_at - start > Duration::from_secs(180));
+    assert!(!boot.observe(ready_at, false, || panic!("not yet due")));
+    assert!(boot.observe(ready_at, true, || true));
+    assert_eq!(boot.deadline, None);
+    assert!(!boot.observe(now, true, || panic!("boot already handled")));
+}
+
+#[test]
+fn supervisor_boot_wait_recovers_without_a_logcat_event() {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut boot = supervise::BootWait::new(start);
+    let mut now = start;
+    let ready_at = start + Duration::from_secs(181);
+    while !boot.observe(now, false, || now >= ready_at) {
+        now = boot.deadline.unwrap();
+        assert!(now <= ready_at + Duration::from_secs(30));
+    }
+    assert!(now >= ready_at);
+    assert_eq!(boot.deadline, None);
+}
+
+#[test]
+fn supervisor_crash_backoff_caps_and_resets_after_healthy_uptime() {
+    use std::time::{Duration, Instant};
+
+    let mut recovery = supervise::Recovery::default();
+    let mut now = Instant::now();
+    for seconds in [2, 5, 15, 30, 60, 60] {
+        let delay = recovery.schedule(now, Duration::from_secs(59));
+        assert_eq!(delay, Duration::from_secs(seconds));
+        now += delay;
+        assert_eq!(recovery.deadline, Some(now));
+    }
+    assert_eq!(
+        recovery.schedule(now, Duration::from_secs(60)),
+        Duration::from_secs(2)
+    );
+    assert_eq!(
+        recovery.schedule(now, Duration::ZERO),
+        Duration::from_secs(5)
+    );
+}
+
+#[test]
+fn supervisor_cancels_pending_restarts_on_stop_disable_or_remove() {
+    use std::time::{Duration, Instant};
+
+    let f = Fixture::new();
+    let wanted = f.rt.run.join("daemon.wanted");
+    for marker in [None, Some("disable"), Some("remove")] {
+        fs::write(&wanted, "running\n").unwrap();
+        let mut recovery = supervise::Recovery::default();
+        let now = Instant::now();
+        recovery.schedule(now, Duration::ZERO);
+        recovery.schedule(now, Duration::ZERO);
+        recovery.cancel_unless(f.rt.daemon_recovery_allowed());
+        assert_eq!(recovery.deadline, Some(now + Duration::from_secs(5)));
+
+        if let Some(marker) = marker {
+            fs::write(f.rt.module.join(marker), "").unwrap();
+        } else {
+            f.ctl(&["stop"]).unwrap();
+        }
+        recovery.cancel_unless(f.rt.daemon_recovery_allowed());
+        assert_eq!(recovery.deadline, None);
+        if let Some(marker) = marker {
+            fs::remove_file(f.rt.module.join(marker)).unwrap();
+        }
+        assert_eq!(
+            recovery.schedule(now, Duration::ZERO),
+            Duration::from_secs(2)
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn supervisor_inotify_wakes_poll_for_stop_and_disable() {
+    use std::os::fd::AsFd;
+
+    let f = Fixture::new();
+    let module = sys::linux::inotify(&f.rt.module, 0).unwrap();
+    let intent = sys::linux::inotify(&f.rt.run, libc::IN_CLOSE_WRITE).unwrap();
+    let wait = |watch: &File| sys::linux::poll([Some(watch.as_fd())], 1_000).unwrap();
+
+    fs::write(f.rt.module.join("disable"), "").unwrap();
+    assert_eq!(wait(&module), [libc::POLLIN]);
+    assert!(f.rt.blocked());
+
+    f.ctl(&["stop"]).unwrap();
+    assert_eq!(wait(&intent), [libc::POLLIN]);
+    assert_eq!(f.rt.daemon_wanted().unwrap().as_deref(), Some("stopped"));
+}
+
+#[test]
 fn local_timestamp_has_fixed_format() {
     let timestamp = sys::local_timestamp();
     let layout = b"0000/00/00 00:00:00";
@@ -1157,7 +1267,6 @@ fn daemon_detection_requires_exact_identity_and_reads_proc_environ() {
                 r#""daemonRunning":true,"daemonPid":12345,"daemonWanted":"wake-standby""#
             )
         );
-        assert!(status.contains(r#""taildropAutoReceiveRunning":true"#));
         assert!(status.contains(r#""liveHotReload":false"#));
     }
     let mut config = f.rt.config().unwrap();
@@ -1177,6 +1286,64 @@ fn daemon_detection_requires_exact_identity_and_reads_proc_environ() {
         fs::write(&pidfile, invalid).unwrap();
         assert_eq!(f.rt.read_daemon_pid(), None);
     }
+}
+
+#[test]
+fn status_taildrop_fallback_tracks_storage_readiness_without_writing_to_it() {
+    use std::os::unix::fs::symlink;
+
+    let f = Fixture::new();
+    let proc = f.rt.proc.join("12345");
+    fs::create_dir(&proc).unwrap();
+    fs::write(f.rt.run.join("tailscaled.pid"), "12345\n").unwrap();
+    fs::write(proc.join("comm"), "tailscaled\n").unwrap();
+    fs::write(proc.join("stat"), "12345 (tailscaled) S 0\n").unwrap();
+    let socket_arg = f.rt.socket_arg().into_string().unwrap();
+    fs::write(proc.join("cmdline"), format!("tailscaled\0{socket_arg}\0")).unwrap();
+
+    let storage = f.root.join("unlocked");
+    let sdcard = f.root.join("sdcard");
+    symlink(&storage, &sdcard).unwrap();
+    let dir = sdcard.join("Download/Taildrop");
+    let status = || {
+        f.rt.status_json_with_taildrop_probe(|configured| {
+            assert_eq!(configured, Path::new("/sdcard/Download/Taildrop"));
+            daemon::taildrop_dir_ready(&dir)
+        })
+        .unwrap()
+    };
+    assert!(status().contains(r#""taildropAutoReceiveRunning":false"#));
+    assert!(!storage.exists());
+    fs::create_dir_all(storage.join("Download")).unwrap();
+    // A file at the destination is unusable even when the tests run as root.
+    fs::write(&dir, "").unwrap();
+    assert!(status().contains(r#""taildropAutoReceiveRunning":false"#));
+    fs::remove_file(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
+    if !sys::is_root() {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(status().contains(r#""taildropAutoReceiveRunning":false"#));
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert!(status().contains(r#""taildropAutoReceiveRunning":true"#));
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+}
+
+#[test]
+fn unwritable_taildrop_dir_is_logged_as_staged_without_failing_preparation() {
+    let f = Fixture::new();
+    let storage = f.root.join("storage");
+    fs::write(&storage, "").unwrap();
+    let dir = storage.join("Taildrop");
+    f.rt.prepare_taildrop(&dir);
+    let log = f.rt.run.join("service.log");
+    let message = fs::read_to_string(&log).unwrap();
+    assert!(message.contains("[WARN] daemon: Taildrop storage not writable"));
+    assert!(message.contains("awaiting storage readiness"));
+    fs::remove_file(&storage).unwrap();
+    f.rt.prepare_taildrop(&dir);
+    assert!(daemon::taildrop_dir_ready(&dir));
+    assert_eq!(fs::read_to_string(log).unwrap(), message);
 }
 
 #[test]

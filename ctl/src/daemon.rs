@@ -1,7 +1,8 @@
 use std::{
-    fs::{self, File},
-    io,
-    path::PathBuf,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
     process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
@@ -33,6 +34,23 @@ impl Runtime {
 
     pub(crate) fn blocked(&self) -> bool {
         self.module.join("disable").exists() || self.module.join("remove").exists()
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn daemon_wanted(&self) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.run.join("daemon.wanted")) {
+            Ok(value) => Ok(Some(value.trim_end_matches('\n').to_owned())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn daemon_recovery_allowed(&self) -> bool {
+        !self.blocked()
+            && self
+                .daemon_wanted()
+                .is_ok_and(|value| value.as_deref() == Some("running"))
     }
 
     pub(crate) fn is_daemon(&self, pid: i32) -> bool {
@@ -145,7 +163,7 @@ impl Runtime {
             .stdout(log.try_clone()?)
             .stderr(log);
         if let Some(dir) = config.direct_taildrop() {
-            let _ = fs::create_dir_all(dir);
+            self.prepare_taildrop(Path::new(dir));
             cmd.env(DIRECT_TAILDROP_ENV, dir);
         } else {
             cmd.env_remove(DIRECT_TAILDROP_ENV);
@@ -197,15 +215,13 @@ impl Runtime {
                     {
                         Some(child)
                     } else {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        log_failed_child(&mut child);
                         remove_file(&self.pidfile())?;
                         remove_file(&self.socket())?;
                         None
                     }
                 } else {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    log_failed_child(&mut child);
                     None
                 }
             }
@@ -219,7 +235,7 @@ impl Runtime {
             return Err(format!("tailscaled failed to start; see {}", log_path.display()).into());
         };
         if self.blocked() {
-            let stop_result = self.stop_daemon();
+            let stop_result = self.stop_daemon_for_module();
             let _ = child.wait();
             stop_result?;
             return Ok(None);
@@ -251,6 +267,10 @@ impl Runtime {
 
     pub(crate) fn stop_daemon(&self) -> Result<()> {
         self.set_wanted(b"stopped\n")?;
+        self.stop_daemon_for_module()
+    }
+
+    pub(crate) fn stop_daemon_for_module(&self) -> Result<()> {
         let pidfile = self.pidfile();
         let had_pidfile = pidfile.exists();
         if let Some(pid) = self.read_daemon_pid() {
@@ -290,8 +310,58 @@ impl Runtime {
         Ok(())
     }
 
+    pub(crate) fn prepare_taildrop(&self, dir: &Path) {
+        // Do not create Android shared-storage roots before they are mounted.
+        let root = ["/sdcard", "/storage/emulated/0"]
+            .into_iter()
+            .map(Path::new)
+            .find(|root| dir.starts_with(root));
+        if root.is_none_or(Path::is_dir) {
+            let _ = fs::create_dir_all(dir);
+        }
+        if taildrop_dir_ready(dir) {
+            return;
+        }
+        let message = format!(
+            "{} [WARN] daemon: Taildrop storage not writable; awaiting storage readiness path={dir:?}\n",
+            sys::local_timestamp(),
+        );
+        let written = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.run.join("service.log"))
+            .and_then(|mut log| {
+                if !log.metadata()?.is_file() {
+                    return Err(io::Error::other("service.log is not a regular file"));
+                }
+                log.write_all(message.as_bytes())
+            });
+        if written.is_err() {
+            eprint!("{message}");
+        }
+    }
+
     fn wait_until_stopped(&self, pid: i32, timeout: Duration) -> io::Result<bool> {
         Ok(wait_for(timeout, || Ok((!self.is_daemon(pid)).then_some(())))?.is_some())
+    }
+}
+
+pub(crate) fn taildrop_dir_ready(path: &Path) -> bool {
+    path.is_dir() && sys::accessible(path, libc::W_OK | libc::X_OK)
+}
+
+fn log_failed_child(child: &mut Child) {
+    match child.try_wait() {
+        Ok(Some(status)) => eprintln!(
+            "tailscaled pid={} exited during startup: {status}",
+            child.id()
+        ),
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 

@@ -6,7 +6,84 @@ use std::{
     io,
     os::unix::fs::OpenOptionsExt,
     path::Path,
+    time::{Duration, Instant},
 };
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+struct Backoff<const N: usize>(usize);
+
+#[cfg(any(target_os = "linux", test))]
+impl<const N: usize> Backoff<N> {
+    fn next(&mut self, seconds: [u64; N]) -> Duration {
+        let delay = Duration::from_secs(seconds[self.0]);
+        self.0 = (self.0 + 1).min(N - 1);
+        delay
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) struct BootWait {
+    pub(crate) deadline: Option<Instant>,
+    backoff: Backoff<5>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl BootWait {
+    pub(crate) fn new(now: Instant) -> Self {
+        Self {
+            deadline: Some(now),
+            backoff: Backoff::default(),
+        }
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        now: Instant,
+        event: bool,
+        probe: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(deadline) = self.deadline else {
+            return false;
+        };
+        if !event && now < deadline {
+            return false;
+        }
+        if probe() {
+            self.deadline = None;
+            return true;
+        }
+        if now >= deadline {
+            self.deadline = Some(now + self.backoff.next([1, 2, 5, 15, 30]));
+        }
+        false
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+pub(crate) struct Recovery {
+    pub(crate) deadline: Option<Instant>,
+    backoff: Backoff<5>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Recovery {
+    pub(crate) fn schedule(&mut self, now: Instant, uptime: Duration) -> Duration {
+        if uptime >= Duration::from_secs(60) {
+            self.backoff = Backoff::default();
+        }
+        let delay = self.backoff.next([2, 5, 15, 30, 60]);
+        self.deadline = Some(now + delay);
+        delay
+    }
+
+    pub(crate) fn cancel_unless(&mut self, allowed: bool) {
+        if !allowed {
+            *self = Self::default();
+        }
+    }
+}
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn rotate_service_log(run_dir: &Path) -> io::Result<(File, bool)> {
@@ -25,7 +102,7 @@ pub(crate) fn rotate_service_log(run_dir: &Path) -> io::Result<(File, bool)> {
         Err(error) => return Err(error),
     };
     let file = OpenOptions::new()
-        .write(true)
+        .append(true)
         .create_new(true)
         .mode(0o600)
         .open(path)?;
@@ -69,14 +146,16 @@ mod linux {
         env,
         fs::File,
         io::{self, Read},
-        os::fd::{AsFd, BorrowedFd},
+        os::{fd::AsFd, unix::net::UnixStream},
         path::Path,
-        process::{self, Child, Command, Stdio},
-        thread,
+        process::{self, Child, ChildStdout, Command, ExitStatus, Stdio},
+        thread::{self, JoinHandle},
         time::{Duration, Instant},
     };
 
-    use super::{Result, Runtime, format_log_line, module_label, rotate_service_log};
+    use super::{
+        BootWait, Recovery, Result, Runtime, format_log_line, module_label, rotate_service_log,
+    };
     use crate::{
         command, split_tunnel,
         sys::{linux as sys, local_timestamp},
@@ -86,9 +165,11 @@ mod linux {
         let _watcher = rt.lock("watcher.lock", true)?;
         let log_rotated =
             if env::var_os("TAILDROID_SUPERVISE_STDIO").as_deref() != Some("1".as_ref()) {
-                let (log, rotated) = rotate_service_log(&rt.run)?;
-                sys::redirect_stdio(&log)?;
-                rotated
+                rt.with_control_lock(|| {
+                    let (log, rotated) = rotate_service_log(&rt.run)?;
+                    sys::redirect_stdio(&log)?;
+                    Ok(rotated)
+                })?
             } else {
                 false
             };
@@ -101,97 +182,241 @@ mod linux {
                 module_label(&rt.prop())
             ),
         );
-        let boot_ready = wait_for_boot(signal)?;
-        if sys::terminated() {
-            log("INFO", "received termination signal; exiting");
-            return Ok(());
-        }
-        if !boot_ready {
-            log(
-                "WARN",
-                "boot completion was not observed; skipping automatic start",
-            );
-        }
-        let mut watch = sys::inotify(&rt.module)?;
+        let mut module_watch = sys::inotify(&rt.module, 0)?;
+        let mut intent_watch = sys::inotify(&rt.run, libc::IN_CLOSE_WRITE)?;
         log(
             "INFO",
             &format!("module watch attached path=\"{}\"", rt.module.display()),
         );
-        if boot_ready && !sys::terminated() {
+        let started = Instant::now();
+        let mut boot = BootWait::new(started);
+        let mut boot_log = BootLog::start();
+        let mut supervision = Supervision::default();
+        supervision.sync_module(rt);
+        log("INFO", "waiting for sys.boot_completed");
+        while !sys::terminated() {
+            let timeout = boot
+                .deadline
+                .into_iter()
+                .chain(supervision.recovery.deadline)
+                .min()
+                .map_or(-1, |deadline| {
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_nanos()
+                        .div_ceil(1_000_000) as i32
+                });
+            let [sig, module, intent, child, boot_event] = match sys::poll(
+                [
+                    Some(signal),
+                    Some(module_watch.as_fd()),
+                    Some(intent_watch.as_fd()),
+                    supervision
+                        .child
+                        .as_ref()
+                        .map(|reaper| reaper.event.as_fd()),
+                    boot_log.as_ref().map(|source| source.output.as_fd()),
+                ],
+                timeout,
+            ) {
+                Ok(events) => events,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if sig != 0 || sys::terminated() {
+                break;
+            }
+            let module_changed =
+                watch_changed(&mut module_watch, module, &[b"disable", b"remove"])?;
+            let intent_changed = watch_changed(&mut intent_watch, intent, &[b"daemon.wanted"])?;
+            if module_changed {
+                supervision.sync_module(rt);
+            }
+            if module_changed || intent_changed {
+                supervision
+                    .recovery
+                    .cancel_unless(rt.daemon_recovery_allowed());
+            }
+            if child != 0 {
+                supervision.child_exited(rt);
+            }
+            if boot_event != 0
+                && let Some(source) = boot_log.as_mut()
+                && !source.read_event(boot_event)
+            {
+                boot_log = None;
+            }
+            if boot.observe(Instant::now(), boot_event != 0, boot_completed) {
+                boot_log = None;
+                log(
+                    "INFO",
+                    &format!(
+                        "boot_completed observed elapsed={:.1}s",
+                        started.elapsed().as_secs_f64()
+                    ),
+                );
+                supervision.try_start(rt, StartReason::Boot);
+            } else if module_changed
+                && boot.deadline.is_none()
+                && supervision.recovery.deadline.is_none()
+            {
+                supervision.try_start(rt, StartReason::Unblocked);
+            }
+            if supervision
+                .recovery
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                supervision.recovery.deadline = None;
+                supervision.try_start(rt, StartReason::Recovery);
+            }
+        }
+        log("INFO", "received termination signal; exiting");
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct Supervision {
+        child: Option<Reaper>,
+        recovery: Recovery,
+    }
+
+    enum StartReason {
+        Boot,
+        Unblocked,
+        Recovery,
+    }
+
+    impl Supervision {
+        fn sync_module(&mut self, rt: &Runtime) {
+            if rt.blocked() {
+                self.recovery.cancel_unless(false);
+                report(rt.with_control_lock(|| {
+                    if rt.blocked() {
+                        log(
+                            "INFO",
+                            "module disabled or marked for removal; stopping tailscaled",
+                        );
+                        rt.stop_daemon_for_module()?;
+                    }
+                    Ok(())
+                }));
+            }
+        }
+
+        fn try_start(&mut self, rt: &Runtime, reason: StartReason) {
             report(rt.with_control_lock(|| {
-                if rt.blocked() {
-                    log(
-                        "INFO",
-                        "module disabled or marked for removal; skipping automatic start",
-                    );
-                } else if &rt.config()?["AUTO_START"] != "true" {
-                    log("INFO", "auto-start disabled; leaving tailscaled stopped");
-                } else {
-                    log("INFO", "auto-start starting tailscaled");
-                    start_and_log(rt)?;
+                if sys::terminated() || rt.blocked() || self.child.is_some() {
+                    return Ok(());
+                }
+                if rt.read_daemon_pid().is_some() {
+                    self.recovery.cancel_unless(false);
+                    return Ok(());
+                }
+                let wanted = rt.daemon_wanted()?;
+                let wanted = wanted.as_deref();
+                let should_start = match reason {
+                    StartReason::Boot => {
+                        wanted != Some("stopped") && &rt.config()?["AUTO_START"] == "true"
+                    }
+                    StartReason::Unblocked => {
+                        wanted == Some("running")
+                            || (wanted.is_none() && &rt.config()?["AUTO_START"] == "true")
+                    }
+                    StartReason::Recovery => wanted == Some("running"),
+                };
+                if should_start && let Err(error) = self.start(rt) {
+                    self.schedule_recovery(rt, Duration::ZERO);
+                    return Err(error);
                 }
                 Ok(())
             }));
         }
-        loop {
-            match sys::poll([signal, watch.as_fd()], -1) {
-                Ok([event, _]) if event != 0 => {
-                    log("INFO", "received termination signal; exiting");
-                    return Ok(());
-                }
-                Ok([_, event]) if event & libc::POLLIN != 0 => handle_events(rt, &mut watch)?,
-                Ok([_, event]) if event != 0 => return Err("Module watch closed".into()),
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
 
-    fn log(level: &str, message: &str) {
-        eprintln!("{}", format_log_line(&local_timestamp(), level, message));
-    }
-
-    fn report(result: Result<()>) {
-        if let Err(error) = result {
-            log("ERROR", &error.to_string());
-        }
-    }
-
-    fn start(rt: &Runtime) -> Result<()> {
-        if let Some(mut child) = rt.start_daemon()?
-            && let Err(error) = thread::Builder::new()
+        fn start(&mut self, rt: &Runtime) -> Result<()> {
+            let (event, notifier) = UnixStream::pair()?;
+            let Some(mut child) = rt.start_daemon()? else {
+                return Ok(());
+            };
+            let started = Instant::now();
+            let pid = child.id();
+            let worker = match thread::Builder::new()
                 .name("tailscaled-reaper".into())
                 .spawn(move || {
-                    let _ = child.wait();
-                })
-        {
-            let _ = rt.stop_daemon();
-            return Err(error.into());
-        }
-        Ok(())
-    }
-
-    fn start_and_log(rt: &Runtime) -> Result<()> {
-        start(rt)?;
-        if let Some(pid) = rt.read_daemon_pid() {
+                    let result = child.wait();
+                    let exited = Instant::now();
+                    drop(notifier);
+                    (exited, result)
+                }) {
+                Ok(worker) => worker,
+                Err(error) => {
+                    rt.stop_daemon_for_module()?;
+                    return Err(error.into());
+                }
+            };
+            self.child = Some(Reaper {
+                event,
+                worker,
+                started,
+                pid,
+            });
             log("INFO", &format!("tailscaled started pid={pid}"));
-        }
-        Ok(())
-    }
-
-    fn sync_module_state(rt: &Runtime) -> Result<()> {
-        rt.with_control_lock(|| {
-            if rt.blocked() {
-                rt.stop_daemon()?;
-            } else if rt.read_daemon_pid().is_none() && &rt.config()?["AUTO_START"] == "true" {
-                start(rt)?;
-            }
             Ok(())
-        })
+        }
+
+        fn child_exited(&mut self, rt: &Runtime) {
+            let Some(reaper) = self.child.take() else {
+                return;
+            };
+            let (uptime, status) = match reaper.worker.join() {
+                Ok((exited, Ok(status))) => (exited - reaper.started, status.to_string()),
+                Ok((exited, Err(error))) => {
+                    (exited - reaper.started, format!("wait failed: {error}"))
+                }
+                Err(_) => (Duration::ZERO, "reaper panicked".into()),
+            };
+            report(rt.with_control_lock(|| {
+                let recover = rt.daemon_recovery_allowed() && rt.read_daemon_pid().is_none();
+                log(
+                    if recover { "WARN" } else { "INFO" },
+                    &format!("tailscaled pid={} exited: {status}", reaper.pid),
+                );
+                if recover {
+                    self.schedule_recovery(rt, uptime);
+                } else {
+                    self.recovery.cancel_unless(false);
+                }
+                Ok(())
+            }));
+        }
+
+        fn schedule_recovery(&mut self, rt: &Runtime, uptime: Duration) {
+            if rt.daemon_recovery_allowed() {
+                let delay = self.recovery.schedule(Instant::now(), uptime);
+                log(
+                    "INFO",
+                    &format!("tailscaled restart scheduled in {}s", delay.as_secs()),
+                );
+            } else {
+                self.recovery.cancel_unless(false);
+            }
+        }
     }
 
-    fn handle_events(rt: &Runtime, watch: &mut File) -> Result<()> {
+    struct Reaper {
+        event: UnixStream,
+        worker: JoinHandle<(Instant, io::Result<ExitStatus>)>,
+        started: Instant,
+        pid: u32,
+    }
+
+    fn watch_changed(watch: &mut File, event: libc::c_short, names: &[&[u8]]) -> Result<bool> {
+        if event == 0 {
+            return Ok(false);
+        }
+        if event & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            return Err("inotify watch closed".into());
+        }
         let mut buffer = [0_u8; 16 * 1024];
         let read = match watch.read(&mut buffer) {
             Ok(n) => n,
@@ -201,12 +426,13 @@ mod linux {
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 ) =>
             {
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(error.into()),
         };
+        let mut changed = false;
         let mut events = &buffer[..read];
-        while !events.is_empty() && !sys::terminated() {
+        while !events.is_empty() {
             // The Linux inotify ABI has four 32-bit header fields followed by the padded name.
             let (header, remaining) = events
                 .split_at_checked(16)
@@ -218,34 +444,31 @@ mod linux {
                 .ok_or("Truncated inotify filename")?;
             events = rest;
             if mask & libc::IN_IGNORED != 0 {
-                return Err("Module watch was removed".into());
+                return Err("inotify watch was removed".into());
             }
             if mask & libc::IN_Q_OVERFLOW != 0 {
-                log("WARN", "inotify queue overflow; reconciling module state");
-                report(sync_module_state(rt));
-                continue;
+                log("WARN", "inotify queue overflow; reconciling state");
+                changed = true;
             }
-            if name.split(|byte| *byte == 0).next() != Some(b"disable") {
-                continue;
-            }
-            if mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
-                log("WARN", "inotify event=disable_created; stopping tailscaled");
-                report(rt.with_control_lock(|| {
-                    rt.stop_daemon()?;
-                    log("INFO", "tailscaled stopped");
-                    Ok(())
-                }));
-            } else if mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0 {
-                log("INFO", "inotify event=disable_removed; starting tailscaled");
-                report(rt.with_control_lock(|| {
-                    if !rt.module.join("remove").exists() {
-                        start_and_log(rt)?;
-                    }
-                    Ok(())
-                }));
+            if name
+                .split(|byte| *byte == 0)
+                .next()
+                .is_some_and(|name| names.contains(&name))
+            {
+                changed = true;
             }
         }
-        Ok(())
+        Ok(changed)
+    }
+
+    fn log(level: &str, message: &str) {
+        eprintln!("{}", format_log_line(&local_timestamp(), level, message));
+    }
+
+    fn report(result: Result<()>) {
+        if let Err(error) = result {
+            log("ERROR", &error.to_string());
+        }
     }
 
     fn boot_command(name: &str) -> io::Result<Command> {
@@ -270,85 +493,48 @@ mod linux {
             })
     }
 
-    fn wait_for_boot(signal: BorrowedFd<'_>) -> io::Result<bool> {
-        if boot_completed() {
-            log("INFO", "boot_completed already set");
-            return Ok(true);
-        }
-        let timeout = env::var("TAILDROID_BOOT_TIMEOUT_SECS")
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(180)
-            .min(180);
-        let started = Instant::now();
-        let deadline = started + Duration::from_secs(timeout);
-        log(
-            "INFO",
-            &format!("waiting for sys.boot_completed timeout={timeout}s"),
-        );
-        let mut logcat = boot_command("logcat")
-            .and_then(|mut cmd| {
-                cmd.args(["-b", "system", "-b", "events", "-T", "1"])
+    struct BootLog {
+        child: Child,
+        output: ChildStdout,
+    }
+
+    impl BootLog {
+        fn start() -> Option<Self> {
+            boot_command("logcat")
+                .and_then(|mut cmd| {
+                    cmd.args([
+                        "-b",
+                        "events",
+                        "-T",
+                        "1",
+                        "-s",
+                        "boot_progress_enable_screen:I",
+                    ])
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null())
                     .spawn()
-            })
-            .map(BootLog)
-            .inspect_err(|error| log("WARN", &format!("cannot start boot logcat: {error}")))
-            .ok();
-        let mut output = logcat.as_mut().and_then(|child| child.0.stdout.take());
-        let mut buffer = [0_u8; 8192];
-        loop {
-            if sys::terminated() {
-                return Ok(false);
-            }
-            if boot_completed() {
-                log(
-                    "INFO",
-                    &format!(
-                        "boot_completed observed elapsed={:.1}s",
-                        started.elapsed().as_secs_f64()
-                    ),
-                );
-                return Ok(true);
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(false);
-            }
-            let max_wait = Duration::from_secs(if output.is_some() { 5 } else { 2 });
-            let millis = remaining.min(max_wait).as_nanos().div_ceil(1_000_000) as i32;
-            let ready = if let Some(pipe) = output.as_ref() {
-                sys::poll([signal, pipe.as_fd()], millis)
-            } else {
-                sys::poll([signal], millis).map(|[sig]| [sig, 0])
-            };
-            match ready {
-                Ok([sig, _]) if sig != 0 => return Ok(false),
-                Ok([_, events]) if events & libc::POLLIN != 0 => {
-                    if let Some(pipe) = output.as_mut() {
-                        match pipe.read(&mut buffer) {
-                            Ok(0) => output = None,
-                            Ok(_) => {}
-                            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
+                })
+                .map(|mut child| Self {
+                    output: child.stdout.take().expect("piped logcat stdout"),
+                    child,
+                })
+                .inspect_err(|error| log("WARN", &format!("cannot start boot logcat: {error}")))
+                .ok()
+        }
+
+        fn read_event(&mut self, event: libc::c_short) -> bool {
+            event & libc::POLLIN != 0
+                && match self.output.read(&mut [0; 8192]) {
+                    Ok(n) => n != 0,
+                    Err(error) => error.kind() == io::ErrorKind::Interrupted,
                 }
-                Ok([_, events]) if events != 0 => output = None,
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(error),
-            }
         }
     }
 
-    struct BootLog(Child);
-
     impl Drop for BootLog {
         fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 }

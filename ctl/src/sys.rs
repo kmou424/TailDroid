@@ -10,22 +10,23 @@ use std::{
     process::Command,
 };
 
-#[cfg(any(target_os = "linux", test))]
 pub(crate) fn local_timestamp() -> String {
     // SAFETY: a null output pointer requests the current time as the return value only.
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     if now == -1 {
         return TIMESTAMP_FALLBACK.into();
     }
-    #[allow(clippy::unnecessary_cast)]
-    let unix_secs = now as i64;
-    if let Some(offset) = crate::tz::local_offset_secs(unix_secs) {
-        return format_timestamp_with_offset(unix_secs, offset);
+    #[cfg(any(target_os = "linux", test))]
+    {
+        #[allow(clippy::unnecessary_cast)]
+        let unix_secs = now as i64;
+        if let Some(offset) = crate::tz::local_offset_secs(unix_secs) {
+            return format_timestamp_with_offset(unix_secs, offset);
+        }
     }
     format_timestamp(now, false)
 }
 
-#[cfg(any(target_os = "linux", test))]
 const TIMESTAMP_FALLBACK: &str = "1970/01/01 00:00:00";
 
 #[cfg(any(target_os = "linux", test))]
@@ -39,7 +40,6 @@ pub(crate) fn format_timestamp_with_offset(unix_secs: i64, offset_secs: i32) -> 
     format_timestamp(timestamp, true)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn format_timestamp(timestamp: libc::time_t, utc: bool) -> String {
     use std::mem::MaybeUninit;
 
@@ -94,9 +94,13 @@ pub(crate) fn lock(path: &Path, nonblocking: bool) -> io::Result<File> {
 }
 
 pub(crate) fn executable(path: &Path) -> bool {
+    accessible(path, libc::X_OK)
+}
+
+pub(crate) fn accessible(path: &Path, mode: libc::c_int) -> bool {
     CString::new(path.as_os_str().as_bytes()).is_ok_and(|path| {
-        // SAFETY: path is a live NUL-terminated C string.
-        unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
+        // SAFETY: path is a live NUL-terminated C string and callers pass access mode bits.
+        unsafe { libc::access(path.as_ptr(), mode) == 0 }
     })
 }
 
@@ -185,7 +189,7 @@ pub(crate) mod linux {
         Ok(&pair.0)
     }
 
-    pub(crate) fn inotify(path: &Path) -> io::Result<File> {
+    pub(crate) fn inotify(path: &Path, extra_events: u32) -> io::Result<File> {
         let path = CString::new(path.as_os_str().as_bytes())?;
         // SAFETY: both flags are valid inotify_init1 options.
         let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
@@ -194,7 +198,11 @@ pub(crate) mod linux {
         }
         // SAFETY: the descriptor is newly owned by this call.
         let file = unsafe { File::from_raw_fd(fd) };
-        let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO | libc::IN_MOVED_FROM;
+        let mask = libc::IN_CREATE
+            | libc::IN_DELETE
+            | libc::IN_MOVED_TO
+            | libc::IN_MOVED_FROM
+            | extra_events;
         // SAFETY: fd stays open and path is a live NUL-terminated C string.
         if unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask | libc::IN_ONLYDIR) } == -1 {
             return Err(io::Error::last_os_error());
@@ -203,11 +211,11 @@ pub(crate) mod linux {
     }
 
     pub(crate) fn poll<const N: usize>(
-        fds: [BorrowedFd<'_>; N],
+        fds: [Option<BorrowedFd<'_>>; N],
         timeout_ms: i32,
     ) -> io::Result<[libc::c_short; N]> {
         let mut pollfds = fds.map(|fd| libc::pollfd {
-            fd: fd.as_raw_fd(),
+            fd: fd.map_or(-1, |fd| fd.as_raw_fd()),
             events: libc::POLLIN,
             revents: 0,
         });
