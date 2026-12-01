@@ -264,16 +264,6 @@ impl Runtime {
                 ),
             );
         }
-        if kernel_tun() {
-            check("tun", "Kernel TUN", "pass", "/dev/net/tun");
-        } else {
-            check(
-                "tun",
-                "Kernel TUN",
-                "warn",
-                "/dev/net/tun unavailable; userspace mode is available",
-            );
-        }
         let missing: Vec<_> = ["ip", "iptables", "ip6tables"]
             .into_iter()
             .filter(|name| split_tunnel::find_on_path(name).is_none())
@@ -293,15 +283,6 @@ impl Runtime {
                 &format!("Missing: {}", missing.join(" ")),
             );
         }
-        let (status, detail) = if self.boot_capabilities(true).uid_split_tunnel {
-            ("pass", "IPv4 and IPv6 uidrange policy rules supported")
-        } else {
-            (
-                "warn",
-                "Kernel or ip tool lacks IPv4/IPv6 uidrange policy rule support",
-            )
-        };
-        check("split_tunnel", "Split tunneling", status, detail);
         let socket = self.socket();
         if socket_ready(&socket) {
             check(
@@ -316,23 +297,6 @@ impl Runtime {
                 "LocalAPI socket",
                 "warn",
                 &format!("Socket unavailable: {}", socket.display()),
-            );
-        }
-        if Path::new("/sys/module/wireguard").is_dir()
-            || wireguard_config(&self.proc.join("config.gz"))
-        {
-            check(
-                "wireguard",
-                "Kernel WireGuard",
-                "pass",
-                "Kernel WireGuard support detected",
-            );
-        } else {
-            check(
-                "wireguard",
-                "Kernel WireGuard",
-                "warn",
-                "Kernel WireGuard support could not be confirmed",
             );
         }
         out.push_str("]}");

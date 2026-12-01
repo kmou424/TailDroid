@@ -774,25 +774,18 @@ class ControlTests(TempTest):
     def test_doctor_json_escapes_details(self) -> None:
         checks = json.loads(self.ctl("doctor", "--json").stdout)["checks"]
         self.assertEqual([check["id"] for check in checks],
-                         ["root", "module", "binary", "tun", "iptables", "split_tunnel", "socket", "wireguard"])
+                         ["root", "module", "binary", "iptables", "socket"])
         self.assertEqual(checks[1]["detail"], str(self.mod))
         self.assertEqual(checks[2]["status"], "fail")
-        self.assertEqual(checks[5], {
-            "id": "split_tunnel", "title": "Split tunneling", "status": "warn",
-            "detail": "Kernel or ip tool lacks IPv4/IPv6 uidrange policy rule support",
-        })
         for check in checks:
             self.assertEqual(set(check), {"id", "title", "status", "detail"})
             self.assertIn(check["status"], {"pass", "warn", "fail"})
 
-    def test_doctor_reports_dual_stack_rule_support(self) -> None:
-        self.stub("ip", 'case "$*" in "-4 rule show uidrange 0-0"|"-6 rule show uidrange 0-0") exit 0 ;; esac\nexit 1\n')
-        checks = json.loads(self.ctl("doctor", "--json").stdout)["checks"]
-        self.assertIn({
-            "id": "split_tunnel", "title": "Split tunneling", "status": "pass",
-            "detail": "IPv4 and IPv6 uidrange policy rules supported",
-        }, checks)
-        self.assertEqual((self.run_dir / "capabilities.cache").read_text(), "host\nfalse\ntrue\nunknown\n")
+    def test_doctor_does_not_probe_device_capabilities(self) -> None:
+        self.stub("ip", 'printf "%s\\n" "$*" >>"$0.calls"\n')
+        self.ctl("doctor", "--json")
+        self.assertFalse((self.bin / "ip.calls").exists())
+        self.assertFalse((self.run_dir / "capabilities.cache").exists())
 
     def test_stop_ignores_non_daemon_pid_and_updates_description(self) -> None:
         pid_file = self.run_dir / "tailscaled.pid"

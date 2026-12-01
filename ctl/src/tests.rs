@@ -832,11 +832,8 @@ fn doctor_exact_schema_titles_and_escaping() {
         ("root", "Root access"),
         ("module", "Root module"),
         ("binary", "Tailscale binary"),
-        ("tun", "Kernel TUN"),
         ("iptables", "Routing tools"),
-        ("split_tunnel", "Split tunneling"),
         ("socket", "LocalAPI socket"),
-        ("wireguard", "Kernel WireGuard"),
     ] {
         let prefix = format!(r#""id":"{id}","title":"{title}","status":""#);
         let check = checks.next().unwrap().strip_prefix(&prefix).unwrap();
@@ -848,12 +845,6 @@ fn doctor_exact_schema_titles_and_escaping() {
             assert!(detail.ends_with(r#"/mod \"q\"\\dir""#));
         } else if id == "binary" {
             assert_eq!(status, "fail");
-        } else if id == "split_tunnel" {
-            assert_eq!(status, "warn");
-            assert_eq!(
-                detail,
-                "Kernel or ip tool lacks IPv4/IPv6 uidrange policy rule support\""
-            );
         }
     }
     assert!(checks.next().is_none());
