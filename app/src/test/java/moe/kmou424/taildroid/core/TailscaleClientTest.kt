@@ -3,10 +3,12 @@ package moe.kmou424.taildroid.core
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,9 +90,7 @@ class TailscaleClientTest {
                 )
             var matched = false
             val streaming =
-                object : StreamingCommandRunner {
-                    override suspend fun execute(command: String): CommandResult = error("Expected executeUntil")
-
+                object : StreamingStub() {
                     override suspend fun executeUntil(
                         command: String,
                         stopOnStdout: (String) -> Boolean,
@@ -121,9 +121,7 @@ class TailscaleClientTest {
             val url = "https://headscale.example/register/key"
             val stderr = "To authenticate, visit:\n\n\t$url"
             val streaming =
-                object : StreamingCommandRunner {
-                    override suspend fun execute(command: String): CommandResult = error("Expected executeUntil")
-
+                object : StreamingStub() {
                     override suspend fun executeUntil(
                         command: String,
                         stopOnStdout: (String) -> Boolean,
@@ -184,4 +182,92 @@ class TailscaleClientTest {
             assertTrue(report.udp)
             assertEquals(3, report.preferredDerp)
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun streamsBeyondTwentySecondsAndSequencesOnlyProbeLines() =
+        runTest {
+            val target = "fd7a:115c:a1e0::4"
+            val runner =
+                object : StreamingStub() {
+                    override suspend fun streamLines(
+                        command: String,
+                        onLine: (OutputStream, String) -> Unit,
+                    ): CommandResult {
+                        val expected =
+                            ShellEscaper.command(
+                                TAILSCALE_BIN,
+                                "--socket=$SOCKET_PATH",
+                                "ping",
+                                "--until-direct=false",
+                                "-c",
+                                "20",
+                                "--timeout=3s",
+                                "--",
+                                target,
+                            )
+                        assertEquals(expected, command)
+                        onLine(OutputStream.Stderr, "warning")
+                        onLine(OutputStream.Stdout, "$target is local Tailscale IP")
+                        onLine(OutputStream.Stdout, "pong from peer ($target) via DERP(hkg) in 1ms")
+                        delay(75_000)
+                        onLine(OutputStream.Stdout, """ping "$target" timed out""")
+                        return CommandResult("", "warning", 0)
+                    }
+                }
+            val client = TailscaleClient(runner, runner)
+            val samples = mutableListOf<PingSample>()
+            val result = client.streamPing(target) { samples += it }
+            assertEquals(75_000L, currentTime)
+            assertEquals(0, result.code)
+            assertEquals(
+                listOf(PingSample(1, 1.0, PingPath.Derp, "DERP(hkg)"), PingSample(2, null, PingPath.Unknown, "", true)),
+                samples,
+            )
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun singleProbeAcceptsDerpAndCancelsAHungCommandAtSevenSeconds() =
+        runTest {
+            val target = "100.64.0.4"
+            var hang = false
+            val runner =
+                CommandRunner { command ->
+                    val expected =
+                        ShellEscaper.command(
+                            TAILSCALE_BIN,
+                            "--socket=$SOCKET_PATH",
+                            "ping",
+                            "-c",
+                            "1",
+                            "--timeout=2s",
+                            "--until-direct=false",
+                            "--",
+                            target,
+                        )
+                    assertEquals(expected, command)
+                    if (hang) awaitCancellation()
+                    CommandResult("pong from peer ($target) via DERP(hkg) in 0s", "", 0)
+                }
+            val client = TailscaleClient(runner, runner)
+            assertEquals(PingSample(1, 0.0, PingPath.Derp, "DERP(hkg)"), client.probePeerOnce(target))
+            hang = true
+            assertNull(client.probePeerOnce(target))
+            assertEquals(7_000L, currentTime)
+        }
+}
+
+internal abstract class StreamingStub : StreamingCommandRunner {
+    override suspend fun execute(command: String): CommandResult = error("Unexpected command: $command")
+
+    override suspend fun executeUntil(
+        command: String,
+        stopOnStdout: (String) -> Boolean,
+    ): CommandResult = error("Unexpected command: $command")
+
+    override suspend fun streamLines(
+        command: String,
+        onLine: (OutputStream, String) -> Unit,
+    ): CommandResult = error("Unexpected command: $command")
 }

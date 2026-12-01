@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import moe.kmou424.taildroid.core.Account
+import moe.kmou424.taildroid.core.AuthLinkEvents
 import moe.kmou424.taildroid.core.CommandFailure
 import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.ConfigSwitch
@@ -35,6 +37,8 @@ import moe.kmou424.taildroid.core.ModuleSelfInstaller
 import moe.kmou424.taildroid.core.ModuleStatus
 import moe.kmou424.taildroid.core.Netcheck
 import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.PeerPingController
+import moe.kmou424.taildroid.core.PendingLoginState
 import moe.kmou424.taildroid.core.RootUnavailable
 import moe.kmou424.taildroid.core.TaildroidCtlClient
 import moe.kmou424.taildroid.core.TailscaleClient
@@ -42,7 +46,11 @@ import moe.kmou424.taildroid.core.TailscaleOptions
 import moe.kmou424.taildroid.core.TailscalePreferences
 import moe.kmou424.taildroid.core.TailscaleStatus
 import moe.kmou424.taildroid.core.TailscaleStatusParser
+import moe.kmou424.taildroid.core.discardPendingLogin
+import moe.kmou424.taildroid.core.displayName
 import moe.kmou424.taildroid.core.listAndroidPackages
+import moe.kmou424.taildroid.core.reconcilePendingLogin
+import moe.kmou424.taildroid.core.restorableAccount
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.transfer.ReceivedFiles
 import moe.kmou424.taildroid.transfer.TaildropTransferService
@@ -80,7 +88,20 @@ data class RuntimeState(
     val installedApps: List<InstalledApp>? = null,
     val refreshingApps: Boolean = false,
     val coreRestartRequired: Boolean = false,
+    val pendingLogin: PendingLoginState? = null,
 ) {
+    val previousAccountName: String?
+        get() {
+            val previousId =
+                when (val pending = pendingLogin) {
+                    is PendingLoginState.StartingAttempt -> pending.previousAccountId
+                    is PendingLoginState.PendingNew -> pending.previousAccountId
+                    is PendingLoginState.PendingReauth -> null
+                    null -> return null
+                }
+            return restorableAccount(accounts.orEmpty(), previousId)?.displayName
+        }
+
     val peers: List<Peer>
         get() =
             tailscale?.peers.orEmpty().sortedWith(
@@ -157,11 +178,19 @@ class TaildroidViewModel(
     private val mutex = Mutex()
     private val updates = MutableStateFlow(RuntimeState())
     private val messages = Channel<String>(Channel.BUFFERED)
-    private val authLinks = Channel<String>(Channel.BUFFERED)
+    private val authLinks = AuthLinkEvents()
+    private var loginJob: Job? = null
+    private var cancelLoginJob: Job? = null
+    private var loginAttempt: PendingLoginState.StartingAttempt? = null
+    private var loginStarting = false
+    private val pingController = PeerPingController(viewModelScope, tailscale, { localString(R.string.command_failed) })
     val runtime = updates.asStateFlow()
     val notices = messages.receiveAsFlow()
-    val authUrls = authLinks.receiveAsFlow()
+    val authUrls = authLinks.urls
     val appearance = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val peerLatencies = pingController.peerLatencies
+    val probingPeers = pingController.probingPeers
+    val livePing = pingController.livePing
 
     fun setUiMode(mode: UiMode) = action { store.setUiMode(mode) }
 
@@ -194,7 +223,7 @@ class TaildroidViewModel(
         }
     }
 
-    private suspend fun refreshSnapshot() {
+    private suspend fun refreshSnapshot(forceAccountSnapshot: Boolean = false) {
         val previous = updates.value
         val previousIdentity = previous.tailscale.snapshotIdentity()
         val installable = recover { installer.available() } ?: false
@@ -217,28 +246,57 @@ class TaildroidViewModel(
         val socketReady = module?.socketReady == true
         val status = if (socketReady) recover { tailscale.status() } else null
         val identityChanged = socketReady && previousIdentity != status.snapshotIdentity()
+        val pidChanged = previous.module?.daemonPid != module?.daemonPid
+        val refreshProfile = identityChanged || pidChanged || forceAccountSnapshot
+        val accounts =
+            when {
+                !socketReady -> null
+                refreshProfile || previous.accounts == null || status?.backendState in setOf("NeedsLogin", "Running") ->
+                    recover { tailscale.listAccounts() }
+                else -> previous.accounts
+            }
+        val accountChanged = previous.accounts?.firstOrNull(Account::active)?.id != accounts?.firstOrNull(Account::active)?.id
         val preferences =
             when {
                 !socketReady -> null
-                identityChanged -> recover { tailscale.preferences() }
+                refreshProfile || accountChanged || previous.preferences == null -> recover { tailscale.preferences() }
                 else -> previous.preferences
             }
-        val accounts =
-            if (identityChanged && previous.accounts != null) {
-                recover { tailscale.listAccounts() }
-            } else {
-                previous.accounts
-            }
-        updates.update {
-            it.copy(
+        publishSnapshot(
+            updates.value.copy(
                 health = health,
                 module = module,
                 tailscale = status,
                 installable = installable,
                 preferences = preferences,
                 accounts = accounts,
-            )
+            ),
+        )
+    }
+
+    private fun publishSnapshot(next: RuntimeState) {
+        val previous = updates.value
+        val running = next.tailscale?.backendState == "Running"
+        val wasRunning = previous.tailscale?.backendState == "Running"
+        val pidChanged = previous.module?.daemonPid != next.module?.daemonPid
+        val accountChanged = previous.accounts?.firstOrNull(Account::active)?.id != next.accounts?.firstOrNull(Account::active)?.id
+        val connectionChanged = wasRunning && previous.tailscale.snapshotIdentity() != next.tailscale.snapshotIdentity()
+        if (pidChanged || accountChanged || connectionChanged) {
+            pingController.invalidate()
         }
+        if (!loginStarting && next.tailscale?.backendState in setOf("Running", "Stopped", "NeedsMachineAuth")) loginAttempt = null
+        updates.value =
+            next.copy(
+                pendingLogin =
+                    reconcilePendingLogin(
+                        next.tailscale,
+                        next.accounts,
+                        loginAttempt,
+                        loginStarting,
+                        next.preferences?.controlUrl.orEmpty(),
+                    ),
+            )
+        pingController.updatePeers(if (running) next.tailscale.peers else emptyList())
     }
 
     fun power() =
@@ -248,7 +306,10 @@ class TaildroidViewModel(
                 ctl.startDaemon()
             } else if (module.socketReady) {
                 when (updates.value.tailscale?.backendState) {
-                    "Running", "Starting" -> tailscale.down()
+                    "Running", "Starting" -> {
+                        pingController.invalidate()
+                        tailscale.down()
+                    }
                     else -> tailscale.up()
                 }
             }
@@ -261,20 +322,25 @@ class TaildroidViewModel(
         }
 
     fun signIn() {
+        if (loginJob?.isActive == true || cancelLoginJob?.isActive == true) return
         val status = updates.value.tailscale
-        val url = status?.authUrl?.takeUnless { status.backendState == "NeedsMachineAuth" }
-        if (!url.isNullOrBlank()) {
-            authLinks.trySend(url)
+        val url =
+            status
+                ?.takeUnless { it.backendState == "NeedsMachineAuth" }
+                ?.authUrl
+                ?.trim()
+                ?.takeIf(TailscaleStatusParser::isValidWebUrl)
+        if (url != null) {
+            authLinks.send(authLinks.attemptId, url)
         } else {
-            action(BusyAction.SignIn, refresh = true) {
-                interactiveLogin {
-                    val current = updates.value.tailscale
-                    if (current?.backendState == "NeedsMachineAuth") {
-                        TailscaleStatusParser.extractAuthUrl(tailscale.upForApproval())?.let { authLinks.trySend(it) }
-                    } else {
-                        val prefs = updates.value.preferences ?: recover { tailscale.preferences() }
-                        publishAuthUrl(tailscale.up(signInFlags(current, prefs)))
-                    }
+            startLogin(BusyAction.SignIn) { id ->
+                val current = updates.value.tailscale
+                if (current?.backendState == "NeedsMachineAuth") {
+                    TailscaleStatusParser.extractAuthUrl(tailscale.upForApproval())?.let { authLinks.send(id, it) }
+                } else {
+                    val prefs = updates.value.preferences ?: recover { tailscale.preferences() }
+                    beginLoginAttempt(loginAttempt?.previousAccountId, prefs?.controlUrl.orEmpty(), updates.value.accounts)
+                    publishAuthUrl(id, tailscale.up(signInFlags(current, prefs)))
                 }
             }
         }
@@ -416,30 +482,56 @@ class TaildroidViewModel(
             updates.update { it.copy(logs = it.logs + (source to output)) }
         }
 
-    fun ping(peer: Peer) =
-        action {
-            val target = peer.target ?: return@action
-            val result = tailscale.ping(target)
-            updates.update { it.copy(ping = it.ping + (peer.id to result)) }
+    fun ping(peer: Peer) {
+        val target = peer.target ?: return
+        viewModelScope.launch {
+            withCommandFeedback {
+                val result = tailscale.ping(target)
+                updates.update { it.copy(ping = it.ping + (peer.id to result)) }
+            }
         }
+    }
 
-    fun accounts() = action { loadAccounts() }
+    fun startLivePing(peer: Peer) = pingController.startLivePing(peer)
+
+    fun stopLivePing() = pingController.stopLivePing()
+
+    fun closeLivePing() = pingController.closeLivePing()
+
+    fun syncVisiblePeersForProbing(visiblePeerIds: List<String>) = pingController.syncVisiblePeersForProbing(visiblePeerIds)
+
+    fun stopPeerListProbing() = pingController.stopPeerListProbing()
+
+    fun accounts() = action { refreshSnapshot(forceAccountSnapshot = true) }
 
     fun changeAccount(id: String) =
-        action(BusyAction.AccountMutation, refresh = true) {
-            tailscale.switchAccount(id)
-            loadAccounts()
-            loadPreferences()
+        action(BusyAction.AccountMutation) {
+            pingController.invalidate()
+            try {
+                val result = tailscale.switchAccountAllowStopped(id)
+                val accounts = tailscale.listAccounts()
+                if (accounts.none { it.id == id && it.active }) throw CommandFailure(result)
+                authLinks.advance()
+                loginAttempt = null
+            } finally {
+                refreshSnapshot(forceAccountSnapshot = true)
+            }
         }
 
     fun logout() =
-        action(BusyAction.AccountMutation, refresh = true) {
-            tailscale.logout()
-            loadAccounts()
+        action(BusyAction.AccountMutation) {
+            pingController.invalidate()
+            try {
+                tailscale.logout()
+                authLinks.advance()
+                loginAttempt = null
+            } finally {
+                refreshSnapshot(forceAccountSnapshot = true)
+            }
         }
 
     fun addAccount(server: String = "") =
-        action(BusyAction.AddAccount, refresh = true) {
+        startLogin(BusyAction.AddAccount) { id ->
             val flags =
                 server
                     .takeIf(String::isNotBlank)
@@ -447,13 +539,88 @@ class TaildroidViewModel(
                         require(TailscaleStatusParser.isValidWebUrl(it))
                         listOf("--login-server=$it")
                     }.orEmpty()
-            interactiveLogin {
-                publishAuthUrl(tailscale.login(flags))
-                recover { loadPreferences() }
-            }
+            val accounts = tailscale.listAccounts()
+            val previous =
+                accounts.firstOrNull(Account::active)?.id
+                    ?: loginAttempt?.previousAccountId?.takeIf { id -> accounts.any { it.id == id } }
+            beginLoginAttempt(previous, server, accounts)
+            pingController.invalidate()
+            publishAuthUrl(id, tailscale.login(flags))
         }
 
-    private suspend fun interactiveLogin(block: suspend () -> Unit) {
+    private fun beginLoginAttempt(
+        previousAccountId: String?,
+        controlUrl: String,
+        accounts: List<Account>?,
+    ) {
+        loginAttempt = PendingLoginState.StartingAttempt(previousAccountId, controlUrl)
+        loginStarting = true
+        publishSnapshot(updates.value.copy(accounts = accounts))
+    }
+
+    private fun startLogin(
+        busyAction: BusyAction,
+        block: suspend (Long) -> Unit,
+    ) {
+        if (loginJob?.isActive == true || cancelLoginJob?.isActive == true) return
+        val id = authLinks.advance()
+        loginJob =
+            viewModelScope.launch {
+                serializedAction(busyAction) {
+                    try {
+                        interactiveLogin(id) { block(id) }
+                    } finally {
+                        loginStarting = false
+                        if (id == authLinks.attemptId) refreshSnapshot(forceAccountSnapshot = true)
+                    }
+                }
+            }
+    }
+
+    fun cancelPendingLogin() {
+        if (cancelLoginJob?.isActive == true) return
+        val state = updates.value
+        if (state.tailscale?.backendState == "NeedsMachineAuth" && state.pendingLogin == null) return
+        val interrupted = loginJob
+        val previousId = loginAttempt?.previousAccountId
+        authLinks.advance()
+        interrupted?.cancel()
+        if (state.pendingLogin == null) return
+        cancelLoginJob =
+            viewModelScope.launch {
+                interrupted?.join()
+                serializedAction(BusyAction.AccountMutation) {
+                    try {
+                        val result = tailscale.discardPendingLogin(previousId)
+                        loginAttempt = null
+                        loginStarting = false
+                        publishSnapshot(
+                            updates.value.copy(tailscale = result.status, accounts = result.accounts, preferences = result.preferences),
+                        )
+                        if (result.cancelled) {
+                            val name = result.restored?.displayName
+                            val notice =
+                                if (name == null) {
+                                    localString(R.string.login_cancelled)
+                                } else {
+                                    localString(R.string.login_cancelled_restored, name)
+                                }
+                            messages.trySend(notice)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        refreshSnapshot(forceAccountSnapshot = true)
+                        throw failure
+                    }
+                }
+            }
+    }
+
+    private suspend fun interactiveLogin(
+        id: Long,
+        block: suspend () -> Unit,
+    ) {
         try {
             block()
         } catch (error: Exception) {
@@ -466,21 +633,21 @@ class TaildroidViewModel(
                     ?.authUrl
                     ?.takeIf(TailscaleStatusParser::isValidWebUrl)
             if (url != null) {
-                authLinks.trySend(url)
+                authLinks.send(id, url)
             } else {
                 messages.trySend(localString(R.string.login_timeout))
             }
         }
     }
 
-    private suspend fun publishAuthUrl(output: String) {
-        val url = TailscaleStatusParser.extractAuthUrl(output) ?: recover { tailscale.status() }?.authUrl
-        if (!url.isNullOrBlank()) authLinks.trySend(url)
-    }
-
-    private suspend fun loadAccounts() {
-        val list = tailscale.listAccounts()
-        updates.update { it.copy(accounts = list) }
+    private suspend fun publishAuthUrl(
+        id: Long,
+        output: String,
+    ) {
+        val url =
+            TailscaleStatusParser.extractAuthUrl(output)
+                ?: recover { tailscale.status() }?.authUrl?.trim()?.takeIf(TailscaleStatusParser::isValidWebUrl)
+        if (url != null) authLinks.send(id, url)
     }
 
     fun receiveOnce() = action { receiveFiles() }
@@ -537,38 +704,52 @@ class TaildroidViewModel(
         block: suspend () -> Unit,
     ) {
         viewModelScope.launch {
-            mutex.withLock {
-                updates.update { it.copy(busy = true, busyAction = busyAction) }
+            serializedAction(busyAction) {
                 try {
                     block()
-                } catch (_: TimeoutCancellationException) {
-                    messages.trySend(localString(R.string.command_failed))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    val text =
-                        when (failure) {
-                            is RootUnavailable -> localString(R.string.root_denied)
-                            is ManagerUnavailable -> localString(R.string.manager_unavailable)
-                            is IllegalArgumentException -> localString(R.string.invalid_value)
-                            is CommandFailure -> failure.result.error.ifBlank { localString(R.string.command_failed) }
-                            else -> localString(R.string.command_failed)
-                        }
-                    messages.trySend(text)
                 } finally {
-                    try {
-                        if (refresh) refreshSnapshot()
-                    } finally {
-                        updates.update { it.copy(busy = false, busyAction = null) }
-                    }
+                    if (refresh) refreshSnapshot()
                 }
             }
         }
     }
 
+    private suspend fun serializedAction(
+        busyAction: BusyAction,
+        block: suspend () -> Unit,
+    ) = mutex.withLock {
+        updates.update { it.copy(busy = true, busyAction = busyAction) }
+        try {
+            withCommandFeedback(block)
+        } finally {
+            updates.update { it.copy(busy = false, busyAction = null) }
+        }
+    }
+
+    private suspend fun withCommandFeedback(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (_: TimeoutCancellationException) {
+            messages.trySend(localString(R.string.command_failed))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            val text =
+                when (failure) {
+                    is RootUnavailable -> localString(R.string.root_denied)
+                    is ManagerUnavailable -> localString(R.string.manager_unavailable)
+                    is IllegalArgumentException -> localString(R.string.invalid_value)
+                    is CommandFailure -> failure.result.error.ifBlank { localString(R.string.command_failed) }
+                    else -> localString(R.string.command_failed)
+                }
+            messages.trySend(text)
+        }
+    }
+
     private fun localString(
         @StringRes id: Int,
-    ) = AppLanguage.wrap(app).getString(id)
+        vararg args: Any,
+    ) = AppLanguage.wrap(app).getString(id, *args)
 
     private suspend fun <T> recover(block: suspend () -> T): T? =
         try {

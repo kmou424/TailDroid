@@ -56,6 +56,8 @@
     <string name="invalid_value">Check the entered value and try again.</string>
     <string name="command_failed">Command failed. Check Root module status and diagnostics.</string>
     <string name="login_timeout">Timed out waiting for a sign-in link. Check your network and try again.</string>
+    <string name="login_cancelled">Pending sign-in cancelled</string>
+    <string name="login_cancelled_restored">Sign-in cancelled; restored %1$s</string>
     <string name="connected">Connected</string>
     <string name="disconnected">Disconnected</string>
     <string name="connecting">Connecting</string>

@@ -1,6 +1,7 @@
 package moe.kmou424.taildroid.core
 
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
@@ -249,6 +250,11 @@ class TailscaleClient(
 
     suspend fun switchAccount(id: String): String = boundedCommand("switch", "--", id)
 
+    suspend fun switchAccountAllowStopped(id: String): CommandResult =
+        withTimeout(20_000) { cancellableRunner.execute(cliCommand("switch", "--", id)) }
+
+    suspend fun resetToEmptyProfile(): String = boundedCommand("debug", "localapi", "PUT", "/localapi/v0/profiles/")
+
     suspend fun listAccounts(): List<Account> = WireJson.decodeFromString(command("switch", "--list", "--json"))
 
     suspend fun preferences(): TailscalePreferences = WireJson.decodeFromString(command("debug", "prefs"))
@@ -256,6 +262,47 @@ class TailscaleClient(
     suspend fun setOptions(options: TailscaleOptions): String = command("set", *options.flags().toTypedArray())
 
     suspend fun ping(target: String): String = boundedCommand("ping", "-c", "1", "--", target)
+
+    suspend fun streamPing(
+        target: String,
+        count: Int = 20,
+        timeoutSec: Int = 3,
+        onSample: (PingSample) -> Unit,
+    ): CommandResult {
+        require(count > 0 && timeoutSec > 0)
+        val streaming = checkNotNull(cancellableRunner as? StreamingCommandRunner)
+        val command = cliCommand("ping", "--until-direct=false", "-c", count.toString(), "--timeout=${timeoutSec}s", "--", target)
+        var seq = 0
+        return try {
+            streaming.streamLines(command) { source, line ->
+                if (source == OutputStream.Stdout) {
+                    val sample = PingOutputParser.parseLine(line, seq + 1)
+                    if (sample != null) {
+                        seq++
+                        onSample(sample)
+                        return@streamLines
+                    }
+                }
+                if (PingOutputParser.isFatalLine(line)) throw FatalPingLine(line.trim())
+            }
+        } catch (fatal: FatalPingLine) {
+            CommandResult("", fatal.line, 1)
+        }
+    }
+
+    suspend fun probePeerOnce(
+        target: String,
+        timeoutSec: Int = 2,
+    ): PingSample? {
+        require(timeoutSec > 0)
+        return withTimeoutOrNull((timeoutSec + 5L) * 1_000L) {
+            val command = cliCommand("ping", "-c", "1", "--timeout=${timeoutSec}s", "--until-direct=false", "--", target)
+            val result = cancellableRunner.execute(command)
+            result.output.lineSequence().firstNotNullOfOrNull { line ->
+                PingOutputParser.parseLine(line, 1)?.takeIf { result.code == 0 || it.timedOut }
+            }
+        }
+    }
 
     suspend fun netcheck(): Netcheck = TailscaleStatusParser.netcheck(boundedCommand("netcheck", "--format=json"))
 
@@ -269,6 +316,8 @@ class TailscaleClient(
 
     private suspend fun command(vararg args: String): String = runner.run(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
 
+    private fun cliCommand(vararg args: String): String = ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
+
     private suspend fun boundedCommand(vararg args: String): String =
         withTimeout(20_000) { cancellableRunner.run(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args) }
 
@@ -277,7 +326,7 @@ class TailscaleClient(
         timeoutMs: Long = 35_000,
     ): String =
         withTimeout(timeoutMs) {
-            val fullCommand = ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
+            val fullCommand = cliCommand(*args)
             val stoppedEarly = AtomicBoolean()
             val result =
                 when (cancellableRunner) {
@@ -292,4 +341,8 @@ class TailscaleClient(
             if (result.code != 0 && !(stoppedEarly.get() && authOutput != null)) throw CommandFailure(result)
             authOutput ?: result.output.ifBlank { result.error }
         }
+
+    private class FatalPingLine(
+        val line: String,
+    ) : Exception()
 }

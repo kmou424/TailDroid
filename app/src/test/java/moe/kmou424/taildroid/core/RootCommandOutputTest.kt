@@ -1,10 +1,18 @@
 package moe.kmou424.taildroid.core
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class RootCommandOutputTest {
     @Test
@@ -155,6 +163,110 @@ class RootCommandOutputTest {
             assertFalse(process.isAlive)
         } finally {
             process.destroyForcibly()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun streamsStdoutAndStderrIndependentlyAndPreservesResult() =
+        runBlocking {
+            val bothReaders = CountDownLatch(2)
+            val stdout = mutableListOf<String>()
+            val stderr = mutableListOf<String>()
+            val runner = wrappedRunner()
+            val script = "printf 'first\\nlast\\n'; printf 'warning\\n' >&2; exit 7"
+            val result =
+                runner.streamLines(ShellEscaper.command("/bin/sh", "-c", script)) { stream, line ->
+                    val lines = if (stream == OutputStream.Stdout) stdout else stderr
+                    if (lines.isEmpty()) {
+                        bothReaders.countDown()
+                        check(bothReaders.await(3, TimeUnit.SECONDS))
+                    }
+                    lines += line
+                }
+            assertEquals(listOf("first", "last"), stdout)
+            assertEquals(listOf("warning"), stderr)
+            assertEquals(CommandResult("first\nlast", "warning", 7), result)
+        }
+
+    @Test(timeout = 10_000)
+    fun midStreamCancellationReapsWrapperChildWatcherAndGrandchildBeforeJoining() =
+        runBlocking {
+            val wrapper = CompletableDeferred<Process>()
+            val started = CompletableDeferred<List<Long>>()
+            val script =
+                """
+                sleep 60 & sleeper=${'$'}!
+                trap 'wait "${'$'}sleeper"; exit 143' TERM
+                printf '%s %s\n' "${'$'}${'$'}" "${'$'}sleeper"
+                wait "${'$'}sleeper"
+                """.trimIndent()
+            val runner = wrappedRunner { wrapper.complete(it) }
+            val job =
+                launch {
+                    runner.streamLines(ShellEscaper.command("/bin/sh", "-c", script)) { stream, line ->
+                        if (stream == OutputStream.Stdout) started.complete(line.split(' ').map(String::toLong))
+                    }
+                }
+            try {
+                val process = withTimeout(5_000) { wrapper.await() }
+                val (child, sleeper) = withTimeout(5_000) { started.await() }
+                assertTrue(isAlive(child))
+                assertTrue(isAlive(sleeper))
+                val childHandle = ProcessHandle.of(child).orElseThrow()
+                val parent = childHandle.parent().orElseThrow()
+                val watcher = withTimeout(3_000) { watcherOf(parent, child) }
+                job.cancelAndJoin()
+                assertFalse(process.isAlive)
+                assertFalse(isAlive(child))
+                assertFalse(isAlive(sleeper))
+                assertFalse(isAlive(watcher))
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun fallsBackToKillWhenProcessGroupIgnoresTerm() =
+        runBlocking {
+            val started = CompletableDeferred<Long>()
+            val runner = wrappedRunner()
+            val script = "trap '' TERM; printf '%s\\n' \"\$\$\"; exec sleep 60"
+            val job =
+                launch {
+                    runner.streamLines(ShellEscaper.command("/bin/sh", "-c", script)) { stream, line ->
+                        if (stream == OutputStream.Stdout) started.complete(line.toLong())
+                    }
+                }
+            try {
+                val child = withTimeout(5_000) { started.await() }
+                assertTrue(isAlive(child))
+                job.cancelAndJoin()
+                assertFalse(isAlive(child))
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    private fun wrappedRunner(onStart: (Process) -> Unit = {}): CancellableRootRunner {
+        val setsid =
+            if (File("/usr/bin/setsid").canExecute()) {
+                listOf("/usr/bin/setsid")
+            } else {
+                listOf("python3", "-c", "import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])")
+            }
+        return CancellableRootRunner { command -> ProcessBuilder(*rootWrapperArgs("/bin/sh", setsid, command)).start().also(onStart) }
+    }
+
+    private fun isAlive(pid: Long): Boolean = ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)
+
+    private suspend fun watcherOf(
+        parent: ProcessHandle,
+        child: Long,
+    ): Long {
+        while (true) {
+            val children = parent.children().use { it.toList() }
+            children.singleOrNull { it.pid() != child }?.let { return it.pid() }
+            delay(10)
         }
     }
 

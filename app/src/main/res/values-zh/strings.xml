@@ -56,6 +56,8 @@
     <string name="invalid_value">请检查输入后重试。</string>
     <string name="command_failed">命令失败。请检查 Root 模块状态和诊断信息。</string>
     <string name="login_timeout">获取登录链接超时，请检查网络连接后重试。</string>
+    <string name="login_cancelled">已取消本次登录请求</string>
+    <string name="login_cancelled_restored">已销毁登录请求并切回 %1$s</string>
     <string name="connected">已连接</string>
     <string name="disconnected">已断开</string>
     <string name="connecting">正在连接</string>

@@ -2,7 +2,9 @@ package moe.kmou424.taildroid.core
 
 import android.content.Context
 import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -11,6 +13,7 @@ import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
@@ -89,43 +92,95 @@ class LibsuRunner : CommandRunner {
         }
 }
 
-class CancellableRootRunner : StreamingCommandRunner {
-    override suspend fun execute(command: String): CommandResult = executeUntil(command) { false }
+class CancellableRootRunner internal constructor(
+    private val start: (String) -> Process,
+) : StreamingCommandRunner {
+    constructor() : this({ command ->
+        if (!Shell.getShell().isRoot) throw RootUnavailable()
+        val wrapper = ShellEscaper.command(*rootWrapperArgs("/system/bin/sh", listOf("/system/bin/setsid"), command))
+        ProcessBuilder("su", "-c", wrapper).start()
+    })
+
+    override suspend fun execute(command: String): CommandResult = run(command)
 
     override suspend fun executeUntil(
         command: String,
         stopOnStdout: (String) -> Boolean,
+    ): CommandResult = run(command, stopOnOutput = stopOnStdout)
+
+    override suspend fun streamLines(
+        command: String,
+        onLine: (OutputStream, String) -> Unit,
+    ): CommandResult = run(command, onLine = onLine)
+
+    private suspend fun run(
+        command: String,
+        stopOnOutput: ((String) -> Boolean)? = null,
+        onLine: (OutputStream, String) -> Unit = { _, _ -> },
     ): CommandResult =
-        suspendCancellableCoroutine { continuation ->
-            // The caller can resume on cancellation even if the root process stops responding.
-            Dispatchers.IO.dispatch(continuation.context) {
-                if (!continuation.isActive) return@dispatch
-                val result =
-                    runCatching {
-                        if (!Shell.getShell().isRoot) throw RootUnavailable()
-                        if (!continuation.isActive) return@dispatch
-                        val process =
-                            ProcessBuilder(
-                                "su",
-                                "-c",
-                                ShellEscaper.command("/system/bin/sh", "-c", WRAPPER, "taildrop", "/system/bin/sh", "-c", "exec $command"),
-                            ).start()
-                        val signal = CommandOutputSignal()
-                        continuation.invokeOnCancellation { signal.cancel() }
-                        awaitCommandOutput(process, signal, stopOnStdout)
+        withContext(Dispatchers.IO) {
+            val process = start(command)
+            val signal = CommandOutputSignal()
+            val cleanedUp = CompletableDeferred<Unit>()
+            try {
+                suspendCancellableCoroutine { continuation ->
+                    continuation.invokeOnCancellation {
+                        signal.cancel()
+                        runCatching { process.outputStream.close() }
                     }
-                continuation.resumeWith(result)
+                    Dispatchers.IO.dispatch(continuation.context) {
+                        val result = runCatching { awaitCommandOutput(process, signal, onLine, stopOnOutput) }
+                        cleanedUp.complete(Unit)
+                        continuation.resumeWith(result)
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) { cleanedUp.await() }
             }
         }
-
-    private companion object {
-        // EOF on the private control pipe interrupts the CLI without signaling the daemon.
-        const val WRAPPER = """exec 3<&0; "${'$'}@" </dev/null & child=${'$'}!;
-            (read -r cancel <&3; if kill -TERM "${'$'}child" 2>/dev/null; then
-            sleep 0.2; kill -KILL "${'$'}child" 2>/dev/null; fi) >/dev/null 2>&1 & watcher=${'$'}!;
-            wait "${'$'}child"; status=${'$'}?; kill "${'$'}watcher" 2>/dev/null; exit "${'$'}status" """
-    }
 }
+
+internal fun rootWrapperArgs(
+    shell: String,
+    setsid: List<String>,
+    command: String,
+): Array<String> = arrayOf(shell, "-c", WRAPPER, "taildroid", *setsid.toTypedArray(), shell, "-c", "exec $command")
+
+// The watcher only signals EOF; the wrapper owns the grace period and reaps both of its children.
+private const val WRAPPER = """
+    set +m
+    exec 3<&0
+    cancelled=0
+    watcher=
+    reap_watcher() {
+        kill "${'$'}watcher" 2>/dev/null
+        wait "${'$'}watcher" 2>/dev/null
+    }
+    stop_group() {
+        kill -TERM -- "-${'$'}child" 2>/dev/null || {
+            [ "${'$'}cancelled" = 1 ] && kill -TERM "${'$'}child" 2>/dev/null
+        }
+        sleep 0.2
+        kill -KILL -- "-${'$'}child" 2>/dev/null || {
+            [ "${'$'}cancelled" = 1 ] && kill -KILL "${'$'}child" 2>/dev/null
+        }
+    }
+    cancel_command() {
+        trap '' USR1
+        reap_watcher
+        stop_group
+        wait "${'$'}child" 2>/dev/null
+        exit 143
+    }
+    trap 'cancelled=1; [ -z "${'$'}watcher" ] || cancel_command' USR1
+    "${'$'}@" 3<&- </dev/null & child=${'$'}!
+    (read -r cancel <&3; kill -USR1 "${'$'}${'$'}") </dev/null >/dev/null 2>&1 & watcher=${'$'}!
+    [ "${'$'}cancelled" = 0 ] || cancel_command
+    wait "${'$'}child"; status=${'$'}?
+    reap_watcher
+    if kill -0 -- "-${'$'}child" 2>/dev/null; then stop_group; fi
+    exit "${'$'}status"
+"""
 
 internal class CommandOutputSignal {
     val ready = CountDownLatch(1)
@@ -141,77 +196,66 @@ internal class CommandOutputSignal {
 internal fun awaitCommandOutput(
     process: Process,
     signal: CommandOutputSignal = CommandOutputSignal(),
-    stopOnOutput: (String) -> Boolean,
+    onLine: (OutputStream, String) -> Unit = { _, _ -> },
+    stopOnOutput: ((String) -> Boolean)? = null,
 ): CommandResult {
     val readersDone = CountDownLatch(2)
-    val lock = Any()
-    val out = StringBuilder()
-    val err = StringBuilder()
-    var stoppedEarly = false
-    var failure: Throwable? = null
+    val predicateLock = Any()
+    val out = StringBuffer()
+    val err = StringBuffer()
+    val stoppedEarly = AtomicBoolean()
+    val failure = AtomicReference<Throwable?>()
 
     fun watch(
-        name: String,
+        source: OutputStream,
         stream: InputStream,
-        buffer: StringBuilder,
-    ) = thread(isDaemon = true, name = "taildroid-$name") {
+        buffer: StringBuffer,
+    ) = thread(isDaemon = true, name = "taildroid-${source.name}") {
         try {
             stream.bufferedReader().use { reader ->
-                while (true) {
+                while (!signal.cancelled && !stoppedEarly.get() && failure.get() == null) {
                     val line = reader.readLine() ?: break
-                    val stop =
-                        synchronized(lock) {
-                            if (signal.cancelled || stoppedEarly || failure != null) {
-                                true
-                            } else {
-                                buffer.appendLine(line)
-                                // Keep stdout and stderr separate so stderr cannot split a JSON object on stdout.
-                                stoppedEarly = stopOnOutput(buffer.toString())
-                                if (stoppedEarly) signal.ready.countDown()
-                                stoppedEarly
+                    if (signal.cancelled || stoppedEarly.get() || failure.get() != null) break
+                    buffer.append(line).append('\n')
+                    onLine(source, line)
+                    if (stopOnOutput != null) {
+                        synchronized(predicateLock) {
+                            if (!stoppedEarly.get() && stopOnOutput(buffer.toString())) {
+                                stoppedEarly.set(true)
+                                signal.ready.countDown()
                             }
                         }
-                    if (stop) break
+                    }
                 }
             }
         } catch (error: Throwable) {
-            synchronized(lock) {
-                if (!stoppedEarly && failure == null) failure = error
-                signal.ready.countDown()
-            }
+            if (!stoppedEarly.get() && !signal.cancelled) failure.compareAndSet(null, error)
+            signal.ready.countDown()
         } finally {
             readersDone.countDown()
             if (readersDone.count == 0L) signal.ready.countDown()
         }
     }
 
-    val capture =
-        try {
-            watch("stdout", process.inputStream, out)
-            watch("stderr", process.errorStream, err)
-            signal.ready.await()
-            runCatching { process.outputStream.close() }
-            val result =
-                synchronized(lock) {
-                    failure?.let { throw it }
-                    CommandResult(out.toString().trimEnd('\r', '\n'), err.toString().trimEnd('\r', '\n'), 1)
-                }
-            if (!stoppedEarly) {
-                while (!signal.cancelled) {
-                    if (process.waitFor(100, TimeUnit.MILLISECONDS)) return result.copy(code = process.exitValue())
-                }
-            }
-            result
-        } finally {
-            if (process.isAlive) stopCommandProcess(process)
-            readersDone.await(500, TimeUnit.MILLISECONDS)
+    try {
+        watch(OutputStream.Stdout, process.inputStream, out)
+        watch(OutputStream.Stderr, process.errorStream, err)
+        signal.ready.await()
+        while (!signal.cancelled && !stoppedEarly.get() && failure.get() == null) {
+            if (process.waitFor(100, TimeUnit.MILLISECONDS)) break
         }
-    return if (process.isAlive) capture else capture.copy(code = process.exitValue())
+    } finally {
+        stopCommandProcess(process)
+        readersDone.await(500, TimeUnit.MILLISECONDS)
+    }
+    failure.get()?.let { throw it }
+    val code = if (process.isAlive) 1 else process.exitValue()
+    return CommandResult(out.toString().trimEnd('\r', '\n'), err.toString().trimEnd('\r', '\n'), code)
 }
 
 private fun stopCommandProcess(process: Process) {
     runCatching { process.outputStream.close() }
-    if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+    if (!process.waitFor(1_000, TimeUnit.MILLISECONDS)) {
         process.destroyForcibly()
         process.waitFor(500, TimeUnit.MILLISECONDS)
     }

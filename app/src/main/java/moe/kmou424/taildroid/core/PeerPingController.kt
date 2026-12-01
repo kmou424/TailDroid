@@ -1,0 +1,222 @@
+package moe.kmou424.taildroid.core
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.yield
+
+internal class PeerPingController(
+    private val scope: CoroutineScope,
+    private val tailscale: TailscaleClient,
+    private val commandFailed: () -> String,
+    private val cache: PeerLatencyCache = PeerLatencyCache(),
+) {
+    private data class Probe(
+        val target: String,
+        val job: Job,
+    )
+
+    private val latencies = MutableStateFlow<Map<String, CachedLatency>>(emptyMap())
+    private val probing = MutableStateFlow<Set<String>>(emptySet())
+    private val live = MutableStateFlow<LivePingSession?>(null)
+    val peerLatencies = latencies.asStateFlow()
+    val probingPeers = probing.asStateFlow()
+    val livePing = live.asStateFlow()
+
+    // The ViewModel scope owns scheduler state; process readers only send samples into a channel.
+    private var peers = emptyMap<String, Peer>()
+    private var visibleIds = emptySet<String>()
+    private val probePermits = Semaphore(2)
+    private val probeJobs = mutableMapOf<String, Probe>()
+    private val livePermit = Semaphore(1)
+    private val liveJobs = mutableMapOf<Job, String>()
+    private var liveJob: Job? = null
+
+    fun updatePeers(peers: Collection<Peer>) {
+        this.peers = peers.associateBy(Peer::id)
+        cache.reconcilePeers(peers)
+        publishLatencies()
+        cancelIneligibleProbes()
+        scheduleProbes()
+    }
+
+    fun invalidate() {
+        peers = emptyMap()
+        cache.invalidateAll()
+        publishLatencies()
+        probeJobs.values.toList().forEach { it.job.cancel() }
+        stopLivePing()
+    }
+
+    fun syncVisiblePeersForProbing(visiblePeerIds: List<String>) {
+        visibleIds = visiblePeerIds.toSet()
+        publishLatencies()
+        cancelIneligibleProbes()
+        scheduleProbes()
+    }
+
+    fun stopPeerListProbing() {
+        visibleIds = emptySet()
+        probeJobs.values.toList().forEach { it.job.cancel() }
+    }
+
+    fun startLivePing(peer: Peer) {
+        stopLivePing()
+        val target = peer.target ?: return
+        val previousProbe = probeJobs[peer.id]?.job
+        val generation = cache.generation
+        live.value = LivePingSession(peer.id, peer.name, target)
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                livePermit.withPermit {
+                    previousProbe?.join()
+                    runLivePing(peer, target, generation)
+                }
+            }
+        liveJob = job
+        liveJobs[job] = peer.id
+        previousProbe?.cancel()
+        job.invokeOnCompletion {
+            scope.launch {
+                liveJobs.remove(job)
+                if (liveJob === job) liveJob = null
+                scheduleProbes()
+            }
+        }
+        job.start()
+    }
+
+    fun stopLivePing() {
+        liveJob?.cancel()
+        live.update { session ->
+            if (session?.status == LivePingStatus.Running) session.copy(status = LivePingStatus.Stopped) else session
+        }
+    }
+
+    fun closeLivePing() {
+        stopLivePing()
+        live.value = null
+    }
+
+    private fun scheduleProbes() {
+        val generation = cache.generation
+        for (id in visibleIds) {
+            if (probeJobs.size >= 2) return
+            if (id in probeJobs || id in liveJobs.values) continue
+            val peer = peers[id] ?: continue
+            val target = peer.target ?: continue
+            if (!cache.shouldAutoProbe(peer, generation)) continue
+            val job =
+                scope.launch(start = CoroutineStart.LAZY) {
+                    yield()
+                    probePermits.withPermit { probePeer(id, target, generation) }
+                }
+            probeJobs[id] = Probe(target, job)
+            job.invokeOnCompletion {
+                scope.launch {
+                    probeJobs.remove(id)
+                    probing.update { it - id }
+                    scheduleProbes()
+                }
+            }
+            job.start()
+        }
+    }
+
+    private fun cancelIneligibleProbes() {
+        probeJobs.toMap().forEach { (id, probe) ->
+            val peer = peers[id]
+            if (id !in visibleIds || peer?.online != true || !peer.active || peer.target != probe.target) probe.job.cancel()
+        }
+    }
+
+    private suspend fun probePeer(
+        id: String,
+        target: String,
+        generation: Long,
+    ) {
+        probing.update { it + id }
+        val sample =
+            try {
+                tailscale.probePeerOnce(target)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        currentCoroutineContext().ensureActive()
+        if (peers[id]?.takeIf { it.online && it.active }?.target != target) return
+        if (sample?.latencyMs != null && !sample.timedOut) {
+            cache.recordSuccess(id, sample, target, generation)
+        } else {
+            cache.recordFailure(id, generation)
+        }
+        publishLatencies()
+    }
+
+    private suspend fun runLivePing(
+        peer: Peer,
+        target: String,
+        generation: Long,
+    ) {
+        try {
+            val result =
+                coroutineScope {
+                    val samples = Channel<PingSample>(Channel.UNLIMITED)
+                    val command =
+                        async {
+                            try {
+                                tailscale.streamPing(target) { samples.trySend(it) }
+                            } finally {
+                                samples.close()
+                            }
+                        }
+                    for (sample in samples) {
+                        ensureActive()
+                        live.update { it?.copy(samples = it.samples + sample) }
+                        if (peers[peer.id]?.takeIf { it.online }?.target == target) {
+                            cache.recordSuccess(peer.id, sample, target, generation)
+                            publishLatencies()
+                        }
+                    }
+                    command.await()
+                }
+            val lines = result.error.lineSequence() + result.output.lineSequence()
+            val fatal = lines.firstOrNull(PingOutputParser::isFatalLine)
+            val collected = live.value?.samples.orEmpty()
+            val allTimedOut = collected.isNotEmpty() && collected.all(PingSample::timedOut)
+            val noReply = allTimedOut && lines.any(PingOutputParser::isNoReply)
+            val error =
+                fatal ?: if (result.code != 0 && !noReply) {
+                    result.error.ifBlank { result.output.ifBlank(commandFailed) }
+                } else {
+                    null
+                }
+            currentCoroutineContext().ensureActive()
+            live.update {
+                it?.copy(status = if (error == null) LivePingStatus.Completed else LivePingStatus.Error, errorMessage = error)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            live.update { it?.copy(status = LivePingStatus.Error, errorMessage = commandFailed()) }
+        }
+    }
+
+    private fun publishLatencies() {
+        latencies.value = cache.freshEntries()
+    }
+}

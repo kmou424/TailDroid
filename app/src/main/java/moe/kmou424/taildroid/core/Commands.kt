@@ -30,7 +30,14 @@ fun interface CommandRunner {
     suspend fun execute(command: String): CommandResult
 }
 
+enum class OutputStream { Stdout, Stderr }
+
 interface StreamingCommandRunner : CommandRunner {
+    suspend fun streamLines(
+        command: String,
+        onLine: (OutputStream, String) -> Unit,
+    ): CommandResult
+
     suspend fun executeUntil(
         command: String,
         stopOnStdout: (String) -> Boolean,
