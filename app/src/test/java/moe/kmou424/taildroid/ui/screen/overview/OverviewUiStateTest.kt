@@ -11,6 +11,7 @@ import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.core.PendingLoginState
 import moe.kmou424.taildroid.core.Tailnet
 import moe.kmou424.taildroid.core.TailscaleStatus
+import moe.kmou424.taildroid.ui.ModuleHealthNotice
 import moe.kmou424.taildroid.ui.theme.HeroKind
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import org.junit.Assert.assertEquals
@@ -188,24 +189,43 @@ class OverviewUiStateTest {
     }
 
     @Test
-    fun moduleMismatchOnlySuggestsRuntimeUpdateWhenThePackageCanInstallIt() {
-        val mismatch = running("Running").copy(health = ModuleHealth.Mismatch)
-        assertEquals(R.string.module_unbundled_hint, OverviewUiState(mismatch).alert?.summary)
-        assertEquals(R.string.update_module_hint, OverviewUiState(mismatch.copy(installable = true)).alert?.summary)
+    fun missingAndOutdatedModulesOnlySuggestInAppInstallWhenAvailable() {
+        val outdated = running("Running").copy(health = ModuleHealth.Outdated)
+        val missing = RuntimeState(health = ModuleHealth.Missing)
+        assertEquals(R.string.module_unbundled_hint, OverviewUiState(outdated).alert?.summary)
+        assertEquals(R.string.update_module_hint, OverviewUiState(outdated.copy(installable = true)).alert?.summary)
+        assertEquals(R.string.module_unbundled_hint, OverviewUiState(missing).alert?.summary)
+        assertEquals(R.string.install_module_hint, OverviewUiState(missing.copy(installable = true)).alert?.summary)
     }
 
     @Test
     fun bannerSeverityPrioritizesRootAndModuleHealthOverConnectionState() {
         assertNull(OverviewUiState(RuntimeState()).alert)
         assertNull(OverviewUiState(running("Running")).alert)
-        assertEquals(StatusTone.ERROR, OverviewUiState(RuntimeState(ModuleHealth.Ready)).alert?.tone)
+        assertEquals(
+            ModuleHealthNotice(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR),
+            OverviewUiState(RuntimeState(ModuleHealth.Ready)).alert,
+        )
         assertNull(OverviewUiState(running("NeedsLogin")).alert)
-        val mismatch = OverviewUiState(running("NeedsLogin").copy(health = ModuleHealth.Mismatch))
-        assertEquals(R.string.mismatch_module_title, mismatch.alert?.title)
-        assertEquals(StatusTone.WARNING, mismatch.alert?.tone)
-        val denied = OverviewUiState(RuntimeState(ModuleHealth.RootDenied, installable = true))
-        assertEquals(R.string.root_required, denied.alert?.title)
-        assertEquals(StatusTone.ERROR, denied.alert?.tone)
+        val expected =
+            mapOf(
+                ModuleHealth.RootDenied to (R.string.root_required to StatusTone.ERROR),
+                ModuleHealth.PendingRemoval to (R.string.module_removal_title to StatusTone.WARNING),
+                ModuleHealth.Disabled to (R.string.module_disabled_title to StatusTone.WARNING),
+                ModuleHealth.PendingReboot to (R.string.module_pending_reboot_title to StatusTone.WARNING),
+                ModuleHealth.Missing to (R.string.missing_module_title to StatusTone.ERROR),
+                ModuleHealth.Outdated to (R.string.outdated_module_title to StatusTone.WARNING),
+                ModuleHealth.Newer to (R.string.module_newer_title to StatusTone.WARNING),
+                ModuleHealth.Error to (R.string.module_status_error to StatusTone.ERROR),
+            )
+        expected.forEach { (health, titleAndTone) ->
+            for (runtime in listOf(RuntimeState(), running("NeedsLogin"), running("Running"))) {
+                val alert = OverviewUiState(runtime.copy(health = health)).alert
+                assertEquals(health.name, titleAndTone, alert?.let { it.title to it.tone })
+            }
+        }
+        val pending = OverviewUiState(RuntimeState(health = ModuleHealth.PendingReboot)).alert
+        assertEquals(R.string.module_pending_reboot_overview_hint, pending?.summary)
     }
 
     @Test

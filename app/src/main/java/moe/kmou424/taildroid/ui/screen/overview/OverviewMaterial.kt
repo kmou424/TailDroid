@@ -21,7 +21,6 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,11 +41,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.SemanticBanner
 import moe.kmou424.taildroid.ui.component.SemanticHero
 import moe.kmou424.taildroid.ui.component.dialog.CancelLoginDialog
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
+import moe.kmou424.taildroid.ui.component.material.ModuleHealthBannerMaterial
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
@@ -75,34 +74,7 @@ fun OverviewMaterial(
         },
     ) {
         state.alert?.let { alert ->
-            item {
-                val palette = TaildroidDesignTokens.banner(alert.tone, resolvedColorMode())
-                SemanticBanner(
-                    palette,
-                    RoundedCornerShape(20.dp),
-                    RoundedCornerShape(14.dp),
-                    actions.runtime,
-                    icon = { Icon(Icons.Rounded.Shield, null, tint = palette.foreground) },
-                    title = {
-                        Text(
-                            stringResource(alert.title),
-                            color = palette.foreground,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    },
-                    summary = {
-                        Text(
-                            stringResource(alert.summary),
-                            color = palette.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    chevron = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = palette.summary) },
-                )
-            }
+            item { ModuleHealthBannerMaterial(alert, actions.runtime) }
         }
         item { StatusCardMaterial(state, actions) }
         item {

@@ -33,12 +33,15 @@ import moe.kmou424.taildroid.core.DoctorReport
 import moe.kmou424.taildroid.core.LibsuRunner
 import moe.kmou424.taildroid.core.LogSource
 import moe.kmou424.taildroid.core.ManagerUnavailable
+import moe.kmou424.taildroid.core.ModuleProbe
 import moe.kmou424.taildroid.core.ModuleSelfInstaller
 import moe.kmou424.taildroid.core.ModuleStatus
 import moe.kmou424.taildroid.core.Netcheck
 import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.core.PeerPingController
 import moe.kmou424.taildroid.core.PendingLoginState
+import moe.kmou424.taildroid.core.PendingRebootStore
+import moe.kmou424.taildroid.core.RootModuleSnapshot
 import moe.kmou424.taildroid.core.RootUnavailable
 import moe.kmou424.taildroid.core.TaildroidCtlClient
 import moe.kmou424.taildroid.core.TailscaleClient
@@ -50,6 +53,7 @@ import moe.kmou424.taildroid.core.discardPendingLogin
 import moe.kmou424.taildroid.core.displayName
 import moe.kmou424.taildroid.core.listAndroidPackages
 import moe.kmou424.taildroid.core.reconcilePendingLogin
+import moe.kmou424.taildroid.core.resolveModuleHealth
 import moe.kmou424.taildroid.core.restorableAccount
 import moe.kmou424.taildroid.transfer.ReceivedFile
 import moe.kmou424.taildroid.transfer.ReceivedFiles
@@ -66,7 +70,7 @@ import moe.kmou424.taildroid.ui.theme.ColorMode
 import moe.kmou424.taildroid.ui.theme.ThemeSettingsStore
 import moe.kmou424.taildroid.ui.theme.UiMode
 
-enum class ModuleHealth { Loading, Ready, Missing, Mismatch, RootDenied, Error }
+enum class ModuleHealth { Loading, Ready, Missing, Outdated, Newer, PendingReboot, Disabled, PendingRemoval, RootDenied, Error }
 
 enum class BusyAction { SignIn, Power, AddAccount, AccountMutation, Other }
 
@@ -88,6 +92,7 @@ data class RuntimeState(
     val refreshingApps: Boolean = false,
     val coreRestartRequired: Boolean = false,
     val pendingLogin: PendingLoginState? = null,
+    val moduleProbe: RootModuleSnapshot? = null,
 ) {
     val previousAccountName: String?
         get() {
@@ -172,6 +177,8 @@ class TaildroidViewModel(
     private val ctl = TaildroidCtlClient(runner)
     private val tailscale = TailscaleClient(runner)
     private val installer = ModuleSelfInstaller(app, runner)
+    private val moduleProbe = ModuleProbe(runner)
+    private val pendingRebootStore = PendingRebootStore(app)
     private val receivedFiles = ReceivedFiles(app, runner)
     private val store = ThemeSettingsStore(app)
     private val mutex = Mutex()
@@ -227,14 +234,24 @@ class TaildroidViewModel(
         val previousIdentity = previous.tailscale.snapshotIdentity()
         val installable = recover { installer.available() } ?: false
         var module: ModuleStatus? = null
+        var snapshot: RootModuleSnapshot? = null
         val health =
             try {
-                if (!ctl.installed()) {
-                    ModuleHealth.Missing
-                } else {
-                    module = ctl.status()
-                    if (module.moduleVersionCode == BuildConfig.VERSION_CODE) ModuleHealth.Ready else ModuleHealth.Mismatch
+                snapshot = moduleProbe.probe()
+                val shouldReadCtl = snapshot.ctlExecutable && !snapshot.disabled
+                if (shouldReadCtl) module = recover { ctl.status() }
+                val liveCode = module?.moduleVersionCode ?: snapshot.liveVersionCode
+                val expected = BuildConfig.MODULE_VERSION_CODE
+                if (liveCode == expected && !snapshot.updateFlag && snapshot.stagedVersionCode == null) {
+                    pendingRebootStore.clear()
                 }
+                resolveModuleHealth(
+                    snapshot,
+                    module,
+                    shouldReadCtl && module == null,
+                    expected,
+                    pendingRebootStore.isPendingReboot(expected),
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: RootUnavailable) {
@@ -265,6 +282,7 @@ class TaildroidViewModel(
             updates.value.copy(
                 health = health,
                 module = module,
+                moduleProbe = snapshot,
                 tailscale = status,
                 installable = installable,
                 preferences = preferences,
@@ -347,9 +365,17 @@ class TaildroidViewModel(
 
     fun installModule() =
         action(refresh = true) {
-            check(updates.value.health in setOf(ModuleHealth.Mismatch, ModuleHealth.Missing))
+            check(updates.value.health in setOf(ModuleHealth.Missing, ModuleHealth.Outdated))
             installer.install(updates.value.module)
+            pendingRebootStore.markPendingReboot(BuildConfig.MODULE_VERSION_CODE)
             messages.trySend(localString(R.string.install_queued))
+        }
+
+    fun rebootDevice() =
+        action {
+            if (updates.value.health !in setOf(ModuleHealth.PendingReboot, ModuleHealth.PendingRemoval)) return@action
+            val result = runner.execute("/system/bin/svc power reboot || /system/bin/reboot")
+            if (result.code != 0) throw CommandFailure(result)
         }
 
     fun setConfig(

@@ -22,12 +22,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import moe.kmou424.taildroid.R
-import moe.kmou424.taildroid.ui.component.SemanticBanner
 import moe.kmou424.taildroid.ui.component.SemanticHero
 import moe.kmou424.taildroid.ui.component.dialog.CancelLoginDialog
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
+import moe.kmou424.taildroid.ui.component.miuix.ModuleHealthBannerMiuix
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.resolve
@@ -67,29 +67,7 @@ fun OverviewMiuix(
         },
     ) {
         state.alert?.let { alert ->
-            item {
-                val palette = TaildroidDesignTokens.banner(alert.tone, resolvedColorMode())
-                SemanticBanner(
-                    palette,
-                    RoundedCornerShape(18.dp),
-                    CircleShape,
-                    actions.runtime,
-                    icon = { Icon(MiuixTaildroidIcons.Shield, null, tint = palette.foreground) },
-                    title = {
-                        Text(stringResource(alert.title), color = palette.foreground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    },
-                    summary = {
-                        Text(
-                            stringResource(alert.summary),
-                            color = palette.summary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    chevron = { Icon(MiuixIcons.ChevronForward, null, Modifier.size(18.dp), tint = palette.summary) },
-                )
-            }
+            item { ModuleHealthBannerMiuix(alert, actions.runtime) }
         }
         item { StatusCardMiuix(state, actions) }
         item {

@@ -4,18 +4,14 @@ import moe.kmou424.taildroid.BusyAction
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
+import moe.kmou424.taildroid.ui.ModuleHealthNotice
 import moe.kmou424.taildroid.ui.PathStatus
+import moe.kmou424.taildroid.ui.moduleHealthNotice
 import moe.kmou424.taildroid.ui.text
 import moe.kmou424.taildroid.ui.theme.HeroKind
 import moe.kmou424.taildroid.ui.theme.StatusTone
 
 internal enum class ConnectionState { Running, Connecting, NeedsLogin, Stopped, DaemonDown, Unknown }
-
-internal data class OverviewAlert(
-    val title: Int,
-    val summary: Int,
-    val tone: StatusTone,
-)
 
 internal enum class HeroAction { Power, SignIn, Runtime }
 
@@ -144,28 +140,16 @@ data class OverviewUiState(
             ConnectionState.Unknown -> PathStatus(text(R.string.unknown), StatusTone.NEUTRAL)
             else -> PathStatus(text(R.string.offline), StatusTone.NEUTRAL)
         }
-    internal val alert =
+    internal val alert: ModuleHealthNotice? =
         when (runtime.health) {
-            ModuleHealth.Loading -> null
             ModuleHealth.Ready ->
-                when (connection) {
-                    ConnectionState.DaemonDown -> OverviewAlert(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR)
-                    else -> null
+                if (connection == ConnectionState.DaemonDown) {
+                    ModuleHealthNotice(R.string.daemon_down, R.string.daemon_down_hint, StatusTone.ERROR)
+                } else {
+                    null
                 }
-            ModuleHealth.Missing ->
-                OverviewAlert(
-                    R.string.missing_module_title,
-                    if (runtime.installable) R.string.install_module_hint else R.string.module_unbundled_hint,
-                    StatusTone.ERROR,
-                )
-            ModuleHealth.Mismatch ->
-                OverviewAlert(
-                    R.string.mismatch_module_title,
-                    if (runtime.installable) R.string.update_module_hint else R.string.module_unbundled_hint,
-                    StatusTone.WARNING,
-                )
-            ModuleHealth.RootDenied -> OverviewAlert(R.string.root_required, R.string.root_required_hint, StatusTone.ERROR)
-            ModuleHealth.Error -> OverviewAlert(R.string.module_status_error, R.string.status_unknown_hint, StatusTone.ERROR)
+            ModuleHealth.PendingReboot -> runtime.moduleHealthNotice?.copy(summary = R.string.module_pending_reboot_overview_hint)
+            else -> runtime.moduleHealthNotice
         }
 
     internal fun performHeroAction(actions: OverviewActions) {

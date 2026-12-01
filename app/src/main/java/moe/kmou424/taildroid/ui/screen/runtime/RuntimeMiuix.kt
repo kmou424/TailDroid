@@ -15,6 +15,7 @@ import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingsGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
+import moe.kmou424.taildroid.ui.component.miuix.ModuleHealthBannerMiuix
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.resolve
@@ -66,11 +67,24 @@ fun RuntimeMiuix(
                             ),
                         )
                     }
+                    if (state.canRebootForModule) {
+                        add(
+                            PageAction(
+                                stringResource(R.string.reboot_device),
+                                MiuixTaildroidIcons.Power,
+                                !state.runtime.busy,
+                                run = actions.askReboot,
+                            ),
+                        )
+                    }
                 },
             )
         },
-        overlay = { RuntimeInstallDialog(state, actions) },
+        overlay = { RuntimeActionDialog(state, actions) },
     ) {
+        state.moduleNotice?.let { notice ->
+            item { ModuleHealthBannerMiuix(notice, state.moduleNoticeAction(actions)) }
+        }
         item {
             val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Miuix)
             SemanticHero(
@@ -96,6 +110,9 @@ fun RuntimeMiuix(
                             Text(it, color = palette.summary, style = style.merge(TaildroidDesignTokens.Numerals))
                         }
                         Text(stringResource(state.socketLabel), color = palette.summary, style = style)
+                        state.moduleVersions.forEach {
+                            Text(it.resolve(), color = palette.summary, style = style.merge(TaildroidDesignTokens.Numerals))
+                        }
                     }
                 },
             )

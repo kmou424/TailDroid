@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Nightlight
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sensors
@@ -30,6 +31,7 @@ import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.ExpressiveSettingsGroup
 import moe.kmou424.taildroid.ui.component.material.MaterialOverflowMenu
+import moe.kmou424.taildroid.ui.component.material.ModuleHealthBannerMaterial
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
@@ -77,11 +79,24 @@ fun RuntimeMaterial(
                             ),
                         )
                     }
+                    if (state.canRebootForModule) {
+                        add(
+                            PageAction(
+                                stringResource(R.string.reboot_device),
+                                Icons.Rounded.PowerSettingsNew,
+                                !state.runtime.busy,
+                                run = actions.askReboot,
+                            ),
+                        )
+                    }
                 },
             )
         },
-        overlay = { RuntimeInstallDialog(state, actions) },
+        overlay = { RuntimeActionDialog(state, actions) },
     ) {
+        state.moduleNotice?.let { notice ->
+            item { ModuleHealthBannerMaterial(notice, state.moduleNoticeAction(actions)) }
+        }
         item {
             val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Material)
             SemanticHero(
@@ -107,6 +122,9 @@ fun RuntimeMaterial(
                             Text(it, color = palette.summary, style = style.merge(TaildroidDesignTokens.Numerals))
                         }
                         Text(stringResource(state.socketLabel), color = palette.summary, style = style)
+                        state.moduleVersions.forEach {
+                            Text(it.resolve(), color = palette.summary, style = style.merge(TaildroidDesignTokens.Numerals))
+                        }
                     }
                 },
             )

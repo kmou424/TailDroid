@@ -263,7 +263,7 @@ internal fun TaildroidApp(
                             unavailable
                         }
                 }
-                AboutScreen(AboutUiState(state.module, notice, content), AboutActions(back) {})
+                AboutScreen(AboutUiState(state, notice, content), AboutActions(back) {})
             }
         }
     }
@@ -383,6 +383,7 @@ private fun SettingsDestination(
                     check = model::doctor,
                     refresh = model::refresh,
                     install = model::installModule,
+                    reboot = model::rebootDevice,
                 ),
             )
         SettingsPage.NetworkAccess ->
@@ -395,7 +396,7 @@ private fun SettingsDestination(
                 LogsUiState(state.logs, state.busy, module),
                 LogsActions(back, model::logs, context::copyText, context::shareText),
             )
-        SettingsPage.About -> AboutScreen(AboutUiState(state.module), AboutActions(back) { push(Route.license(it)) })
+        SettingsPage.About -> AboutScreen(AboutUiState(state), AboutActions(back) { push(Route.license(it)) })
     }
 }
 

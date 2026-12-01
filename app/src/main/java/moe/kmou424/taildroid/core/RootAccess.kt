@@ -295,7 +295,7 @@ class ModuleSelfInstaller(
 
     suspend fun install(installed: ModuleStatus?): String {
         check(available())
-        check(installed?.moduleVersionCode != BuildConfig.VERSION_CODE)
+        check(installed?.moduleVersionCode != BuildConfig.MODULE_VERSION_CODE)
         val manager =
             managers.firstOrNull { (path, _) ->
                 runner.execute(ShellEscaper.command("/system/bin/test", "-x", path)).code == 0

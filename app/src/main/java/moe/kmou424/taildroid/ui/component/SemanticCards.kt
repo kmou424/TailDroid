@@ -42,7 +42,7 @@ internal fun SemanticBanner(
     colors: BannerPalette,
     shape: Shape,
     badgeShape: Shape,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     icon: @Composable () -> Unit,
     title: @Composable () -> Unit,
     summary: @Composable () -> Unit,
@@ -54,7 +54,7 @@ internal fun SemanticBanner(
             .clip(shape)
             .background(colors.background)
             .border(1.dp, colors.border, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,

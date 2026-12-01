@@ -10,10 +10,14 @@ import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
+import moe.kmou424.taildroid.ui.ModuleHealthNotice
 import moe.kmou424.taildroid.ui.UiText
 import moe.kmou424.taildroid.ui.component.SettingEntry
 import moe.kmou424.taildroid.ui.component.SettingSection
 import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
+import moe.kmou424.taildroid.ui.liveModuleVersionLabel
+import moe.kmou424.taildroid.ui.moduleHealthNotice
+import moe.kmou424.taildroid.ui.stagedModuleVersionLabel
 import moe.kmou424.taildroid.ui.text
 import moe.kmou424.taildroid.ui.theme.HeroKind
 import moe.kmou424.taildroid.ui.theme.LocalUiMode
@@ -25,6 +29,7 @@ data class RuntimeUiState(
     val runtime: RuntimeState,
     val expanded: Boolean = false,
     val confirmInstall: Boolean = false,
+    val confirmReboot: Boolean = false,
 ) {
     val running get() = runtime.module?.daemonRunning == true
     val socket get() = runtime.module?.socketReady == true
@@ -49,10 +54,49 @@ data class RuntimeUiState(
         } else {
             R.string.daemon
         }
-    internal val canInstallModule get() = runtime.installable && runtime.health in setOf(ModuleHealth.Missing, ModuleHealth.Mismatch)
-    internal val installLabel get() = if (runtime.health == ModuleHealth.Mismatch) R.string.update_module else R.string.install_module
+    internal val canInstallModule get() = runtime.installable && runtime.health in setOf(ModuleHealth.Missing, ModuleHealth.Outdated)
+    internal val installLabel get() = if (runtime.health == ModuleHealth.Outdated) R.string.update_module else R.string.install_module
+    internal val canRebootForModule get() = runtime.health in setOf(ModuleHealth.PendingReboot, ModuleHealth.PendingRemoval)
     internal val canManageDaemon get() = available && !runtime.busy && !runtime.refreshing
     internal val socketLabel: Int get() = if (socket) R.string.socket_ready else R.string.socket_unavailable
+
+    internal val moduleNotice: ModuleHealthNotice?
+        get() =
+            when (runtime.health) {
+                ModuleHealth.PendingReboot, ModuleHealth.PendingRemoval, ModuleHealth.Disabled, ModuleHealth.Newer ->
+                    runtime.moduleHealthNotice
+                ModuleHealth.Missing, ModuleHealth.Outdated ->
+                    runtime.moduleHealthNotice?.let {
+                        if (canInstallModule) {
+                            it.copy(
+                                summary =
+                                    if (runtime.health == ModuleHealth.Outdated) {
+                                        R.string.update_module_runtime_hint
+                                    } else {
+                                        R.string.install_module_runtime_hint
+                                    },
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                else -> null
+            }
+
+    internal val moduleVersions: List<UiText>
+        get() =
+            listOfNotNull(
+                runtime.liveModuleVersionLabel?.let { text(R.string.live_module_version, it) },
+                runtime.stagedModuleVersionLabel?.let { text(R.string.staged_module_version, it) },
+            )
+
+    internal fun moduleNoticeAction(actions: RuntimeActions): (() -> Unit)? =
+        when {
+            runtime.busy -> null
+            canRebootForModule -> actions.askReboot
+            canInstallModule -> actions.askInstall
+            else -> null
+        }
 
     internal val capabilityRows: List<CapabilityRow>
         get() {
@@ -152,6 +196,13 @@ data class RuntimeUiState(
     ) {
         if (retainInstallRequest(requestedHealth) != null && !runtime.busy) install()
     }
+
+    internal fun rebootIfEligible(
+        confirmed: Boolean,
+        reboot: () -> Unit,
+    ) {
+        if (confirmed && canRebootForModule && !runtime.busy) reboot()
+    }
 }
 
 internal data class CapabilityRow(
@@ -176,9 +227,12 @@ data class RuntimeActions(
     val check: () -> Unit,
     val refresh: () -> Unit,
     val install: () -> Unit,
+    val reboot: () -> Unit,
     val toggleEnvironment: () -> Unit = {},
     val askInstall: () -> Unit = {},
     val dismissInstall: () -> Unit = {},
+    val askReboot: () -> Unit = {},
+    val dismissReboot: () -> Unit = {},
 )
 
 @Composable
@@ -188,12 +242,19 @@ fun RuntimeScreen(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var pendingInstallHealth by rememberSaveable { mutableStateOf<ModuleHealth?>(null) }
+    var confirmReboot by rememberSaveable { mutableStateOf(false) }
     val requestedHealth = pendingInstallHealth
     val validRequest = state.retainInstallRequest(requestedHealth)
     if (requestedHealth != validRequest) {
         SideEffect { if (pendingInstallHealth == requestedHealth) pendingInstallHealth = null }
     }
-    val renderState = state.copy(expanded = expanded, confirmInstall = validRequest != null)
+    if (!state.canRebootForModule && confirmReboot) SideEffect { confirmReboot = false }
+    val renderState =
+        state.copy(
+            expanded = expanded,
+            confirmInstall = validRequest != null,
+            confirmReboot = state.canRebootForModule && confirmReboot,
+        )
     val callbacks =
         actions.copy(
             toggleEnvironment = {
@@ -207,10 +268,9 @@ fun RuntimeScreen(
                 }
             },
             refresh = {
-                if (state.canManageDaemon) {
-                    actions.check()
-                } else if (!state.available && !state.runtime.busy && !state.runtime.refreshing) {
+                if (!state.runtime.busy && !state.runtime.refreshing) {
                     actions.refresh()
+                    if (state.canManageDaemon) actions.check()
                 }
             },
             askInstall = { if (state.canInstallModule && !state.runtime.busy) pendingInstallHealth = state.runtime.health },
@@ -220,6 +280,13 @@ fun RuntimeScreen(
                 pendingInstallHealth = null
                 state.installIfEligible(request, actions.install)
             },
+            askReboot = { if (state.canRebootForModule && !state.runtime.busy) confirmReboot = true },
+            dismissReboot = { confirmReboot = false },
+            reboot = {
+                val confirmed = confirmReboot
+                confirmReboot = false
+                state.rebootIfEligible(confirmed, actions.reboot)
+            },
         )
     when (LocalUiMode.current) {
         UiMode.Miuix -> RuntimeMiuix(renderState, callbacks)
@@ -228,12 +295,15 @@ fun RuntimeScreen(
 }
 
 @Composable
-internal fun RuntimeInstallDialog(
+internal fun RuntimeActionDialog(
     state: RuntimeUiState,
     actions: RuntimeActions,
 ) {
     if (state.confirmInstall) {
         val title = stringResource(state.installLabel)
         ConfirmDialog(title, stringResource(R.string.confirm_install), title, actions.dismissInstall, actions.install)
+    } else if (state.confirmReboot) {
+        val title = stringResource(R.string.reboot_device)
+        ConfirmDialog(title, stringResource(R.string.confirm_reboot_device), title, actions.dismissReboot, actions.reboot)
     }
 }

@@ -115,8 +115,6 @@ class TaildroidCtlClient(
 ) {
     suspend fun status(): ModuleStatus = TaildroidCtlParser.status(command("status", "--json"))
 
-    suspend fun installed(): Boolean = runner.execute(ShellEscaper.command("/system/bin/test", "-x", CTL_BIN)).code == 0
-
     suspend fun startDaemon(): String = command("start")
 
     suspend fun stopDaemon(): String = command("stop")
