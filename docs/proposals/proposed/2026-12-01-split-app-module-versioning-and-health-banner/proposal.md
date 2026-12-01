@@ -21,7 +21,7 @@ Adapted from the sibling Sakiko split-versioning contract (`517b9d5`) and extend
   - `versionName` uses the latest `v[0-9]*` tag (default `0.1.0`), appending `-dirty` only when `app` or module runtime paths have uncommitted changes.
 - **Root Module (`BuildConfig.MODULE_VERSION_CODE` / `MODULE_VERSION_NAME`):**
   - `MODULE_VERSION_CODE_OFFSET = 1000`.
-  - `moduleVersionCode = 1000 + git rev-list --count HEAD -- ctl module third_party/tailscale scripts/build_ctl.py scripts/build_tailscale.py`. The `+1000` offset guarantees strict monotonicity above all prior monolithic releases (e.g. `63`).
+  - `moduleVersionCode = 1000 + git rev-list --count HEAD -- ctl module tailscaled scripts/build_ctl.py scripts/build_tailscale.py`. The `+1000` offset guarantees strict monotonicity above all prior monolithic releases (e.g. `63`).
   - `moduleVersionName` uses the latest `v[0-9]*` tag, appending `-dirty` only when those module runtime paths are dirty.
   - Exposed via `BuildConfig.MODULE_VERSION_CODE`, `BuildConfig.MODULE_VERSION_NAME`, and `AndroidManifest.xml` `<meta-data>` entries `moe.kmou424.taildroid.MODULE_VERSION_CODE` and `moe.kmou424.taildroid.MODULE_VERSION_NAME`.
 - **Unified Packaging & Self-Reinstall Guard:**

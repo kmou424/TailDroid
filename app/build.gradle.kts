@@ -19,7 +19,7 @@ plugins {
 
 private object Versioning {
     const val MODULE_VERSION_CODE_OFFSET = 1000
-    val MODULE_RUNTIME_PATHS = arrayOf("ctl", "module", "third_party/tailscale", "scripts/build_ctl.py", "scripts/build_tailscale.py")
+    val MODULE_RUNTIME_PATHS = arrayOf("ctl", "module", "tailscaled", "scripts/build_ctl.py", "scripts/build_tailscale.py")
     val APP_RUNTIME_PATHS = arrayOf("app", *MODULE_RUNTIME_PATHS)
 }
 
