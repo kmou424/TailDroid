@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.TaildroidContent
 import moe.kmou424.taildroid.TaildroidViewModel
 import moe.kmou424.taildroid.ui.screen.taildrop.SharedFilesSummary
@@ -52,13 +54,21 @@ class ShareToTaildropActivity : ComponentActivity() {
         val files = intent.sharedUris()
         setContent {
             var pendingPeer by rememberSaveable { mutableStateOf<String?>(null) }
+            var pendingTarget by rememberSaveable { mutableStateOf<String?>(null) }
             val permission =
                 rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-                    model.runtime.value.tailscale
-                        ?.taildropTargets
-                        ?.firstOrNull { it.id == pendingPeer }
-                        ?.target
-                        ?.let { model.send(files, it) }
+                    val status = model.runtime.value.tailscale
+                    val target =
+                        if (status == null) {
+                            pendingTarget
+                        } else {
+                            status.taildropTargets.firstOrNull { it.id == pendingPeer }?.target
+                        }
+                    if (target != null) {
+                        model.send(files, target)
+                    } else if (pendingPeer != null) {
+                        Toast.makeText(this, R.string.unavailable, Toast.LENGTH_SHORT).show()
+                    }
                     finish()
                 }
             val summary by produceState(SharedFilesSummary(files.size)) {
@@ -78,6 +88,7 @@ class ShareToTaildropActivity : ComponentActivity() {
                                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                                     ) {
                                         pendingPeer = peer.id
+                                        pendingTarget = target
                                         permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     } else if (pendingPeer == null) {
                                         model.send(files, target)

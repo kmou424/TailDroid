@@ -29,13 +29,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.ui.PathStatus
 import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSegments
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.statustag.CompactPillMiuix
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
-import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.StatusTone
@@ -105,7 +105,7 @@ fun PeersMiuix(
                     }
                 Column(Modifier.fillMaxWidth().clip(shape).background(MiuixTheme.colorScheme.surfaceContainer)) {
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
-                    PeerRowMiuix(peer, state.badges(peer), state.latencyReadout(peer)) { actions.open(peer) }
+                    PeerRowMiuix(peer, state.badges(peer), state.pathStatus(peer), state.latencyReadout(peer)) { actions.open(peer) }
                 }
             }
         }
@@ -116,10 +116,10 @@ fun PeersMiuix(
 private fun PeerRowMiuix(
     peer: Peer,
     badges: List<PeerBadge>,
+    path: PathStatus,
     latency: PathLatency?,
     open: () -> Unit,
 ) {
-    val path = peer.pathStatus()
     val color = MiuixTheme.colorScheme.onSurfaceVariantSummary
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 16.dp, vertical = 12.dp),

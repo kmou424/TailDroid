@@ -59,6 +59,8 @@ internal class PeerPingController(
         peers = emptyMap()
         cache.invalidateAll()
         publishLatencies()
+        staggerJob?.cancel()
+        staggerJob = null
         probeJobs.values.toList().forEach { it.job.cancel() }
         stopLivePing(sync = false)
     }
@@ -72,6 +74,8 @@ internal class PeerPingController(
 
     fun stopPeerListProbing() {
         visibleIds = emptySet()
+        staggerJob?.cancel()
+        staggerJob = null
         probeJobs.values.toList().forEach { it.job.cancel() }
     }
 
@@ -109,7 +113,7 @@ internal class PeerPingController(
         val session = live.value
         if (session?.status == LivePingStatus.Running) {
             live.value = session.copy(status = LivePingStatus.Stopped)
-            if (sync && session.samples.isNotEmpty()) onLivePingSyncNeeded()
+            if (sync) onLivePingSyncNeeded()
         }
     }
 
@@ -118,7 +122,7 @@ internal class PeerPingController(
         if (peerId != null && session.peerId != peerId) return
         stopLivePing(sync = false)
         live.value = null
-        if (session.samples.isNotEmpty()) onLivePingSyncNeeded()
+        onLivePingSyncNeeded()
     }
 
     private fun scheduleProbes() {
@@ -197,13 +201,17 @@ internal class PeerPingController(
                                 samples.close()
                             }
                         }
+                    var lastSyncedPath: PingPath? = null
                     for (sample in samples) {
                         ensureActive()
                         live.update { it?.copy(samples = it.samples + sample) }
                         if (!sample.timedOut && sample.latencyMs != null && peers[peer.id]?.takeIf { it.canAutoProbe }?.target == target) {
                             cache.recordSuccess(peer.id, sample, target, generation)
                             publishLatencies()
-                            onLivePingSyncNeeded()
+                            if (sample.path != lastSyncedPath) {
+                                lastSyncedPath = sample.path
+                                onLivePingSyncNeeded()
+                            }
                         }
                     }
                     command.await()
@@ -223,13 +231,13 @@ internal class PeerPingController(
             live.update {
                 it?.copy(status = if (error == null) LivePingStatus.Completed else LivePingStatus.Error, errorMessage = error)
             }
-            if (collected.isNotEmpty()) onLivePingSyncNeeded()
+            onLivePingSyncNeeded()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             live.update { it?.copy(status = LivePingStatus.Error, errorMessage = commandFailed()) }
-            if (!live.value?.samples.isNullOrEmpty()) onLivePingSyncNeeded()
+            onLivePingSyncNeeded()
         }
     }
 

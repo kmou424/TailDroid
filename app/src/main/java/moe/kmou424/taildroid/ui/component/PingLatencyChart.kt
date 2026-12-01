@@ -72,7 +72,10 @@ internal fun PingLatencyChart(
     sessionId: Long,
 ) {
     val slots = maxOf(1, totalProbes, samples.size)
-    val valid = remember(samples) { samples.filterNot(PingSample::timedOut).mapNotNull { it.latencyMs?.coerceAtLeast(0.0) } }
+    val valid =
+        remember(samples) {
+            samples.filterNot(PingSample::timedOut).mapNotNull { it.latencyMs?.takeIf(Double::isFinite)?.coerceAtLeast(0.0) }
+        }
     var peakCeiling by remember(sessionId) { mutableDoubleStateOf(pingCeiling(0.0)) }
     val ceiling = sessionPingCeiling(peakCeiling, if (samples.isEmpty()) null else valid.maxOrNull() ?: 0.0)
     SideEffect { peakCeiling = ceiling }

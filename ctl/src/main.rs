@@ -117,7 +117,11 @@ impl Runtime {
                 match localapi::set_taildrop(&self.socket(), target.unwrap_or("")) {
                     localapi::TaildropReloadResult::Reloaded => Ok(()),
                     localapi::TaildropReloadResult::Unsupported => {
-                        if target.map(str::as_bytes) != self.daemon_taildrop_dir(pid).as_deref() {
+                        let current_dir = self.daemon_taildrop_dir(pid);
+                        let normalized_current = current_dir
+                            .as_deref()
+                            .map(|dir| dir.strip_suffix(b"/").unwrap_or(dir));
+                        if target.map(str::as_bytes) != normalized_current {
                             self.stop_daemon()
                                 .and_then(|()| self.start_daemon().map(|_| ()))
                         } else {

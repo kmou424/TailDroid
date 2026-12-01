@@ -43,7 +43,11 @@ fun TaildropScreen(
             TaildropFolderEdit(
                 it,
                 change = { draft = it },
-                pick = { treePicker.launch(null) },
+                pick = {
+                    runCatching { treePicker.launch(null) }.onFailure {
+                        Toast.makeText(context, R.string.unavailable, Toast.LENGTH_SHORT).show()
+                    }
+                },
                 save = {
                     normalizeTaildropFolder(it)?.let { folder ->
                         actions.setFolder(folder)

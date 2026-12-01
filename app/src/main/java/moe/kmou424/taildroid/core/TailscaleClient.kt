@@ -179,6 +179,7 @@ data class TailscalePreferences(
     @SerialName("ExitNodeAllowLANAccess") val allowLanAccess: Boolean = false,
     @SerialName("AdvertiseRoutes") val advertiseRoutes: List<String>? = null,
     @SerialName("ControlURL") val controlUrl: String = "",
+    @SerialName("ExitNodeID") val exitNodeId: String = "",
     @SerialName("ExitNodeIP") val exitNodeIp: String = "",
 )
 

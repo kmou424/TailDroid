@@ -20,19 +20,36 @@ data class ExitNodeUiState(
 
     fun sections(actions: ExitNodeActions): List<SettingSection> {
         val automatic = preferences?.autoExitNode?.isNotBlank() == true
-        val missing = active?.takeUnless { automatic || it.id == "auto:any" || candidates.any { peer -> peer.id == it.id } }
-        val missingName = missing?.let { node -> peers.firstOrNull { it.id == node.id }?.name ?: node.ips?.firstOrNull() ?: node.id }
+        val configuredId = active?.id?.takeIf(String::isNotBlank) ?: preferences?.exitNodeId?.takeIf(String::isNotBlank)
+        val configuredIp = active?.ips?.firstOrNull()?.takeIf(String::isNotBlank) ?: preferences?.exitNodeIp?.takeIf(String::isNotBlank)
+        val matchedCandidate =
+            when {
+                automatic || configuredId == "auto:any" -> -1
+                configuredId != null -> candidates.indexOfFirst { it.id == configuredId }
+                configuredIp != null -> candidates.indexOfFirst { configuredIp in it.ips.orEmpty() }
+                else -> -1
+            }
+        val missingName =
+            if (!automatic && configuredId != "auto:any" && matchedCandidate < 0 && (configuredId != null || configuredIp != null)) {
+                configuredId?.let { id -> peers.firstOrNull { it.id == id }?.name }
+                    ?: configuredIp?.let { ip -> peers.firstOrNull { ip in it.ips.orEmpty() }?.name }
+                    ?: configuredIp
+                    ?: configuredId
+            } else {
+                null
+            }
         val labels =
             listOf(text(R.string.none), text(R.string.suggested)) +
                 candidates.map { exitNodeLabel(it.name, it.online) } +
                 listOfNotNull(missingName?.let { exitNodeLabel(it, online = false) })
         val index =
             when {
-                automatic || active?.id == "auto:any" -> 1
-                missing != null -> labels.lastIndex
-                active != null -> candidates.indexOfFirst { it.id == active.id }.takeIf { it >= 0 }?.plus(2) ?: 0
+                automatic || configuredId == "auto:any" -> 1
+                missingName != null -> labels.lastIndex
+                matchedCandidate >= 0 -> matchedCandidate + 2
                 else -> 0
             }
+        val hasActiveSelection = index != 0
         val rows =
             buildList {
                 add(
@@ -52,7 +69,7 @@ data class ExitNodeUiState(
                     SettingEntry.Toggle(
                         text(R.string.allow_lan),
                         preferences?.allowLanAccess == true,
-                        active != null && preferences != null && !busy,
+                        hasActiveSelection && preferences != null && !busy,
                     ) {
                         actions.set(TailscaleOptions(allowLanAccess = it))
                     },

@@ -45,7 +45,6 @@ import moe.kmou424.taildroid.ui.component.material.ExpressiveSegments
 import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
 import moe.kmou424.taildroid.ui.component.statustag.CompactPillMaterial
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
-import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
@@ -97,7 +96,7 @@ fun PeersMaterial(
         }
         if (shown.isEmpty()) item { MaterialEmptyState(Icons.Rounded.Hub, state.emptyTitle, state.emptyHint) }
         itemsIndexed(shown, key = { _, peer -> peer.id }) { index, peer ->
-            val path = peer.pathStatus()
+            val path = state.pathStatus(peer)
             ExpressiveRow(
                 index,
                 shown.size,

@@ -3,11 +3,14 @@ package moe.kmou424.taildroid.ui.screen.peers
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.CachedLatency
 import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.PingPath
 import moe.kmou424.taildroid.core.TailscaleUser
 import moe.kmou424.taildroid.core.isSharedWith
 import moe.kmou424.taildroid.core.subnetRoutes
+import moe.kmou424.taildroid.ui.PathStatus
 import moe.kmou424.taildroid.ui.UiText
 import moe.kmou424.taildroid.ui.formatLatencyMs
+import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.text
 import moe.kmou424.taildroid.ui.theme.StatusTone
 
@@ -92,6 +95,18 @@ data class PeersUiState(
     internal val emptyHint get() = if (allPeers.isEmpty()) R.string.empty_peers_hint else R.string.empty_peers_filter_hint
 
     internal fun badges(peer: Peer) = peer.identityBadges(selfPeer?.userId ?: 0)
+
+    internal fun pathStatus(peer: Peer): PathStatus {
+        val base = peer.pathStatus()
+        if (peer.isSelf || !peer.online || peer.active) return base
+        val cached = latencies[peer.id]?.takeIf { it.targetIp == peer.target } ?: return base
+        return when (cached.path) {
+            PingPath.Direct -> PathStatus(text(R.string.direct), StatusTone.POSITIVE)
+            PingPath.PeerRelay -> PathStatus(text(R.string.live_ping_peer_relay), StatusTone.INFO)
+            PingPath.Derp -> PathStatus(text(R.string.live_ping_derp), StatusTone.INFO)
+            PingPath.Unknown -> base
+        }
+    }
 
     internal fun latencyReadout(peer: Peer): PathLatency? {
         val target = peer.target ?: return null
