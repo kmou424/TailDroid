@@ -10,6 +10,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Info
+import top.yukonga.miuix.kmp.icon.extended.Tune
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 @Composable
@@ -40,6 +41,7 @@ private fun SettingsPage.miuixIcon() =
     when (this) {
         SettingsPage.Appearance -> MiuixTaildroidIcons.Palette
         SettingsPage.Accounts -> MiuixTaildroidIcons.AccountCircle
+        SettingsPage.CoreSettings -> MiuixIcons.Tune
         SettingsPage.ExitNode -> MiuixTaildroidIcons.Globe
         SettingsPage.SplitTunnel -> MiuixTaildroidIcons.MeshNodes
         SettingsPage.Subnets -> MiuixTaildroidIcons.Route

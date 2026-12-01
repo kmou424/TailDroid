@@ -9,6 +9,9 @@ sealed interface SettingEntry {
     data class Link(
         override val title: UiText,
         val detail: UiText? = null,
+        val enabled: Boolean = true,
+        val value: UiText? = null,
+        val monospace: Boolean = false,
         val click: () -> Unit,
     ) : SettingEntry
 
@@ -21,6 +24,7 @@ sealed interface SettingEntry {
         override val title: UiText,
         val checked: Boolean,
         val enabled: Boolean,
+        val summary: UiText? = null,
         val change: (Boolean) -> Unit,
     ) : SettingEntry
 
@@ -28,6 +32,8 @@ sealed interface SettingEntry {
         override val title: UiText,
         val labels: List<UiText>,
         val selected: Int,
+        val summary: UiText? = null,
+        val enabled: Boolean = true,
         val select: (Int) -> Unit,
     ) : SettingEntry
 

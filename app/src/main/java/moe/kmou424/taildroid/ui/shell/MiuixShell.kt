@@ -59,7 +59,7 @@ internal fun MiuixShell(
     resetRequest: HomeRequest?,
     onHomeReset: (HomeRequest) -> Unit,
     tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit,
-    destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit,
+    destination: @Composable (Route, Boolean, () -> Unit, (Route) -> Unit) -> Unit,
 ) {
     MiuixTaildroidTheme(appearance) {
         val initialStack = remember { navigation.stack.map(::MiuixRoute).toTypedArray() }
@@ -140,7 +140,12 @@ internal fun MiuixShell(
                             }
                         }
                     } else {
-                        destination(key.route(), { controller.pop() }, push)
+                        destination(
+                            key.route(),
+                            controller.backStack.lastOrNull() == key,
+                            { if (controller.backStack.lastOrNull() == key) controller.pop() },
+                            push,
+                        )
                     }
                 }
             }

@@ -1,11 +1,15 @@
 package moe.kmou424.taildroid.ui.screen.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.BuildConfig
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
+import moe.kmou424.taildroid.core.ModuleConfig
+import moe.kmou424.taildroid.ui.screen.coresettings.magicDnsModeLabel
+import moe.kmou424.taildroid.ui.screen.coresettings.tailnetModeLabel
 import moe.kmou424.taildroid.ui.screen.overview.daemonSummary
 import moe.kmou424.taildroid.ui.screen.overview.exitNodeSummary
 import moe.kmou424.taildroid.ui.screen.splittunnel.SplitTunnelMode
@@ -18,6 +22,7 @@ enum class SettingsPage(
 ) {
     Appearance(R.string.appearance),
     Accounts(R.string.accounts),
+    CoreSettings(R.string.core_settings),
     ExitNode(R.string.exit_node),
     SplitTunnel(R.string.split_tunnel),
     Subnets(R.string.subnet_routes),
@@ -41,14 +46,12 @@ data class SettingsUiState(
         listOf(
             SettingsGroup(R.string.personalization, listOf(SettingsPage.Appearance)),
             SettingsGroup(
-                R.string.tailscale_section,
-                listOf(
-                    SettingsPage.Accounts,
-                    SettingsPage.ExitNode,
-                    SettingsPage.SplitTunnel,
-                    SettingsPage.Subnets,
-                    SettingsPage.NetworkAccess,
-                ),
+                R.string.connection_core,
+                listOf(SettingsPage.Accounts, SettingsPage.CoreSettings, SettingsPage.NetworkAccess),
+            ),
+            SettingsGroup(
+                R.string.traffic_routing,
+                listOf(SettingsPage.ExitNode, SettingsPage.SplitTunnel, SettingsPage.Subnets),
             ),
             SettingsGroup(R.string.service_diagnostics, listOf(SettingsPage.Runtime, SettingsPage.Netcheck, SettingsPage.Logs)),
             SettingsGroup(R.string.about_section, listOf(SettingsPage.About)),
@@ -63,6 +66,7 @@ data class SettingsUiState(
                     stringResource(if (appearance.uiMode == UiMode.Miuix) R.string.miuix else R.string.material),
                     stringResource(appearance.language.label),
                 )
+            SettingsPage.CoreSettings -> coreSettingsSummary(LocalResources.current::getString)
             SettingsPage.ExitNode -> exitNodeSummary(runtime)
             SettingsPage.SplitTunnel -> splitTunnelSummary()
             SettingsPage.Subnets ->
@@ -80,6 +84,15 @@ data class SettingsUiState(
             SettingsPage.About -> "v${BuildConfig.VERSION_NAME}"
             else -> null
         }
+
+    internal fun coreSettingsSummary(label: (Int) -> String): String {
+        val config = runtime.module?.config ?: ModuleConfig()
+        val tailnet = label(R.string.tailnet_mode_summary).format(label(tailnetModeLabel(config.tunMode)))
+        val prefs = runtime.preferences ?: return tailnet
+        val dnsMode = if (prefs.acceptDns) magicDnsModeLabel(config.effectiveDnsMode) else R.string.proxy_off
+        val dns = label(R.string.magic_dns_summary).format(label(dnsMode))
+        return "$tailnet\n$dns"
+    }
 
     @Composable
     private fun splitTunnelSummary(): String {

@@ -27,14 +27,31 @@ fun MiuixSettingsGroup(section: SettingSection) {
     MiuixSettingGroup {
         for (entry in section.entries) {
             when (entry) {
-                is SettingEntry.Link -> MiuixLink(entry.title.resolve(), entry.detail?.resolve(), entry.click)
+                is SettingEntry.Link ->
+                    MiuixLink(
+                        entry.title.resolve(),
+                        entry.detail?.resolve(),
+                        enabled = entry.enabled,
+                        value = entry.value?.resolve(),
+                        monospace = entry.monospace,
+                        action = entry.click,
+                    )
                 is SettingEntry.Value -> BasicComponent(title = entry.title.resolve(), summary = entry.detail.resolve())
-                is SettingEntry.Toggle -> MiuixToggle(entry.title.resolve(), entry.checked, entry.change, entry.enabled)
+                is SettingEntry.Toggle ->
+                    MiuixToggle(
+                        entry.title.resolve(),
+                        entry.checked,
+                        entry.change,
+                        entry.enabled,
+                        entry.summary?.resolve(),
+                    )
                 is SettingEntry.Choice ->
                     MiuixChoice(
                         entry.title.resolve(),
                         entry.labels.map { it.resolve() },
                         entry.selected,
+                        summary = entry.summary?.resolve(),
+                        enabled = entry.enabled,
                         change = entry.select,
                     )
                 is SettingEntry.Badge ->

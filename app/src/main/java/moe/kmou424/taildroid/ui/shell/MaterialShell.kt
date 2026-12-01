@@ -46,7 +46,7 @@ internal fun MaterialShell(
     resetRequest: HomeRequest?,
     onHomeReset: (HomeRequest) -> Unit,
     tabs: @Composable (Tab, Boolean, (Int) -> Unit, (Route) -> Unit) -> Unit,
-    destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit,
+    destination: @Composable (Route, Boolean, () -> Unit, (Route) -> Unit) -> Unit,
 ) {
     MaterialTaildroidTheme(appearance) {
         val route = navigation.stack.last()
@@ -119,7 +119,12 @@ internal fun MaterialShell(
                         }
                     }
                 } else {
-                    destination(current, navigation::pop, navigation::push)
+                    destination(
+                        current,
+                        current == route,
+                        { if (navigation.stack.lastOrNull() == current) navigation.pop() },
+                        navigation::push,
+                    )
                 }
             }
         }

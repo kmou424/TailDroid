@@ -2,26 +2,50 @@ package moe.kmou424.taildroid.ui.screen.accounts
 
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Account
+import moe.kmou424.taildroid.ui.component.EditRequest
+import moe.kmou424.taildroid.ui.component.SettingEntry
+import moe.kmou424.taildroid.ui.component.SettingSection
+import moe.kmou424.taildroid.ui.text
 
 data class AccountsUiState(
     val accounts: List<Account>?,
     val available: Boolean,
     val busy: Boolean,
     val confirm: Boolean = false,
+    val controlUrl: String? = null,
+    val editingControlServer: Boolean = false,
 ) {
     val rows get() = accounts.orEmpty()
     val canManage get() = available && !busy
     val canSignOut get() = canManage && rows.any { it.active }
     val loading get() = available && accounts == null && busy
     val emptyHint get() = if (available) R.string.empty_accounts_hint else R.string.empty_accounts_unavailable_hint
+
+    fun controlServer(actions: AccountsActions): SettingSection =
+        SettingSection(
+            text(R.string.control_server_section),
+            listOf(
+                SettingEntry.Link(
+                    text(R.string.control_server),
+                    controlUrl?.let { if (it.isBlank()) text(R.string.control_server_default) else text(it) },
+                    enabled = canManage,
+                    click = actions.editControlServer,
+                ),
+            ),
+        )
+
+    fun controlServerRequest(actions: AccountsActions): EditRequest =
+        EditRequest(text(R.string.control_server), controlUrl.orEmpty(), text(R.string.control_server_hint), actions.login)
 }
 
 data class AccountsActions(
     val back: () -> Unit,
     val refresh: () -> Unit,
     val select: (String) -> Unit,
-    val add: () -> Unit,
+    val login: (String) -> Unit,
     val logout: () -> Unit,
     val confirmLogout: () -> Unit = {},
     val dismiss: () -> Unit = {},
+    val editControlServer: () -> Unit = {},
+    val dismissControlServer: () -> Unit = {},
 )

@@ -3,8 +3,8 @@ package moe.kmou424.taildroid.ui.screen.runtime
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
-import moe.kmou424.taildroid.core.ConfigKey
-import moe.kmou424.taildroid.core.ConfigSwitch
+import moe.kmou424.taildroid.core.DoctorCheck
+import moe.kmou424.taildroid.core.DoctorReport
 import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.core.ModuleStatus
 import moe.kmou424.taildroid.ui.component.SettingEntry
@@ -17,79 +17,42 @@ import org.junit.Test
 
 class RuntimeUiStateTest {
     @Test
-    fun listenerAcceptsOnlyOffOrLoopbackWithAValidPort() {
-        for (value in listOf("", "127.0.0.1:1", "127.0.0.1:1055", "[::1]:65535")) {
-            assertTrue(value, isValidLoopbackListen(value))
-        }
-        val invalid =
-            listOf(
-                " ",
-                "127.0.0.1:0",
-                "127.0.0.1:65536",
-                "127.0.0.1:99999999999",
-                "127.0.0.1:+1",
-                "127.0.0.1:１２",
-                "[::1]:",
-                "127.0.0.2:1055",
-                "0.0.0.0:1055",
-                "localhost:1055",
-                "::1:1055",
-                "[::]:1055",
-                " [::1]:1055",
-                "[::1]:1055\n",
-            )
-        invalid.forEach { assertFalse(it, isValidLoopbackListen(it)) }
+    fun statusDistinguishesRunningStoppedAndUnavailable() {
+        val running = ModuleStatus("v1", 1, true, 42, "running", true, "1.104.7", "off", ModuleConfig())
+        val state = RuntimeUiState(RuntimeState(module = running))
+        assertEquals(R.string.daemon_running, state.daemonLabel)
+        assertEquals(R.string.socket_ready, state.socketLabel)
+        assertTrue(state.canManageDaemon)
+        assertFalse(state.copy(runtime = state.runtime.copy(busy = true)).canManageDaemon)
+        assertEquals(R.string.stopped, RuntimeUiState(RuntimeState(module = running.copy(daemonRunning = false))).daemonLabel)
+        assertEquals(R.string.unknown, RuntimeUiState(RuntimeState()).daemonLabel)
     }
 
     @Test
-    fun bothListenDialogsRejectOverlappingNormalizedEndpoints() {
-        val config = ModuleConfig(proxyListen = "127.0.0.1:1055", dnsListen = "[::1]:1053")
-        val module = ModuleStatus("v1", 1, true, 42, "running", true, "1.104.7", "off", config)
-        val proxyDialog = RuntimeUiState(RuntimeState(module = module), dialog = RuntimeDialog.Proxy)
-        assertEquals(R.string.proxy_duplicate_listen, proxyDialog.listenError("[::1]:01053"))
-        assertNull(proxyDialog.listenError("127.0.0.1:1053"))
-        assertNull(proxyDialog.listenError(""))
-        assertEquals(R.string.proxy_invalid_listen, proxyDialog.listenError("localhost:1053"))
-
-        val dnsDialog = proxyDialog.copy(dialog = RuntimeDialog.Dns, draft = RuntimeDraft(proxyListen = "127.0.0.1:1054"))
-        assertEquals(R.string.proxy_duplicate_listen, dnsDialog.listenError("127.0.0.1:01054"))
-        assertNull(dnsDialog.listenError("127.0.0.1:1055"))
-        assertNull(dnsDialog.copy(draft = RuntimeDraft(proxyListen = "")).listenError(""))
-    }
-
-    @Test
-    fun pendingChangesIncludeOnlyDifferingDraftValuesIncludingExplicitDisable() {
-        val saved = ModuleConfig(proxyListen = "127.0.0.1:1055")
-        val draft = RuntimeDraft(tunMode = "userspace", proxyListen = "", dnsListen = "[::1]:1053")
-        assertTrue(pendingRuntimeChanges(saved, RuntimeDraft()).isEmpty())
-        assertEquals(
-            mapOf(ConfigKey.TUN_MODE to "userspace", ConfigKey.PROXY_LISTEN to "", ConfigKey.DNS_LISTEN to "[::1]:1053"),
-            pendingRuntimeChanges(saved, draft),
-        )
-        val refreshed = saved.copy(autoStart = ConfigSwitch.Off, tunMode = "userspace", dnsListen = "[::1]:1053")
-        assertEquals(mapOf(ConfigKey.PROXY_LISTEN to ""), pendingRuntimeChanges(refreshed, draft))
-        assertTrue(pendingRuntimeChanges(refreshed.copy(proxyListen = ""), draft).isEmpty())
-    }
-
-    @Test
-    fun localProxySectionContainsOnlyEditableProxyAndDnsListeners() {
-        val edited = mutableListOf<RuntimeDialog>()
+    fun environmentExpandsIntoStatusBadges() {
+        var expanded = false
         val actions =
             RuntimeActions(
                 back = {},
                 restart = {},
-                config = { _, _ -> },
                 check = {},
                 refresh = {},
                 install = {},
-                applyChanges = { _, _, _ -> },
-                editListen = { edited += it },
+                toggleEnvironment = { expanded = true },
             )
-        val state = RuntimeUiState(RuntimeState(), draft = RuntimeDraft(proxyListen = "127.0.0.1:1055", dnsListen = "127.0.0.1:1053"))
-        val rows = state.proxies(actions).entries.map { it as SettingEntry.Link }
-        assertEquals(listOf(text(R.string.mixed_proxy), text(R.string.magic_dns_forwarder)), rows.map { it.title })
-        rows.forEach { it.click() }
-        assertEquals(listOf(RuntimeDialog.Proxy, RuntimeDialog.Dns), edited)
+        val report = DoctorReport(listOf(DoctorCheck("tun", "TUN", "pass", "/dev/net/tun")))
+        val state = RuntimeUiState(RuntimeState(doctor = report))
+        val section = state.environment(actions)
+        (section.entries.single() as SettingEntry.Link).click()
+        assertTrue(expanded)
+        val badge =
+            state
+                .copy(expanded = true)
+                .environment(actions)
+                .entries
+                .last() as SettingEntry.Badge
+        assertEquals(text(R.string.capability_tun), badge.title)
+        assertEquals(text(R.string.pass), badge.status)
     }
 
     @Test

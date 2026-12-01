@@ -19,9 +19,11 @@ internal data class Route(
     companion object {
         val Home = Route(Kind.Home)
 
+        val CoreSettings = Route(Kind.Settings, SettingsPage.CoreSettings.name)
+
         fun detail(id: String) = Route(Kind.Detail, id)
 
-        fun settings(page: SettingsPage) = Route(Kind.Settings, page.name)
+        fun settings(page: SettingsPage) = if (page == SettingsPage.CoreSettings) CoreSettings else Route(Kind.Settings, page.name)
 
         fun license(notice: Notice) = Route(Kind.License, notice.name)
     }

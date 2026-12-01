@@ -12,10 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -48,9 +50,27 @@ fun MiuixSettingGroup(
 fun MiuixLink(
     title: String,
     detail: String? = null,
+    enabled: Boolean = true,
+    value: String? = null,
+    monospace: Boolean = false,
     action: () -> Unit,
 ) {
-    ArrowPreference(title = title, summary = detail, onClick = action)
+    ArrowPreference(
+        title = title,
+        summary = detail,
+        enabled = enabled,
+        onClick = action.takeIf { enabled },
+        endActions = {
+            if (value != null) {
+                val style = MiuixTheme.textStyles.body2
+                Text(
+                    value,
+                    style = if (monospace) style.merge(TaildroidDesignTokens.Numerals) else style,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.let { if (enabled) it else it.copy(alpha = 0.45f) },
+                )
+            }
+        },
+    )
 }
 
 @Composable

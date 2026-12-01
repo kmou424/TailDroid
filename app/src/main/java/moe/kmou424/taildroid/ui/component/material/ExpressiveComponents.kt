@@ -27,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,8 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
@@ -103,13 +105,17 @@ fun ExpressiveRow(
     leading: @Composable (() -> Unit)? = null,
     supporting: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val shapes = ListItemDefaults.segmentedShapes(index, count)
     val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    if (onClick == null) {
+    val rowModifier =
+        modifier.fillMaxWidth().let { if (enabled) it else it.alpha(0.45f).semantics { disabled() } }
+    val click = onClick.takeIf { enabled }
+    if (click == null) {
         ListItem(
-            modifier = modifier.fillMaxWidth(),
+            modifier = rowModifier,
             leadingContent = leading,
             supportingContent = supporting,
             trailingContent = trailing,
@@ -119,8 +125,8 @@ fun ExpressiveRow(
         )
     } else {
         ListItem(
-            onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
+            onClick = click,
+            modifier = rowModifier,
             leadingContent = leading,
             supportingContent = supporting,
             trailingContent = trailing,
@@ -155,18 +161,29 @@ fun ExpressiveMenu(
     items: List<String>,
     selected: Int,
     change: (Int) -> Unit,
+    expanded: Boolean,
+    dismiss: () -> Unit,
+    enabled: Boolean = true,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.Box {
-        TextButton(onClick = { expanded = true }) { Text(items[selected]) }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            items.forEachIndexed { index, label ->
-                DropdownMenuItem(text = { Text(label) }, onClick = {
-                    expanded = false
+    DropdownMenu(expanded = enabled && expanded, onDismissRequest = dismiss) {
+        items.forEachIndexed { index, label ->
+            DropdownMenuItem(
+                text = { Text(label) },
+                trailingIcon = if (index == selected) ({ Icon(Icons.Filled.Check, null) }) else null,
+                onClick = {
+                    dismiss()
                     change(index)
-                })
-            }
+                },
+            )
         }
+    }
+}
+
+@Composable
+internal fun ExpressiveChoiceValue(label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label)
+        Icon(Icons.Rounded.UnfoldMore, null, Modifier.size(18.dp))
     }
 }
 
@@ -185,26 +202,10 @@ fun ExpressiveMenuRow(
             1,
             onClick = { expanded = true },
             leading = { Icon(icon, null) },
-            trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(items[selected])
-                    Icon(Icons.Rounded.UnfoldMore, null, Modifier.size(18.dp))
-                }
-            },
+            trailing = { ExpressiveChoiceValue(items[selected]) },
         ) { Text(title) }
         Box(Modifier.align(Alignment.BottomEnd)) {
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                items.forEachIndexed { index, label ->
-                    DropdownMenuItem(
-                        text = { Text(label) },
-                        trailingIcon = if (index == selected) ({ Icon(Icons.Filled.Check, null) }) else null,
-                        onClick = {
-                            expanded = false
-                            change(index)
-                        },
-                    )
-                }
-            }
+            ExpressiveMenu(items, selected, change, expanded, dismiss = { expanded = false })
         }
     }
 }

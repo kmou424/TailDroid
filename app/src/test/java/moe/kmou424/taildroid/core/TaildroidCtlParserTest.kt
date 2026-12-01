@@ -37,7 +37,7 @@ class TaildroidCtlParserTest {
                  "TAILDROP_DIR":"/sdcard/My \"Files\"","TAILDROP_AUTO_RECEIVE":"false","VERBOSE":"2",
                  "EXTRA_DAEMON_FLAGS":"--no-logs-no-support","WAKE_MODE":"off",
                  "APP_SPLIT_MODE":"exclude","APP_SPLIT_PACKAGES":"com.example.app,org.example.other",
-                 "PROXY_LISTEN":"127.0.0.1:1055","DNS_LISTEN":"[::1]:1053"},
+                 "PROXY_LISTEN":"127.0.0.1:1055","DNS_MODE":"userspace","DNS_LISTEN":"[::1]:1053"},
                  "unknownFutureField":true}
                 """.trimIndent(),
             )
@@ -62,6 +62,7 @@ class TaildroidCtlParserTest {
                 appSplitPackages = "com.example.app,org.example.other",
                 proxyListen = "127.0.0.1:1055",
                 dnsListen = "[::1]:1053",
+                dnsMode = "userspace",
             ),
             status.config,
         )
@@ -83,6 +84,7 @@ class TaildroidCtlParserTest {
         assertEquals("", parsed.config.appSplitPackages)
         assertEquals("", parsed.config.proxyListen)
         assertEquals("", parsed.config.dnsListen)
+        assertEquals("kernel", parsed.config.dnsMode)
     }
 
     @Test

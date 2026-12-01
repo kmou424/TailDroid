@@ -13,8 +13,10 @@ import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.PageAction
 import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
+import moe.kmou424.taildroid.ui.component.material.ExpressiveEditDialog
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
+import moe.kmou424.taildroid.ui.component.material.ExpressiveSettingsGroup
 import moe.kmou424.taildroid.ui.component.material.MaterialEmptyState
 import moe.kmou424.taildroid.ui.component.material.MaterialOverflowMenu
 import moe.kmou424.taildroid.ui.component.material.MaterialPageIconButton
@@ -34,7 +36,7 @@ fun AccountsMaterial(
         refresh = actions.refresh.takeIf { state.available },
         refreshing = state.busy,
         actions = {
-            MaterialPageIconButton(Icons.Rounded.Add, stringResource(R.string.add_account), actions.add, state.canManage)
+            MaterialPageIconButton(Icons.Rounded.Add, stringResource(R.string.add_account), { actions.login("") }, state.canManage)
             MaterialOverflowMenu(
                 listOf(
                     PageAction(stringResource(R.string.refresh), Icons.Rounded.Refresh, state.canManage, run = actions.refresh),
@@ -53,6 +55,7 @@ fun AccountsMaterial(
                 val title = stringResource(R.string.logout)
                 ConfirmDialog(title, stringResource(R.string.confirm_logout), title, actions.dismiss, actions.logout)
             }
+            if (state.editingControlServer) ExpressiveEditDialog(state.controlServerRequest(actions), actions.dismissControlServer)
         },
     ) {
         item {
@@ -79,5 +82,6 @@ fun AccountsMaterial(
                     }
             }
         }
+        item { ExpressiveSettingsGroup(state.controlServer(actions)) }
     }
 }

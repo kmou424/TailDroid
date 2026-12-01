@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +61,7 @@ private fun SettingsPage.materialIcon() =
     when (this) {
         SettingsPage.Appearance -> Icons.Rounded.Palette
         SettingsPage.Accounts -> Icons.Rounded.ManageAccounts
+        SettingsPage.CoreSettings -> Icons.Rounded.Tune
         SettingsPage.ExitNode -> Icons.Rounded.Public
         SettingsPage.SplitTunnel -> Icons.AutoMirrored.Rounded.Rule
         SettingsPage.Subnets -> Icons.Rounded.Route

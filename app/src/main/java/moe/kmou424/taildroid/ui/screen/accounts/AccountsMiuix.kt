@@ -5,11 +5,13 @@ import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.PageAction
 import moe.kmou424.taildroid.ui.component.dialog.ConfirmDialog
+import moe.kmou424.taildroid.ui.component.miuix.MiuixEditDialog
 import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
 import moe.kmou424.taildroid.ui.component.miuix.MiuixOverflowMenu
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
+import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingsGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.theme.StatusTone
@@ -28,7 +30,7 @@ fun AccountsMiuix(
         refresh = actions.refresh.takeIf { state.available },
         refreshing = state.busy,
         actions = {
-            MiuixPageIconButton(MiuixTaildroidIcons.Add, stringResource(R.string.add_account), actions.add, state.canManage)
+            MiuixPageIconButton(MiuixTaildroidIcons.Add, stringResource(R.string.add_account), { actions.login("") }, state.canManage)
             MiuixOverflowMenu(
                 listOf(
                     PageAction(stringResource(R.string.refresh), MiuixTaildroidIcons.Refresh, state.canManage, run = actions.refresh),
@@ -47,6 +49,7 @@ fun AccountsMiuix(
                 val title = stringResource(R.string.logout)
                 ConfirmDialog(title, stringResource(R.string.confirm_logout), title, actions.dismiss, actions.logout)
             }
+            if (state.editingControlServer) MiuixEditDialog(state.controlServerRequest(actions), actions.dismissControlServer)
         },
     ) {
         item {
@@ -79,5 +82,6 @@ fun AccountsMiuix(
                     }
             }
         }
+        item { MiuixSettingsGroup(state.controlServer(actions)) }
     }
 }

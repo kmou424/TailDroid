@@ -18,7 +18,10 @@ data class ModuleConfig(
     @SerialName("APP_SPLIT_PACKAGES") val appSplitPackages: String = "",
     @SerialName("PROXY_LISTEN") val proxyListen: String = "",
     @SerialName("DNS_LISTEN") val dnsListen: String = "",
-)
+    @SerialName("DNS_MODE") val dnsMode: String = "kernel",
+) {
+    val effectiveDnsMode: String get() = if (tunMode == "userspace") "userspace" else dnsMode
+}
 
 @Serializable
 enum class ConfigSwitch {
@@ -87,6 +90,7 @@ enum class ConfigKey {
     TUN_NAME,
     PORT,
     PROXY_LISTEN,
+    DNS_MODE,
     DNS_LISTEN,
     TAILDROP_DIR,
     TAILDROP_AUTO_RECEIVE,
@@ -120,6 +124,15 @@ class TaildroidCtlClient(
         key: ConfigKey,
         value: String,
     ): String = command("config", "set", key.name, value)
+
+    internal suspend fun applyCoreSettings(
+        module: ModuleStatus,
+        changes: Map<ConfigKey, String>,
+    ) {
+        if (changes.isEmpty()) return
+        for ((key, value) in coreConfigWrites(module.config, changes)) setConfig(key, value)
+        if (module.daemonRunning) restartDaemon()
+    }
 
     suspend fun readLogs(
         source: LogSource,

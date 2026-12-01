@@ -2,16 +2,10 @@ package moe.kmou424.taildroid.ui.screen.runtime
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Rule
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
@@ -21,25 +15,16 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.PageAction
-import moe.kmou424.taildroid.ui.component.SemanticBanner
 import moe.kmou424.taildroid.ui.component.SemanticHero
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
@@ -64,11 +49,6 @@ fun RuntimeMaterial(
         refreshing = state.runtime.busy || state.runtime.refreshing,
         refresh = actions.refresh,
         actions = {
-            if (state.hasUnsavedChanges) {
-                FilledTonalIconButton(onClick = actions.askSave, enabled = state.canManageDaemon) {
-                    Icon(Icons.Rounded.Check, stringResource(R.string.save))
-                }
-            }
             MaterialOverflowMenu(
                 buildList {
                     add(
@@ -100,10 +80,7 @@ fun RuntimeMaterial(
                 },
             )
         },
-        overlay = {
-            RuntimeInstallDialog(state, actions)
-            RuntimeChangesDialogMaterial(state, actions)
-        },
+        overlay = { RuntimeInstallDialog(state, actions) },
     ) {
         item {
             val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Material)
@@ -133,28 +110,6 @@ fun RuntimeMaterial(
                     }
                 },
             )
-        }
-        if (state.hasUnsavedChanges) {
-            item {
-                val palette = TaildroidDesignTokens.banner(StatusTone.WARNING, resolvedColorMode())
-                SemanticBanner(
-                    palette,
-                    RoundedCornerShape(20.dp),
-                    RoundedCornerShape(14.dp),
-                    actions.askSave,
-                    icon = { Icon(Icons.Rounded.Warning, null, tint = palette.foreground) },
-                    title = {
-                        Text(
-                            stringResource(R.string.runtime_unsaved),
-                            color = palette.foreground,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    },
-                    summary = { Text(state.pendingSummary(), color = palette.summary, style = MaterialTheme.typography.bodySmall) },
-                    chevron = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = palette.summary) },
-                )
-            }
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,68 +162,13 @@ fun RuntimeMaterial(
                 }
             }
         }
-        item { ExpressiveSettingsGroup(state.behavior(actions)) }
-        if (state.available || state.hasUnsavedChanges) {
-            item { ExpressiveSettingsGroup(state.proxies(actions)) }
-        }
         item { ExpressiveSettingsGroup(state.environment(actions)) }
-    }
-}
-
-@Composable
-private fun RuntimeChangesDialogMaterial(
-    state: RuntimeUiState,
-    actions: RuntimeActions,
-) {
-    val dialog = state.dialog ?: return
-    val listenKey = dialog.listenKey
-    if (listenKey != null) {
-        val field = rememberTextFieldState(state.listenAddress)
-        val error = state.listenError(field.text.toString())
-        AlertDialog(
-            onDismissRequest = actions.dismissDialog,
-            title = { Text(stringResource(runtimeSettingLabel(listenKey))) },
-            text = {
-                OutlinedTextField(
-                    state = field,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(dialog.placeholder) },
-                    supportingText = { Text(stringResource(error ?: R.string.proxy_disable_hint)) },
-                    isError = error != null,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                )
-            },
-            dismissButton = { TextButton(onClick = actions.dismissDialog) { Text(stringResource(R.string.cancel)) } },
-            confirmButton = {
-                TextButton(onClick = { actions.stageListen(field.text.toString()) }, enabled = error == null) {
-                    Text(stringResource(R.string.done))
-                }
-            },
-        )
-    } else if (state.hasUnsavedChanges) {
-        val leaving = dialog == RuntimeDialog.Unsaved
-        AlertDialog(
-            onDismissRequest = actions.dismissDialog,
-            title = { Text(stringResource(if (leaving) R.string.runtime_unsaved else state.saveLabel)) },
-            text = { Text(state.pendingSummary()) },
-            confirmButton = {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    TextButton(onClick = actions.dismissDialog) {
-                        Text(stringResource(if (leaving) R.string.runtime_keep_editing else R.string.cancel))
-                    }
-                    if (leaving) {
-                        TextButton(onClick = actions.discardAndBack) { Text(stringResource(R.string.runtime_discard)) }
-                    }
-                    Button(onClick = actions.confirmSave, enabled = state.canManageDaemon) { Text(stringResource(state.saveLabel)) }
-                }
-            },
-        )
     }
 }
 
 private fun CapabilityRow.materialIcon() =
     when (title) {
-        R.string.kernel_tun -> Icons.Rounded.Memory
+        R.string.capability_tun -> Icons.Rounded.Memory
         R.string.doctor_wireguard -> Icons.Rounded.DeveloperBoard
         R.string.split_tunnel_uid -> Icons.AutoMirrored.Rounded.Rule
         R.string.capability_hot_reload -> Icons.Rounded.Bolt

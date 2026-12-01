@@ -202,15 +202,19 @@ class TaildroidViewModel(
         if (key == ConfigKey.TAILDROP_DIR) updates.update { it.copy(received = emptyList()) }
     }
 
-    fun applyRuntimeChanges(
+    fun applyCoreSettings(
         changes: Map<ConfigKey, String>,
-        restart: Boolean,
-        onSuccess: () -> Unit = {},
+        onFinished: (Boolean) -> Unit,
     ) = action {
-        for ((key, value) in changes) ctl.setConfig(key, value)
-        if (restart) ctl.restartDaemon()
-        refreshSnapshot()
-        onSuccess()
+        var completed = false
+        try {
+            val module = updates.value.module ?: return@action
+            ctl.applyCoreSettings(module, changes)
+            refreshSnapshot()
+            completed = true
+        } finally {
+            onFinished(completed)
+        }
     }
 
     private var installedAppsFromRoot = false
@@ -350,6 +354,7 @@ class TaildroidViewModel(
                         listOf("--login-server=$it")
                     }.orEmpty()
             publishAuthUrl(tailscale.login(flags))
+            recover { loadPreferences() }
         }
 
     private suspend fun publishAuthUrl(output: String) {

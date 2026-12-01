@@ -1,26 +1,16 @@
 package moe.kmou424.taildroid.ui.screen.runtime
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.PageAction
-import moe.kmou424.taildroid.ui.component.SemanticBanner
 import moe.kmou424.taildroid.ui.component.SemanticHero
-import moe.kmou424.taildroid.ui.component.miuix.MiuixDialog
-import moe.kmou424.taildroid.ui.component.miuix.MiuixDialogAction
 import moe.kmou424.taildroid.ui.component.miuix.MiuixOverflowMenu
-import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingsGroup
@@ -32,14 +22,9 @@ import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import moe.kmou424.taildroid.ui.theme.UiMode
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -53,14 +38,6 @@ fun RuntimeMiuix(
         refreshing = state.runtime.busy || state.runtime.refreshing,
         refresh = actions.refresh,
         actions = {
-            if (state.hasUnsavedChanges) {
-                MiuixPageIconButton(
-                    MiuixTaildroidIcons.CheckCircle,
-                    stringResource(R.string.save),
-                    actions.askSave,
-                    enabled = state.canManageDaemon,
-                )
-            }
             MiuixOverflowMenu(
                 buildList {
                     add(
@@ -92,10 +69,7 @@ fun RuntimeMiuix(
                 },
             )
         },
-        overlay = {
-            RuntimeInstallDialog(state, actions)
-            RuntimeChangesDialogMiuix(state, actions)
-        },
+        overlay = { RuntimeInstallDialog(state, actions) },
     ) {
         item {
             val palette = TaildroidDesignTokens.hero(state.heroKind, resolvedColorMode(), UiMode.Miuix)
@@ -125,23 +99,6 @@ fun RuntimeMiuix(
                     }
                 },
             )
-        }
-        if (state.hasUnsavedChanges) {
-            item {
-                val palette = TaildroidDesignTokens.banner(StatusTone.WARNING, resolvedColorMode())
-                SemanticBanner(
-                    palette,
-                    RoundedCornerShape(16.dp),
-                    CircleShape,
-                    actions.askSave,
-                    icon = { Icon(MiuixTaildroidIcons.Info, null, tint = palette.foreground) },
-                    title = {
-                        Text(stringResource(R.string.runtime_unsaved), color = palette.foreground, fontWeight = FontWeight.SemiBold)
-                    },
-                    summary = { Text(state.pendingSummary(), color = palette.summary, style = MiuixTheme.textStyles.footnote1) },
-                    chevron = { Icon(MiuixIcons.ChevronForward, null, tint = palette.summary) },
-                )
-            }
         }
         item {
             SmallTitle(stringResource(R.string.session_standby))
@@ -176,86 +133,13 @@ fun RuntimeMiuix(
                 }
             }
         }
-        item { MiuixSettingsGroup(state.behavior(actions)) }
-        if (state.available || state.hasUnsavedChanges) {
-            item { MiuixSettingsGroup(state.proxies(actions)) }
-        }
         item { MiuixSettingsGroup(state.environment(actions)) }
-    }
-}
-
-@Composable
-private fun RuntimeChangesDialogMiuix(
-    state: RuntimeUiState,
-    actions: RuntimeActions,
-) {
-    val dialog = state.dialog ?: return
-    val listenKey = dialog.listenKey
-    if (listenKey != null) {
-        val field = rememberTextFieldState(state.listenAddress)
-        val error = state.listenError(field.text.toString())
-        MiuixDialog(
-            title = stringResource(runtimeSettingLabel(listenKey)),
-            dismiss = actions.dismissDialog,
-            summary = stringResource(R.string.proxy_disable_hint),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextField(
-                    state = field,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = dialog.placeholder,
-                    useLabelAsPlaceholder = true,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                )
-                if (error != null) {
-                    Text(
-                        stringResource(error),
-                        color = MiuixTheme.colorScheme.error,
-                        style = MiuixTheme.textStyles.footnote1,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiuixDialogAction(stringResource(R.string.cancel), actions.dismissDialog, Modifier.weight(1f))
-                    TextButton(
-                        stringResource(R.string.done),
-                        { actions.stageListen(field.text.toString()) },
-                        Modifier.weight(1f),
-                        enabled = error == null,
-                    )
-                }
-            }
-        }
-    } else if (state.hasUnsavedChanges) {
-        val leaving = dialog == RuntimeDialog.Unsaved
-        MiuixDialog(
-            title = stringResource(if (leaving) R.string.runtime_unsaved else state.saveLabel),
-            dismiss = actions.dismissDialog,
-            summary = state.pendingSummary(),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    stringResource(state.saveLabel),
-                    actions.confirmSave,
-                    Modifier.fillMaxWidth(),
-                    enabled = state.canManageDaemon,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-                if (leaving) {
-                    MiuixDialogAction(stringResource(R.string.runtime_discard), actions.discardAndBack, Modifier.fillMaxWidth())
-                }
-                MiuixDialogAction(
-                    stringResource(if (leaving) R.string.runtime_keep_editing else R.string.cancel),
-                    actions.dismissDialog,
-                    Modifier.fillMaxWidth(),
-                )
-            }
-        }
     }
 }
 
 private fun CapabilityRow.miuixIcon() =
     when (title) {
-        R.string.kernel_tun -> MiuixTaildroidIcons.Chip
+        R.string.capability_tun -> MiuixTaildroidIcons.Chip
         R.string.doctor_wireguard -> MiuixTaildroidIcons.Shield
         R.string.split_tunnel_uid -> MiuixTaildroidIcons.MeshNodes
         R.string.capability_hot_reload -> MiuixTaildroidIcons.Bolt

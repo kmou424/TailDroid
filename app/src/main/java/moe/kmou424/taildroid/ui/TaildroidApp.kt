@@ -30,6 +30,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
 import moe.kmou424.taildroid.TaildroidViewModel
+import moe.kmou424.taildroid.core.ConfigKey
 import moe.kmou424.taildroid.core.LogSource
 import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.core.TailscaleOptions
@@ -44,6 +45,9 @@ import moe.kmou424.taildroid.ui.screen.accounts.AccountsUiState
 import moe.kmou424.taildroid.ui.screen.appearance.AppearanceActions
 import moe.kmou424.taildroid.ui.screen.appearance.AppearanceScreen
 import moe.kmou424.taildroid.ui.screen.appearance.AppearanceUiState
+import moe.kmou424.taildroid.ui.screen.coresettings.CoreSettingsActions
+import moe.kmou424.taildroid.ui.screen.coresettings.CoreSettingsScreen
+import moe.kmou424.taildroid.ui.screen.coresettings.CoreSettingsUiState
 import moe.kmou424.taildroid.ui.screen.exitnode.ExitNodeActions
 import moe.kmou424.taildroid.ui.screen.exitnode.ExitNodeScreen
 import moe.kmou424.taildroid.ui.screen.exitnode.ExitNodeUiState
@@ -179,7 +183,7 @@ internal fun TaildroidApp(
                     TaildropActions(
                         receive = model::receiveOnce,
                         setAutoReceive = model::setTaildropAutoReceive,
-                        setFolder = { model.setConfig(moe.kmou424.taildroid.core.ConfigKey.TAILDROP_DIR, it) },
+                        setFolder = { model.setConfig(ConfigKey.TAILDROP_DIR, it) },
                         pick = { pick(null) },
                         open = model::open,
                         select = { peer ->
@@ -201,7 +205,7 @@ internal fun TaildroidApp(
             }
         }
     }
-    val destination: @Composable (Route, () -> Unit, (Route) -> Unit) -> Unit = { route, back, push ->
+    val destination: @Composable (Route, Boolean, () -> Unit, (Route) -> Unit) -> Unit = { route, active, back, push ->
         when (route.kind) {
             Route.Kind.Home -> Unit
             Route.Kind.Detail -> {
@@ -216,7 +220,8 @@ internal fun TaildroidApp(
                     ) { pick(it) },
                 )
             }
-            Route.Kind.Settings -> SettingsDestination(SettingsPage.valueOf(route.value), back, push, appearance, state, model, setLanguage)
+            Route.Kind.Settings ->
+                SettingsDestination(SettingsPage.valueOf(route.value), active, back, push, appearance, state, model, setLanguage)
             Route.Kind.License -> {
                 val notice = Notice.valueOf(route.value)
                 var content by androidx.compose.runtime.remember(notice) { mutableStateOf<String?>(null) }
@@ -257,6 +262,7 @@ internal fun TaildroidApp(
 @Composable
 private fun SettingsDestination(
     page: SettingsPage,
+    active: Boolean,
     back: () -> Unit,
     push: (Route) -> Unit,
     appearance: AppThemeSettings,
@@ -267,9 +273,15 @@ private fun SettingsDestination(
     val context = LocalContext.current
     val socket = state.module?.socketReady == true
     val module = state.module != null
-    LaunchedEffect(page, socket, module) {
+    LaunchedEffect(page, active, socket, module) {
+        if (!active) return@LaunchedEffect
         when (page) {
-            SettingsPage.Accounts -> if (socket) model.accounts()
+            SettingsPage.Accounts ->
+                if (socket) {
+                    if (state.preferences == null) model.fetchPreferences()
+                    model.accounts()
+                }
+            SettingsPage.CoreSettings -> if (socket && state.preferences == null) model.fetchPreferences()
             SettingsPage.ExitNode, SettingsPage.Subnets, SettingsPage.NetworkAccess -> if (socket) model.fetchPreferences()
             SettingsPage.SplitTunnel -> model.loadInstalledApps()
             SettingsPage.Netcheck -> if (socket) model.netcheck()
@@ -293,13 +305,23 @@ private fun SettingsDestination(
         SettingsPage.Accounts ->
             AccountsScreen(
                 AccountsUiState(
-                    state.accounts,
-                    socket,
-                    state.busy,
+                    accounts = state.accounts,
+                    available = socket,
+                    busy = state.busy,
+                    controlUrl = state.preferences?.controlUrl,
                 ),
-                AccountsActions(back, model::accounts, model::changeAccount, {
-                    model.addAccount()
-                }, model::logout),
+                AccountsActions(back, model::accounts, model::changeAccount, model::addAccount, model::logout),
+            )
+        SettingsPage.CoreSettings ->
+            CoreSettingsScreen(
+                CoreSettingsUiState(state),
+                CoreSettingsActions(
+                    back = back,
+                    setAutoStart = { model.setConfig(ConfigKey.AUTO_START, it.toString()) },
+                    options = model::setOptions,
+                    applyChanges = model::applyCoreSettings,
+                ),
+                active = active,
             )
         SettingsPage.ExitNode ->
             ExitNodeScreen(
@@ -326,19 +348,15 @@ private fun SettingsDestination(
                 RuntimeActions(
                     back = back,
                     restart = model::restartDaemon,
-                    config = model::setConfig,
                     check = model::doctor,
                     refresh = model::refresh,
                     install = model::installModule,
-                    applyChanges = { changes, restart, onSuccess ->
-                        model.applyRuntimeChanges(changes, restart, onSuccess = onSuccess)
-                    },
                 ),
             )
         SettingsPage.NetworkAccess ->
             NetworkAccessScreen(
                 NetworkAccessUiState(state),
-                NetworkAccessActions(back, model::setOptions, model::addAccount),
+                NetworkAccessActions(back, model::setOptions),
             )
         SettingsPage.Logs ->
             LogsScreen(
