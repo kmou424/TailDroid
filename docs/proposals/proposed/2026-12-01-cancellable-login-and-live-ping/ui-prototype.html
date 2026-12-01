@@ -1,0 +1,1430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TailDroid — Cancellable Login &amp; Live Ping Chart Prototype</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Roboto", "Noto Sans CJK SC", sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", "Roboto Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: var(--font-sans);
+    background: #0d111a;
+    color: #e6ebf5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 16px 48px;
+    gap: 16px;
+  }
+
+  .toolbar {
+    width: 100%;
+    max-width: 1240px;
+    background: rgba(22, 27, 38, 0.94);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px;
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .toolbar h1 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; margin-right: auto; }
+  .toolbar h1 span { color: #8ab4f8; font-weight: 500; font-size: 12px; margin-left: 8px; }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #94a3b8; }
+  .seg {
+    display: inline-flex; flex-wrap: wrap;
+    background: rgba(255,255,255,0.05);
+    padding: 3px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+  .seg button {
+    border: none; background: transparent; color: #94a3b8;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 7px; cursor: pointer;
+    transition: all .15s ease;
+  }
+  .seg button.active { background: #2c71e8; color: #fff; }
+
+  .presets {
+    width: 100%;
+    max-width: 1240px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .presets span { font-size: 12px; color: #94a3b8; margin-right: 4px; }
+  .preset-btn {
+    border: 1px solid rgba(138,180,248,0.28);
+    background: rgba(44,113,232,0.14);
+    color: #dbeafe;
+    font: inherit; font-size: 12px; font-weight: 600;
+    padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    transition: background .15s ease;
+  }
+  .preset-btn:hover { background: rgba(44,113,232,0.28); }
+  .preset-btn.green { border-color: rgba(74,222,128,0.4); background: rgba(22,163,74,0.18); color: #bbf7d0; }
+  .preset-btn.amber { border-color: rgba(251,191,36,0.4); background: rgba(217,119,6,0.18); color: #fde68a; }
+
+  .workspace {
+    width: 100%;
+    max-width: 1240px;
+    display: grid;
+    grid-template-columns: 396px 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 920px) {
+    .workspace { grid-template-columns: 1fr; justify-items: center; }
+  }
+
+  /* Theme tokens */
+  .phone[data-mode="miuix"][data-theme="light"] {
+    --bg: #f4f5f7; --card: #ffffff; --surface-alt: #eef0f4; --popup: #ffffff;
+    --fg: #111827; --muted: #64748b; --subtle: #7c8798; --divider: rgba(15,23,42,0.08);
+    --accent: #3482ff; --accent-fg: #ffffff; --accent-soft: rgba(52,130,255,0.12);
+    --icon-btn: rgba(15,23,42,0.06);
+    --hero-run: linear-gradient(135deg, #1b7f4c 0%, #15623b 100%);
+    --hero-auth: linear-gradient(135deg, #c25e00 0%, #9a4700 100%);
+    --hero-off: linear-gradient(135deg, #334155 0%, #1e293b 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.86); --hero-badge: rgba(255,255,255,0.18);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2; --pos-stroke: #16a34a;
+    --info-fg: #174ea6; --info-bg: #dce8ff; --info-stroke: #2563eb;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6; --warn-border: rgba(180,83,9,0.24); --warn-stroke: #d97706;
+    --err-fg: #93000a; --err-bg: #ffdad6; --err-stroke: #dc2626;
+    --neu-fg: #334155; --neu-bg: #eceff4;
+    --grid-stroke: rgba(15,23,42,0.10);
+    --shadow-popup: 0 14px 36px rgba(15,23,42,0.18), 0 2px 8px rgba(15,23,42,0.08);
+  }
+  .phone[data-mode="miuix"][data-theme="dark"] {
+    --bg: #111318; --card: #1c1f26; --surface-alt: #252932; --popup: #232731;
+    --fg: #f1f5f9; --muted: #94a3b8; --subtle: #7f8ea3; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --accent-soft: rgba(76,147,255,0.16);
+    --icon-btn: rgba(255,255,255,0.08);
+    --hero-run: linear-gradient(135deg, #144d31 0%, #0f3824 100%);
+    --hero-auth: linear-gradient(135deg, #7c3a00 0%, #582800 100%);
+    --hero-off: linear-gradient(135deg, #273142 0%, #1a212e 100%);
+    --hero-fg: #f8fafc; --hero-sub: rgba(248,250,252,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524; --pos-stroke: #4ade80;
+    --info-fg: #a8c7fa; --info-bg: #172c4d; --info-stroke: #60a5fa;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3); --warn-stroke: #fbbf24;
+    --err-fg: #ffb4ab; --err-bg: #42171b; --err-stroke: #f87171;
+    --neu-fg: #dce1ea; --neu-bg: #272b33;
+    --grid-stroke: rgba(255,255,255,0.10);
+    --shadow-popup: 0 16px 40px rgba(0,0,0,0.55);
+  }
+  .phone[data-mode="miuix"][data-theme="amoled"] {
+    --bg: #000000; --card: #15171c; --surface-alt: #1f2229; --popup: #1e2128;
+    --fg: #f8fafc; --muted: #94a3b8; --subtle: #7c899c; --divider: rgba(255,255,255,0.08);
+    --accent: #4c93ff; --accent-fg: #071426; --accent-soft: rgba(76,147,255,0.16);
+    --icon-btn: rgba(255,255,255,0.09);
+    --hero-run: linear-gradient(135deg, #12442b 0%, #0b2d1c 100%);
+    --hero-auth: linear-gradient(135deg, #703300 0%, #4d2200 100%);
+    --hero-off: linear-gradient(135deg, #212936 0%, #141922 100%);
+    --hero-fg: #f8fafc; --hero-sub: rgba(248,250,252,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 12px; --gap: 12px; --radius: 18px; --hero-radius: 20px; --row-gap: 0px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524; --pos-stroke: #4ade80;
+    --info-fg: #a8c7fa; --info-bg: #172c4d; --info-stroke: #60a5fa;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3); --warn-stroke: #fbbf24;
+    --err-fg: #ffb4ab; --err-bg: #42171b; --err-stroke: #f87171;
+    --neu-fg: #dce1ea; --neu-bg: #23262c;
+    --grid-stroke: rgba(255,255,255,0.10);
+    --shadow-popup: 0 16px 40px rgba(0,0,0,0.75);
+  }
+  .phone[data-mode="material"][data-theme="light"] {
+    --bg: #f8f9ff; --card: #edf1fa; --surface-alt: #e3e8f5; --popup: #f3f5fc;
+    --fg: #191c22; --muted: #565e71; --subtle: #697287; --divider: transparent;
+    --accent: #3859a8; --accent-fg: #ffffff; --accent-soft: #d9e2ff;
+    --icon-btn: #dce2f9;
+    --hero-run: linear-gradient(135deg, #2d4d99 0%, #233b7a 100%);
+    --hero-auth: linear-gradient(135deg, #9a4a00 0%, #7a3800 100%);
+    --hero-off: linear-gradient(135deg, #475569 0%, #334155 100%);
+    --hero-fg: #ffffff; --hero-sub: rgba(255,255,255,0.86); --hero-badge: rgba(255,255,255,0.18);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #0e4f28; --pos-bg: #d8f5e2; --pos-stroke: #15803d;
+    --info-fg: #174ea6; --info-bg: #dce8ff; --info-stroke: #2563eb;
+    --warn-fg: #7d3400; --warn-bg: #ffeed6; --warn-border: rgba(180,83,9,0.22); --warn-stroke: #d97706;
+    --err-fg: #93000a; --err-bg: #ffdad6; --err-stroke: #dc2626;
+    --neu-fg: #334155; --neu-bg: #dfe5f2;
+    --grid-stroke: rgba(25,28,34,0.10);
+    --shadow-popup: 0 10px 28px rgba(25,28,34,0.16);
+  }
+  .phone[data-mode="material"][data-theme="dark"] {
+    --bg: #111319; --card: #1d2028; --surface-alt: #272b36; --popup: #262a35;
+    --fg: #e2e5ef; --muted: #a1a9bd; --subtle: #8992a8; --divider: transparent;
+    --accent: #b0c6ff; --accent-fg: #0b2966; --accent-soft: rgba(176,198,255,0.16);
+    --icon-btn: rgba(176,198,255,0.14);
+    --hero-run: linear-gradient(135deg, #233b75 0%, #192b57 100%);
+    --hero-auth: linear-gradient(135deg, #743900 0%, #522600 100%);
+    --hero-off: linear-gradient(135deg, #2a3140 0%, #1d222e 100%);
+    --hero-fg: #edf2ff; --hero-sub: rgba(237,242,255,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524; --pos-stroke: #4ade80;
+    --info-fg: #a8c7fa; --info-bg: #172c4d; --info-stroke: #60a5fa;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3); --warn-stroke: #fbbf24;
+    --err-fg: #ffb4ab; --err-bg: #42171b; --err-stroke: #f87171;
+    --neu-fg: #dce1ea; --neu-bg: #2a2f3b;
+    --grid-stroke: rgba(255,255,255,0.10);
+    --shadow-popup: 0 12px 32px rgba(0,0,0,0.55);
+  }
+  .phone[data-mode="material"][data-theme="amoled"] {
+    --bg: #000000; --card: #14171e; --surface-alt: #1f232d; --popup: #1e222c;
+    --fg: #eceff7; --muted: #a1a9bd; --subtle: #8992a8; --divider: transparent;
+    --accent: #b0c6ff; --accent-fg: #0b2966; --accent-soft: rgba(176,198,255,0.16);
+    --icon-btn: rgba(176,198,255,0.14);
+    --hero-run: linear-gradient(135deg, #1d3266 0%, #14224a 100%);
+    --hero-auth: linear-gradient(135deg, #693200 0%, #482100 100%);
+    --hero-off: linear-gradient(135deg, #212734 0%, #151922 100%);
+    --hero-fg: #edf2ff; --hero-sub: rgba(237,242,255,0.82); --hero-badge: rgba(255,255,255,0.14);
+    --gutter: 16px; --gap: 14px; --radius: 20px; --hero-radius: 28px; --row-gap: 2px;
+    --pos-fg: #a6f4c5; --pos-bg: #143524; --pos-stroke: #4ade80;
+    --info-fg: #a8c7fa; --info-bg: #172c4d; --info-stroke: #60a5fa;
+    --warn-fg: #ffd699; --warn-bg: #3a2510; --warn-border: rgba(245,158,11,0.3); --warn-stroke: #fbbf24;
+    --err-fg: #ffb4ab; --err-bg: #42171b; --err-stroke: #f87171;
+    --neu-fg: #dce1ea; --neu-bg: #242833;
+    --grid-stroke: rgba(255,255,255,0.10);
+    --shadow-popup: 0 12px 32px rgba(0,0,0,0.75);
+  }
+
+  .phone {
+    width: 396px;
+    height: 820px;
+    border-radius: 44px;
+    background: var(--bg);
+    color: var(--fg);
+    border: 9px solid #1e2430;
+    box-shadow: 0 28px 64px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    user-select: none;
+  }
+  .statusbar {
+    height: 36px; padding: 10px 24px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; flex-shrink: 0;
+  }
+  .topbar {
+    height: 54px; padding: 0 var(--gutter);
+    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .icon-btn {
+    width: 40px; height: 40px; border-radius: 999px; border: none;
+    background: transparent; color: var(--fg);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: background .15s ease; flex-shrink: 0;
+  }
+  .phone[data-mode="miuix"] .icon-btn { background: var(--icon-btn); }
+  .topbar-title { font-size: 18px; font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-title.large { font-size: 24px; padding-left: 4px; }
+
+  .screen {
+    flex: 1; overflow-y: auto; padding: 4px var(--gutter) 28px;
+    display: flex; flex-direction: column; gap: var(--gap); scrollbar-width: none;
+  }
+  .screen > * { flex-shrink: 0; }
+  .screen::-webkit-scrollbar { display: none; }
+
+  /* Hero */
+  .hero {
+    color: var(--hero-fg);
+    border-radius: var(--hero-radius);
+    padding: 18px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .hero.run { background: var(--hero-run); }
+  .hero.auth { background: var(--hero-auth); }
+  .hero.off { background: var(--hero-off); }
+  .hero-head { display: flex; gap: 12px; align-items: flex-start; }
+  .hero-medallion {
+    width: 44px; height: 44px; border-radius: 50%;
+    background: var(--hero-badge);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .hero-medallion { border-radius: 14px; }
+  .hero-body { flex: 1; min-width: 0; }
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .hero-title { font-size: 19px; font-weight: 700; }
+  .hero-sub { font-size: 12.5px; color: var(--hero-sub); margin-top: 3px; line-height: 1.4; }
+  .hero-actions { display: flex; gap: 8px; align-items: center; }
+  .hero-cta {
+    flex: 1; min-height: 46px; border: none; border-radius: 15px;
+    background: rgba(255,255,255,0.94); color: #111827;
+    font: inherit; font-size: 14px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+  }
+  .phone[data-mode="material"] .hero-cta { border-radius: 999px; }
+  .hero-icon-cta {
+    width: 46px; height: 46px; border: none; border-radius: 15px;
+    background: var(--hero-badge); color: var(--hero-fg);
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+  }
+  .phone[data-mode="material"] .hero-icon-cta { border-radius: 999px; }
+  .hero-icon-cta.danger { background: rgba(255, 110, 110, 0.28); color: #fff; }
+  .hero-icon-cta:hover { filter: brightness(1.12); }
+
+  /* Tags & pills */
+  .status-tag {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  }
+  .status-tag.pos { background: var(--pos-bg); color: var(--pos-fg); }
+  .status-tag.info { background: var(--info-bg); color: var(--info-fg); }
+  .status-tag.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .status-tag.err { background: var(--err-bg); color: var(--err-fg); }
+  .status-tag.neu { background: var(--neu-bg); color: var(--neu-fg); }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  /* Groups */
+  .section-title { font-size: 12px; font-weight: 700; color: var(--muted); padding: 2px 4px 6px; }
+  .phone[data-mode="material"] .section-title { color: var(--accent); }
+  .group { display: flex; flex-direction: column; gap: var(--row-gap); }
+  .phone[data-mode="miuix"] .group { background: var(--card); border-radius: var(--radius); overflow: hidden; }
+  .row-wrap { position: relative; }
+  .row {
+    width: 100%; border: none; background: var(--card); color: var(--fg);
+    font: inherit; padding: 13px 16px; min-height: 54px;
+    display: flex; align-items: center; justify-content: space-between; gap: 11px;
+    text-align: left; cursor: pointer; transition: background .12s ease;
+  }
+  .row.static { cursor: default; }
+  .row:hover:not(.static) { background: var(--surface-alt); }
+  .phone[data-mode="miuix"] .row-wrap + .row-wrap::before {
+    content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--divider);
+  }
+  .phone[data-mode="material"] .row { border-radius: 4px; }
+  .phone[data-mode="material"] .row-wrap:first-child > .row { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  .phone[data-mode="material"] .row-wrap:last-child > .row { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+
+  .lead-icon {
+    width: 38px; height: 38px; border-radius: 50%;
+    background: var(--surface-alt); color: var(--fg);
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; position: relative;
+  }
+  .phone[data-mode="material"] .lead-icon { border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+  .lead-icon.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .online-dot {
+    position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid var(--card); background: #22a45d;
+  }
+  .online-dot.off { background: var(--subtle); }
+  .row-text { flex: 1; min-width: 0; }
+  .row-title { font-size: 14.5px; font-weight: 600; line-height: 1.3; display: flex; align-items: center; gap: 6px; }
+  .row-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  .peer-trail { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .peer-metrics { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+  .lat-val { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 11.5px; font-weight: 700; }
+  .lat-val.fast { color: var(--pos-stroke); }
+  .lat-val.mid { color: var(--info-stroke); }
+  .lat-val.slow { color: var(--warn-stroke); }
+  .lat-val.probing { color: var(--muted); font-weight: 500; }
+
+  .row-cancel-btn {
+    width: 36px; height: 36px; border-radius: 999px; border: none;
+    background: var(--err-bg); color: var(--err-fg);
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+  }
+  .row-cancel-btn:hover { filter: brightness(0.95); }
+
+  /* Search & filter */
+  .search-pill {
+    height: 44px; border-radius: 999px; background: var(--card); padding: 0 14px;
+    display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13.5px;
+  }
+  .filter-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .filter-pill {
+    border: none; background: var(--card); color: var(--muted); font: inherit; font-size: 12px; font-weight: 600;
+    padding: 8px 4px; border-radius: 12px; cursor: pointer;
+  }
+  .filter-pill.active { background: var(--accent-soft); color: var(--accent); }
+
+  /* Bottom Sheet & Modal */
+  .modal-scrim {
+    position: absolute; inset: 0; background: rgba(0,0,0,0.52);
+    display: flex; align-items: flex-end; justify-content: center; z-index: 60;
+  }
+  .modal-scrim.center { align-items: center; padding: 20px; }
+  .sheet {
+    width: 100%; max-height: 90%; overflow-y: auto;
+    background: var(--popup); color: var(--fg);
+    border-radius: 26px 26px 0 0; padding: 14px 18px 22px;
+    box-shadow: var(--shadow-popup);
+    display: flex; flex-direction: column; gap: 12px; scrollbar-width: none;
+  }
+  .sheet::-webkit-scrollbar { display: none; }
+  .handle { width: 38px; height: 4px; border-radius: 999px; background: var(--divider); align-self: center; margin-bottom: 2px; background: rgba(148,163,184,0.35); }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .sheet-title { font-size: 17px; font-weight: 700; }
+  .sheet-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .chart-card {
+    background: var(--card); border-radius: 18px; padding: 12px 12px 10px;
+    border: 1px solid var(--divider);
+  }
+  .legend {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; color: var(--muted); margin-bottom: 8px;
+  }
+  .legend-items { display: flex; align-items: center; gap: 10px; }
+  .leg-item { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+  .leg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--pos-stroke); }
+  .leg-dia { width: 7px; height: 7px; background: var(--info-stroke); transform: rotate(45deg); border-radius: 1px; }
+  .leg-x { color: var(--err-stroke); font-weight: 900; font-size: 12px; line-height: 1; }
+
+  .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat-box {
+    background: var(--card); border-radius: 14px; padding: 9px 10px;
+    border: 1px solid var(--divider);
+  }
+  .stat-k { font-size: 11px; color: var(--muted); }
+  .stat-v { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 700; margin-top: 2px; }
+
+  .verdict {
+    border-radius: 15px; padding: 11px 13px; min-height: 58px;
+    display: flex; align-items: center; gap: 10px;
+    font-size: 12.5px; line-height: 1.45;
+  }
+  .verdict.pos { background: var(--pos-bg); color: var(--pos-fg); }
+  .verdict.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .verdict.info { background: var(--info-bg); color: var(--info-fg); }
+  .verdict.err { background: var(--err-bg); color: var(--err-fg); }
+  .verdict-title { font-weight: 700; font-size: 13px; }
+
+  .log-list {
+    background: var(--card); border-radius: 14px; padding: 9px 12px;
+    height: 114px; overflow-y: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+    font-size: 11.5px; line-height: 18px; display: flex; flex-direction: column; gap: 2px;
+    border: 1px solid var(--divider);
+  }
+  .log-row { display: flex; justify-content: space-between; gap: 8px; min-height: 18px; }
+  .log-row.direct { color: var(--pos-stroke); }
+  .log-row.derp { color: var(--info-stroke); }
+  .log-row.timeout { color: var(--err-stroke); }
+  .log-empty { color: var(--muted); }
+
+  .dialog {
+    width: 100%; background: var(--popup); color: var(--fg);
+    border-radius: 22px; padding: 20px; box-shadow: var(--shadow-popup);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .dialog h3 { font-size: 16px; font-weight: 700; }
+  .dialog p { font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .actions-row { display: flex; gap: 8px; margin-top: 2px; }
+  .btn {
+    flex: 1; border: none; border-radius: 14px; padding: 11px 14px;
+    font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer;
+    background: var(--surface-alt); color: var(--fg);
+  }
+  .phone[data-mode="material"] .btn { border-radius: 999px; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); }
+  .btn.danger { background: var(--err-bg); color: var(--err-fg); }
+
+  .toast {
+    position: absolute; left: 20px; right: 20px; bottom: 20px;
+    background: rgba(15,23,42,0.92); color: #f8fafc; padding: 10px 14px;
+    border-radius: 12px; font-size: 12.5px; text-align: center; z-index: 80;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+
+  /* Side inspector */
+  .side { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+  .panel {
+    background: rgba(22, 27, 38, 0.92);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 16px; padding: 16px 18px;
+  }
+  .panel h2 {
+    font-size: 13.5px; font-weight: 700; color: #f1f5f9;
+    margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .panel h2 span {
+    font-size: 11px; font-weight: 600; color: #93c5fd;
+    background: rgba(59,130,246,0.16); padding: 2px 8px; border-radius: 999px;
+  }
+  .panel li { font-size: 12.5px; color: #cbd5e1; line-height: 1.55; }
+  .panel ul { padding-left: 16px; display: flex; flex-direction: column; gap: 6px; }
+  .code-box {
+    background: #0b0f17; border: 1px solid rgba(255,255,255,0.08); border-radius: 11px;
+    padding: 11px 13px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6;
+    color: #cbd5e1; white-space: pre-wrap; word-break: break-all;
+  }
+  .k { color: #93c5fd; } .v { color: #fde68a; } .ok { color: #86efac; } .warn-txt { color: #fdba74; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <h1>TailDroid — 可取消登录与实时 Ping 折线图原型 <span>UI/UX Pro Max 打磨版</span></h1>
+  <div class="ctrl-group">
+    <span>页面</span>
+    <div class="seg" id="pageSeg">
+      <button class="active" data-page="overview">概览</button>
+      <button data-page="accounts">账号</button>
+      <button data-page="peers">节点列表</button>
+      <button data-page="peerdetail">节点详情 &amp; Ping</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>风格</span>
+    <div class="seg" id="modeSeg">
+      <button class="active" data-mode="miuix">Miuix</button>
+      <button data-mode="material">Material 3</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>配色</span>
+    <div class="seg" id="themeSeg">
+      <button class="active" data-theme="light">浅色</button>
+      <button data-theme="dark">深色</button>
+      <button data-theme="amoled">AMOLED</button>
+    </div>
+  </div>
+  <div class="ctrl-group">
+    <span>语言</span>
+    <div class="seg" id="langSeg">
+      <button class="active" data-lang="zh">中文</button>
+      <button data-lang="en">EN</button>
+    </div>
+  </div>
+</div>
+
+<div class="presets">
+  <span>场景演示：</span>
+  <button class="preset-btn amber" id="prePendingAdd">1. 已有账号点「+」→ 待登录（首页 &amp; 账号页实时同步 ×）</button>
+  <button class="preset-btn" id="prePendingFresh">2. 首次无历史账号待登录（取消走 PUT /profiles/）</button>
+  <button class="preset-btn green" id="prePingDirect">3. 实时 Ping：DERP → 直连切换折线图</button>
+  <button class="preset-btn amber" id="prePingDerp">4. 实时 Ping：全程 DERP 中继（含超时丢包）</button>
+</div>
+
+<div class="workspace">
+  <div class="phone" id="phone" data-mode="miuix" data-theme="light">
+    <div class="statusbar">
+      <span>15:08</span>
+      <span>5G  Wi-Fi  96%</span>
+    </div>
+    <div class="topbar" id="topbar"></div>
+    <div class="screen" id="screen"></div>
+    <div id="overlay"></div>
+    <div id="toastHost"></div>
+  </div>
+
+  <div class="side">
+    <div class="panel">
+      <h2>设计与底层逻辑核验摘要 <span>仅审阅用，不进 App</span></h2>
+      <ul>
+        <li><strong>双向同步的待登录取消（概览 + 账号页）：</strong>概览卡片右侧和账号页顶部「等待登录」行右侧均有 <code>×</code> 按钮，点击均弹二次确认销毁本次 OAuth 请求；存在原账号时自动 <code>tailscale switch</code> 切回并丢弃临时空 profile，无历史账号时走 <code>debug localapi PUT /localapi/v0/profiles/</code>（绝不误用无密钥下无效的 <code>logout</code>）。</li>
+        <li><strong>实时流式 Ping 折线弹窗：</strong>底层执行 <code>tailscale ping --until-direct=false -c 20 --timeout=3s</code>，点位同时使用<strong>颜色 + 形状双编码</strong>（<code>●</code> 绿色实心圆=直连，<code>◆</code> 蓝/橙菱形=DERP，<code>×</code> 红色=超时），可随时点「停止」按进程组回收零泄露，停下后展示明确的「已建立直连 / 未建立直连（DERP 中继）」最终结论。</li>
+        <li><strong>温和的节点列表延迟缓存：</strong>仅在「节点」页前台可见时，对 <code>Online &amp;&amp; Active</code> 节点按最多 2 路并发、60 秒 TTL 温和探测（<code>Idle</code> 节点不主动惊群唤醒），并和 Ping 弹窗实时共享缓存——在弹窗里 Ping 完，回到列表立刻刷新为最新毫秒数！</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <h2>实时状态机与底层命令追踪 <span>Live State &amp; Cache Inspector</span></h2>
+      <div class="code-box" id="inspector"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const I18N = {
+  zh: {
+    overview: "概览",
+    accounts: "账号",
+    peers: "节点",
+    peerDetail: "节点详情",
+    connected: "已连接",
+    needsLogin: "需要登录",
+    connectedHint: "已连接到你的 Tailnet",
+    signInHint: "等待完成浏览器授权",
+    disconnect: "断开",
+    openAuth: "打开登录页面",
+    signIn: "登录",
+    tailscaleIp: "Tailscale 地址",
+    onlinePeers: "在线节点",
+    exitNode: "出口节点",
+    none: "无",
+    active: "当前账号",
+    pendingLogin: "等待登录",
+    pendingTag: "待完成",
+    pendingTap: "点击打开登录页面",
+    secControlServer: "控制服务器",
+    controlServer: "自定义控制服务器",
+    controlDefault: "默认 (Tailscale)",
+    cancelLoginTitle: "取消本次登录？",
+    cancelRestoreBody: (acc) => `将销毁本次待登录请求，并切回原账号 ${acc}。`,
+    cancelEmptyBody: "将销毁本次待登录请求并清除当前登录链接。",
+    cancelRestoreCta: "销毁并切回",
+    cancelEmptyCta: "取消登录",
+    keepWaiting: "继续等待",
+    searchPeers: "搜索主机名、IP 或系统…",
+    all: "全部",
+    online: "在线",
+    exitNodes: "出口节点",
+    subnets: "子网",
+    direct: "直连",
+    idle: "空闲",
+    offline: "离线",
+    probing: "探测中",
+    identity: "身份",
+    reachability: "链路与可达性",
+    quickActions: "快捷操作",
+    pingPeer: "Ping 节点",
+    pingSub: (ms, path) => ms != null ? `最近：${ms} ms（${path}）` : "实时测量直连与中继延迟",
+    useExitNode: "设为出口节点",
+    sendTaildrop: "通过 Taildrop 发送",
+    // Ping Modal
+    pingTitle: "实时 Ping 诊断",
+    statusProbing: (n, total) => `探测中 ${n}/${total}`,
+    statusStopped: (n) => `已停止（${n} 次）`,
+    statusDone: (n) => `已完成（${n} 次）`,
+    legDirect: "直连",
+    legDerp: "DERP 中继",
+    legTimeout: "超时",
+    statLatest: "当前",
+    statAvg: "平均",
+    statMinMax: "最小 / 最大",
+    verdictRunningDirect: (ep) => `当前经由直连 ${ep}`,
+    verdictRunningDerp: (r) => `当前经由 DERP(${r})，尝试建立直连中…`,
+    verdictFinalDirect: "已建立直连",
+    verdictFinalDirectSub: (ep, switchSeq, region) => switchSeq ? `第 ${switchSeq} 包从 DERP(${region}) 切换为直连 ${ep}` : `全程直连 ${ep}`,
+    verdictFinalDerp: "未建立直连",
+    verdictFinalDerpSub: (r) => `仅通过 DERP(${r}) 中继可达`,
+    verdictFinalTimeout: "节点无响应",
+    verdictFinalTimeoutSub: "所有探测包均超时，请检查目标节点状态",
+    stopBtn: "停止探测",
+    rerunBtn: "重新测试",
+    closeBtn: "关闭",
+    toastRestored: (acc) => `已销毁登录请求并切回 ${acc}`,
+    toastCleared: "已取消本次登录请求",
+    toastOpenedAuth: "已在浏览器打开登录页面",
+    toastSwitched: (acc) => `已切换到账号 ${acc}`,
+  },
+  en: {
+    overview: "Overview",
+    accounts: "Accounts",
+    peers: "Peers",
+    peerDetail: "Peer details",
+    connected: "Connected",
+    needsLogin: "Needs login",
+    connectedHint: "Connected to your tailnet",
+    signInHint: "Waiting for browser sign-in",
+    disconnect: "Disconnect",
+    openAuth: "Open sign-in page",
+    signIn: "Sign in",
+    tailscaleIp: "Tailscale IP",
+    onlinePeers: "Online peers",
+    exitNode: "Exit Node",
+    none: "None",
+    active: "Active",
+    pendingLogin: "Pending sign-in",
+    pendingTag: "Pending",
+    pendingTap: "Tap to open sign-in page",
+    secControlServer: "Control Server",
+    controlServer: "Custom control server",
+    controlDefault: "Default (Tailscale)",
+    cancelLoginTitle: "Cancel sign-in?",
+    cancelRestoreBody: (acc) => `Discard this pending sign-in request and switch back to ${acc}.`,
+    cancelEmptyBody: "Discard this pending sign-in request and clear the sign-in link.",
+    cancelRestoreCta: "Discard & restore",
+    cancelEmptyCta: "Cancel sign-in",
+    keepWaiting: "Keep waiting",
+    searchPeers: "Search hostname, IP, or OS…",
+    all: "All",
+    online: "Online",
+    exitNodes: "Exit nodes",
+    subnets: "Subnets",
+    direct: "Direct",
+    idle: "Idle",
+    offline: "Offline",
+    probing: "Probing",
+    identity: "Identity",
+    reachability: "Path and reachability",
+    quickActions: "Actions",
+    pingPeer: "Ping peer",
+    pingSub: (ms, path) => ms != null ? `Latest: ${ms} ms (${path})` : "Stream live direct and DERP latency",
+    useExitNode: "Use as exit node",
+    sendTaildrop: "Send via Taildrop",
+    // Ping Modal
+    pingTitle: "Live Ping Diagnostics",
+    statusProbing: (n, total) => `Probing ${n}/${total}`,
+    statusStopped: (n) => `Stopped (${n})`,
+    statusDone: (n) => `Completed (${n})`,
+    legDirect: "Direct",
+    legDerp: "DERP relay",
+    legTimeout: "Timeout",
+    statLatest: "Latest",
+    statAvg: "Average",
+    statMinMax: "Min / Max",
+    verdictRunningDirect: (ep) => `Direct via ${ep}`,
+    verdictRunningDerp: (r) => `Via DERP(${r}), attempting direct…`,
+    verdictFinalDirect: "Direct connection established",
+    verdictFinalDirectSub: (ep, switchSeq, region) => switchSeq ? `Switched from DERP(${region}) to ${ep} on #${switchSeq}` : `Direct via ${ep}`,
+    verdictFinalDerp: "Direct connection not established",
+    verdictFinalDerpSub: (r) => `Reachable via DERP(${r}) relay only`,
+    verdictFinalTimeout: "No reply from peer",
+    verdictFinalTimeoutSub: "All ping probes timed out",
+    stopBtn: "Stop",
+    rerunBtn: "Run again",
+    closeBtn: "Close",
+    toastRestored: (acc) => `Sign-in cancelled; restored ${acc}`,
+    toastCleared: "Pending sign-in cancelled",
+    toastOpenedAuth: "Opened sign-in URL in browser",
+    toastSwitched: (acc) => `Switched to ${acc}`,
+  },
+};
+
+const PEERS = [
+  { id: "pve-home", name: "pve-home", dns: "pve-home.tailcdca3.ts.net", ip: "100.120.140.12", os: "linux", device: "server", online: true, active: true, path: "Direct", endpoint: "203.0.113.8:41641", relay: "hkg", ms: 18 },
+  { id: "macbook-pro", name: "macbook-pro", dns: "macbook-pro.tailcdca3.ts.net", ip: "100.120.140.42", os: "macOS", device: "laptop", online: true, active: true, path: "DERP", endpoint: "", relay: "hkg", ms: 74 },
+  { id: "nas-rack", name: "nas-rack", dns: "nas-rack.tailcdca3.ts.net", ip: "100.120.140.55", os: "linux", device: "server", online: true, active: false, path: "Idle", endpoint: "", relay: "hkg", ms: null },
+  { id: "pixel-backup", name: "pixel-backup", dns: "pixel-backup.tailcdca3.ts.net", ip: "100.120.140.88", os: "android", device: "phone", online: false, active: false, path: "Offline", endpoint: "", relay: "", ms: null },
+];
+
+const SCENARIOS = {
+  direct: [
+    { seq: 1, ms: 84, path: "derp", via: "DERP(hkg)" },
+    { seq: 2, ms: 79, path: "derp", via: "DERP(hkg)" },
+    { seq: 3, ms: 82, path: "derp", via: "DERP(hkg)" },
+    { seq: 4, ms: 24, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 5, ms: 19, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 6, ms: 18, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 7, ms: 17, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 8, ms: 20, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 9, ms: 18, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 10, ms: 16, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 11, ms: 19, path: "direct", via: "203.0.113.8:41641" },
+    { seq: 12, ms: 17, path: "direct", via: "203.0.113.8:41641" },
+  ],
+  derp: [
+    { seq: 1, ms: 76, path: "derp", via: "DERP(hkg)" },
+    { seq: 2, ms: 81, path: "derp", via: "DERP(hkg)" },
+    { seq: 3, ms: null, path: "timeout", via: "timeout" },
+    { seq: 4, ms: 74, path: "derp", via: "DERP(hkg)" },
+    { seq: 5, ms: 78, path: "derp", via: "DERP(hkg)" },
+    { seq: 6, ms: 72, path: "derp", via: "DERP(hkg)" },
+    { seq: 7, ms: 85, path: "derp", via: "DERP(hkg)" },
+    { seq: 8, ms: 75, path: "derp", via: "DERP(hkg)" },
+    { seq: 9, ms: 73, path: "derp", via: "DERP(hkg)" },
+    { seq: 10, ms: 77, path: "derp", via: "DERP(hkg)" },
+  ],
+};
+
+const state = {
+  page: "overview",
+  mode: "miuix",
+  theme: "light",
+  lang: "zh",
+  auth: {
+    // mode: "running" | "pendingNew" | "clearedEmpty"
+    status: "pendingNew",
+    authUrl: "https://login.tailscale.com/a/8f3c91a42e0b",
+    previousAccountId: "acc-1",
+    accounts: [
+      { id: "acc-1", name: "kmou424@github", tailnet: "tailcdca3.ts.net", selected: false },
+    ],
+  },
+  selectedPeerId: "macbook-pro",
+  confirmCancelLogin: false,
+  pingModal: null, // { peerId, scenario, running, stopped, samples, total, timer }
+  lastCommand: "tailscale login --timeout=30s (PendingNew; AuthURL received)",
+  toastTimer: null,
+};
+
+function t(k) { return I18N[state.lang][k]; }
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+const ICONS = {
+  back: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+  plus: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  close: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`,
+  copy: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+  lock: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+  check: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>`,
+  power: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>`,
+  user: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 14.5-4 16 0"/></svg>`,
+  bolt: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  chev: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`,
+  search: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>`,
+  server: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>`,
+  laptop: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/></svg>`,
+  phone: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/></svg>`,
+  globe: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/></svg>`,
+  send: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>`,
+};
+
+function showToast(msg) {
+  const host = document.getElementById("toastHost");
+  host.innerHTML = `<div class="toast">${esc(msg)}</div>`;
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => { host.innerHTML = ""; }, 2600);
+}
+
+function stopPingTimer() {
+  if (state.pingModal && state.pingModal.timer) {
+    clearInterval(state.pingModal.timer);
+    state.pingModal.timer = null;
+  }
+}
+
+function startPingModal(peerId, scenarioKey = "direct") {
+  stopPingTimer();
+  const seqs = SCENARIOS[scenarioKey];
+  state.selectedPeerId = peerId;
+  state.pingModal = {
+    peerId,
+    scenario: scenarioKey,
+    running: true,
+    stopped: false,
+    samples: [],
+    total: seqs.length,
+    timer: null,
+  };
+  const peer = PEERS.find((p) => p.id === peerId);
+  state.lastCommand = `tailscale ping --until-direct=false -c 20 --timeout=3s -- ${peer.ip} (pgid isolated)`;
+  navigateTo("peerdetail");
+  const pushNext = () => {
+    if (!state.pingModal || !state.pingModal.running) return;
+    const idx = state.pingModal.samples.length;
+    if (idx >= seqs.length) {
+      stopPingTimer();
+      state.pingModal.running = false;
+      render();
+      return;
+    }
+    const sample = seqs[idx];
+    state.pingModal.samples.push(sample);
+    if (sample.ms != null) {
+      peer.ms = sample.ms;
+      peer.path = sample.path === "direct" ? "Direct" : "DERP";
+      if (sample.path === "direct") peer.endpoint = sample.via;
+    }
+    if (state.pingModal.samples.length >= seqs.length) {
+      stopPingTimer();
+      state.pingModal.running = false;
+    }
+    render();
+  };
+  pushNext();
+  state.pingModal.timer = setInterval(pushNext, 650);
+}
+
+function cancelPingModal(closeAfter = false) {
+  stopPingTimer();
+  if (state.pingModal) {
+    const wasRunning = state.pingModal.running;
+    state.pingModal.running = false;
+    state.pingModal.stopped = true;
+    if (wasRunning) {
+      state.lastCommand = "EOF control pipe -> kill -TERM -$pgid -> wait (0 leaked processes)";
+    }
+    if (closeAfter) state.pingModal = null;
+  }
+  render();
+}
+
+function executeCancelLogin() {
+  const prev = state.auth.accounts.find((a) => a.id === state.auth.previousAccountId);
+  state.confirmCancelLogin = false;
+  if (prev) {
+    state.auth.status = "running";
+    state.auth.authUrl = "";
+    state.auth.accounts.forEach((a) => { a.selected = a.id === prev.id; });
+    state.lastCommand = `tailscale switch -- ${prev.id} (discarded empty profile; verified selected=true)`;
+    showToast(t("toastRestored")(prev.name));
+  } else {
+    state.auth.status = "clearedEmpty";
+    state.auth.authUrl = "";
+    state.lastCommand = "tailscale debug localapi PUT /localapi/v0/profiles/ (201; AuthURL cleared)";
+    showToast(t("toastCleared"));
+  }
+  render();
+}
+
+function renderTopbar() {
+  const topbar = document.getElementById("topbar");
+  if (state.page === "overview") {
+    topbar.innerHTML = `<div class="topbar-title large">${t("overview")}</div>`;
+  } else if (state.page === "peers") {
+    topbar.innerHTML = `<div class="topbar-title large">${t("peers")}</div>`;
+  } else if (state.page === "accounts") {
+    topbar.innerHTML = `
+      <button class="icon-btn" id="btnBack">${ICONS.back}</button>
+      <div class="topbar-title">${t("accounts")}</div>
+      <button class="icon-btn" id="btnAddAcc" title="Add">${ICONS.plus}</button>
+    `;
+    document.getElementById("btnBack").onclick = () => navigateTo("overview");
+    document.getElementById("btnAddAcc").onclick = () => {
+      const cur = state.auth.accounts.find((a) => a.selected);
+      state.auth.previousAccountId = cur ? cur.id : null;
+      state.auth.accounts.forEach((a) => { a.selected = false; });
+      state.auth.status = "pendingNew";
+      state.auth.authUrl = "https://login.tailscale.com/a/7d4e20f819c3";
+      state.lastCommand = "tailscale login --timeout=30s (SwitchToEmptyProfile -> PendingNew)";
+      render();
+    };
+  } else {
+    const peer = PEERS.find((p) => p.id === state.selectedPeerId);
+    topbar.innerHTML = `
+      <button class="icon-btn" id="btnBack">${ICONS.back}</button>
+      <div class="topbar-title">${esc(peer.name)}</div>
+    `;
+    document.getElementById("btnBack").onclick = () => navigateTo("peers");
+  }
+}
+
+function renderOverview() {
+  const pending = state.auth.status === "pendingNew";
+  const running = state.auth.status === "running";
+  const heroCls = running ? "run" : "auth";
+  const tagHtml = running
+    ? `<span class="status-tag pos"><span class="status-dot"></span>${t("direct")}</span>`
+    : `<span class="status-tag warn"><span class="status-dot"></span>${t("needsLogin")}</span>`;
+  return `
+    <div class="hero ${heroCls}">
+      <div class="hero-head">
+        <div class="hero-medallion">${running ? ICONS.check : ICONS.lock}</div>
+        <div class="hero-body">
+          <div class="hero-top">
+            <div class="hero-title">${running ? t("connected") : t("needsLogin")}</div>
+            ${tagHtml}
+          </div>
+          <div class="hero-sub ${running ? "mono" : ""}">
+            ${running ? "xiaomi-m610bb.tailcdca3.ts.net" : t("signInHint")}
+          </div>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <button class="hero-cta" id="btnHeroMain">
+          ${running ? ICONS.power : ICONS.lock}
+          <span>${running ? t("disconnect") : (pending ? t("openAuth") : t("signIn"))}</span>
+        </button>
+        ${pending ? `
+          <button class="hero-icon-cta" id="btnHeroCopy" title="Copy">${ICONS.copy}</button>
+          <button class="hero-icon-cta danger" id="btnHeroCancel" title="${t("cancelLoginTitle")}">${ICONS.close}</button>
+        ` : ""}
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="row-wrap"><div class="row static">
+        <div class="row-text"><div class="row-title">${t("tailscaleIp")}</div><div class="row-sub mono">${running ? "100.120.140.98" : "—"}</div></div>
+      </div></div>
+      <div class="row-wrap"><button class="row" id="rowGoPeers">
+        <div class="row-text"><div class="row-title">${t("onlinePeers")}</div><div class="row-sub mono">3 / 4</div></div>
+        ${ICONS.chev}
+      </button></div>
+      <div class="row-wrap"><button class="row" id="rowGoAccounts">
+        <div class="row-text"><div class="row-title">${t("accounts")}</div><div class="row-sub">${pending ? t("pendingLogin") : (running ? "kmou424@github" : t("none"))}</div></div>
+        ${ICONS.chev}
+      </button></div>
+    </div>
+  `;
+}
+
+function renderAccounts() {
+  const pending = state.auth.status === "pendingNew";
+  const rows = [];
+  if (pending) {
+    rows.push(`
+      <div class="row-wrap">
+        <div class="row" id="rowPendingAuth">
+          <span class="lead-icon warn">${ICONS.lock}</span>
+          <div class="row-text">
+            <div class="row-title">${t("pendingLogin")} <span class="status-tag warn">${t("pendingTag")}</span></div>
+            <div class="row-sub">${t("pendingTap")}</div>
+          </div>
+          <button class="row-cancel-btn" id="btnRowCancelAuth" title="${t("cancelLoginTitle")}">${ICONS.close}</button>
+        </div>
+      </div>
+    `);
+  }
+  state.auth.accounts.forEach((acc) => {
+    rows.push(`
+      <div class="row-wrap">
+        <button class="row ${acc.selected ? "static" : ""}" data-switch-acc="${acc.id}">
+          <span class="lead-icon">${ICONS.user}</span>
+          <div class="row-text">
+            <div class="row-title">${esc(acc.name)}</div>
+            <div class="row-sub">${esc(acc.tailnet)}</div>
+          </div>
+          ${acc.selected
+            ? `<span class="status-tag pos"><span class="status-dot"></span>${t("active")}</span>`
+            : ICONS.chev}
+        </button>
+      </div>
+    `);
+  });
+  return `
+    <div class="group">${rows.join("") || `<div class="row-wrap"><div class="row static"><div class="row-text"><div class="row-title">${t("none")}</div></div></div></div>`}</div>
+
+    <div>
+      <div class="section-title">${t("secControlServer")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <div class="row static">
+            <div class="row-text">
+              <div class="row-title">${t("controlServer")}</div>
+              <div class="row-sub">${t("controlDefault")}</div>
+            </div>
+            ${ICONS.chev}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function latClass(ms) {
+  if (ms < 50) return "fast";
+  if (ms < 120) return "mid";
+  return "slow";
+}
+
+function renderPeers() {
+  const rows = PEERS.map((p) => {
+    const devIcon = p.device === "server" ? ICONS.server : (p.device === "laptop" ? ICONS.laptop : ICONS.phone);
+    let tagCls = "neu", tagLbl = t("offline");
+    if (p.online) {
+      if (p.path === "Direct") { tagCls = "pos"; tagLbl = t("direct"); }
+      else if (p.path === "DERP") { tagCls = "info"; tagLbl = `DERP ${p.relay}`; }
+      else { tagCls = "neu"; tagLbl = t("idle"); }
+    }
+    const latHtml = p.ms != null
+      ? `<span class="lat-val ${latClass(p.ms)}">${p.ms} ms</span>`
+      : "";
+    return `
+      <div class="row-wrap">
+        <button class="row" data-open-peer="${p.id}">
+          <span class="lead-icon">${devIcon}<span class="online-dot ${p.online ? "" : "off"}"></span></span>
+          <div class="row-text">
+            <div class="row-title">${esc(p.name)}</div>
+            <div class="row-sub mono">${esc(p.ip)}</div>
+          </div>
+          <div class="peer-trail">
+            <div class="peer-metrics">
+              <span class="status-tag ${tagCls}">${esc(tagLbl)}</span>
+              ${latHtml}
+            </div>
+            ${ICONS.chev}
+          </div>
+        </button>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div class="search-pill">${ICONS.search}<span>${t("searchPeers")}</span></div>
+    <div class="filter-strip">
+      <button class="filter-pill active">${t("all")}</button>
+      <button class="filter-pill">${t("online")}</button>
+      <button class="filter-pill">${t("exitNodes")}</button>
+      <button class="filter-pill">${t("subnets")}</button>
+    </div>
+    <div class="group">${rows}</div>
+  `;
+}
+
+function renderPeerDetail() {
+  const peer = PEERS.find((p) => p.id === state.selectedPeerId);
+  const pathLbl = peer.path === "Direct" ? t("direct") : (peer.path === "DERP" ? `DERP ${peer.relay}` : t("idle"));
+  const tagCls = peer.path === "Direct" ? "pos" : (peer.path === "DERP" ? "info" : "neu");
+  return `
+    <div>
+      <div class="section-title">${t("identity")}</div>
+      <div class="group">
+        <div class="row-wrap"><div class="row static"><div class="row-text"><div class="row-title mono">${esc(peer.dns)}</div><div class="row-sub">${esc(peer.os)}</div></div></div></div>
+        <div class="row-wrap"><div class="row static"><div class="row-text"><div class="row-title mono">${esc(peer.ip)}</div></div></div></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("reachability")}</div>
+      <div class="group">
+        <div class="row-wrap"><div class="row static">
+          <div class="row-text">
+            <div class="row-title"><span class="status-tag ${tagCls}">${esc(pathLbl)}</span></div>
+            <div class="row-sub mono" style="margin-top:6px;">${esc(peer.endpoint || `DERP(${peer.relay})`)}</div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">${t("quickActions")}</div>
+      <div class="group">
+        <div class="row-wrap">
+          <button class="row" id="btnOpenPing">
+            <span class="lead-icon">${ICONS.bolt}</span>
+            <div class="row-text">
+              <div class="row-title">${t("pingPeer")}</div>
+              <div class="row-sub mono">${esc(t("pingSub")(peer.ms, pathLbl))}</div>
+            </div>
+            ${ICONS.chev}
+          </button>
+        </div>
+        <div class="row-wrap">
+          <div class="row static">
+            <span class="lead-icon">${ICONS.globe}</span>
+            <div class="row-text"><div class="row-title">${t("useExitNode")}</div></div>
+            ${ICONS.chev}
+          </div>
+        </div>
+        <div class="row-wrap">
+          <div class="row static">
+            <span class="lead-icon">${ICONS.send}</span>
+            <div class="row-text"><div class="row-title">${t("sendTaildrop")}</div></div>
+            ${ICONS.chev}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function buildChartSvg(samples, total) {
+  const W = 320, H = 128, padL = 34, padR = 10, padT = 12, padB = 20;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const valid = samples.filter((s) => s.ms != null);
+  const rawMax = valid.length ? Math.max(...valid.map((s) => s.ms)) : 100;
+  const maxY = Math.max(40, Math.ceil(rawMax / 20) * 20);
+  const maxX = Math.max(total - 1, 1);
+
+  const xOf = (idx) => padL + (idx / maxX) * plotW;
+  const yOf = (ms) => padT + plotH - (ms / maxY) * plotH;
+
+  let grid = "";
+  [0, Math.round(maxY / 2), maxY].forEach((val) => {
+    const y = yOf(val).toFixed(1);
+    grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--grid-stroke)" stroke-dasharray="3 3"/>`;
+    grid += `<text x="${padL - 5}" y="${Number(y) + 3.5}" text-anchor="end" fill="var(--muted)" font-size="9.5" font-family="var(--font-mono)">${val}</text>`;
+  });
+
+  // Build continuous polyline segments broken at timeouts
+  let segments = [];
+  let cur = [];
+  samples.forEach((s, i) => {
+    if (s.ms != null) {
+      cur.push({ x: xOf(i), y: yOf(s.ms), s });
+    } else {
+      if (cur.length) segments.push(cur);
+      cur = [];
+    }
+  });
+  if (cur.length) segments.push(cur);
+
+  let paths = "";
+  segments.forEach((seg) => {
+    const pts = seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const stroke = seg[seg.length - 1].s.path === "direct" ? "var(--pos-stroke)" : "var(--info-stroke)";
+    if (seg.length > 1) {
+      const first = seg[0], last = seg[seg.length - 1];
+      const baseY = (padT + plotH).toFixed(1);
+      paths += `<polygon points="${first.x.toFixed(1)},${baseY} ${pts} ${last.x.toFixed(1)},${baseY}" fill="${stroke}" opacity="0.14"/>`;
+      paths += `<polyline points="${pts}" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+  });
+
+  // Markers with shape + color encoding
+  let markers = "";
+  samples.forEach((s, i) => {
+    const x = xOf(i).toFixed(1);
+    if (s.path === "timeout") {
+      const y = (padT + plotH - 6).toFixed(1);
+      markers += `<text x="${x}" y="${Number(y) + 4}" text-anchor="middle" fill="var(--err-stroke)" font-size="11" font-weight="900">×</text>`;
+    } else if (s.path === "direct") {
+      const y = yOf(s.ms).toFixed(1);
+      markers += `<circle cx="${x}" cy="${y}" r="3.6" fill="var(--pos-stroke)" stroke="var(--card)" stroke-width="1.3"/>`;
+    } else {
+      const y = yOf(s.ms).toFixed(1);
+      markers += `<rect x="${(Number(x) - 3.2).toFixed(1)}" y="${(Number(y) - 3.2).toFixed(1)}" width="6.4" height="6.4" rx="1" transform="rotate(45 ${x} ${y})" fill="var(--info-stroke)" stroke="var(--card)" stroke-width="1.2"/>`;
+    }
+  });
+
+  // X-axis labels
+  const xLabels = `
+    <text x="${padL}" y="${H - 4}" fill="var(--muted)" font-size="9.5" font-family="var(--font-mono)">#1</text>
+    <text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="var(--muted)" font-size="9.5" font-family="var(--font-mono)">#${total}</text>
+  `;
+
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}" style="display:block;">${grid}${paths}${markers}${xLabels}</svg>`;
+}
+
+function renderOverlay() {
+  const overlay = document.getElementById("overlay");
+  if (state.confirmCancelLogin) {
+    const prev = state.auth.accounts.find((a) => a.id === state.auth.previousAccountId);
+    overlay.innerHTML = `
+      <div class="modal-scrim center" id="scrimCancel">
+        <div class="dialog">
+          <h3>${t("cancelLoginTitle")}</h3>
+          <p>${esc(prev ? t("cancelRestoreBody")(prev.name) : t("cancelEmptyBody"))}</p>
+          <div class="actions-row">
+            <button class="btn" id="btnKeepWait">${t("keepWaiting")}</button>
+            <button class="btn danger" id="btnConfirmCancel">${prev ? t("cancelRestoreCta") : t("cancelEmptyCta")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.getElementById("scrimCancel").onclick = (e) => { if (e.target.id === "scrimCancel") { state.confirmCancelLogin = false; render(); } };
+    document.getElementById("btnKeepWait").onclick = () => { state.confirmCancelLogin = false; render(); };
+    document.getElementById("btnConfirmCancel").onclick = executeCancelLogin;
+    return;
+  }
+
+  if (state.pingModal) {
+    const m = state.pingModal;
+    const peer = PEERS.find((p) => p.id === m.peerId);
+    const valid = m.samples.filter((s) => s.ms != null);
+    const latest = valid.length ? `${valid[valid.length - 1].ms} ms` : "—";
+    const avg = valid.length ? `${Math.round(valid.reduce((a, b) => a + b.ms, 0) / valid.length)} ms` : "—";
+    const minMax = valid.length ? `${Math.min(...valid.map((s) => s.ms))} / ${Math.max(...valid.map((s) => s.ms))}` : "—";
+    const directSample = m.samples.find((s) => s.path === "direct");
+    const derpSample = m.samples.find((s) => s.path === "derp");
+    const statusText = m.running
+      ? t("statusProbing")(m.samples.length, m.total)
+      : (m.stopped ? t("statusStopped")(m.samples.length) : t("statusDone")(m.samples.length));
+    const statusCls = m.running ? "info" : (directSample ? "pos" : (derpSample ? "warn" : "err"));
+
+    let verdictHtml = "";
+    if (m.running) {
+      const last = valid[valid.length - 1];
+      const vCls = last && last.path === "direct" ? "pos" : "info";
+      const vTitle = last && last.path === "direct" ? t("verdictFinalDirect") : t("pingTitle");
+      const vSub = last && last.path === "direct" ? t("verdictRunningDirect")(last.via) : t("verdictRunningDerp")(peer.relay || "hkg");
+      verdictHtml = `<div class="verdict ${vCls}"><div><div class="verdict-title">${esc(vTitle)}</div><div style="margin-top:2px;">${esc(vSub)}</div></div></div>`;
+    } else if (directSample) {
+      const switched = derpSample ? directSample.seq : null;
+      verdictHtml = `<div class="verdict pos"><div><div class="verdict-title">${t("verdictFinalDirect")}</div><div style="margin-top:2px;">${esc(t("verdictFinalDirectSub")(directSample.via, switched, peer.relay || "hkg"))}</div></div></div>`;
+    } else if (derpSample) {
+      verdictHtml = `<div class="verdict warn"><div><div class="verdict-title">${t("verdictFinalDerp")}</div><div style="margin-top:2px;">${esc(t("verdictFinalDerpSub")(peer.relay || "hkg"))}</div></div></div>`;
+    } else {
+      verdictHtml = `<div class="verdict err"><div><div class="verdict-title">${t("verdictFinalTimeout")}</div><div style="margin-top:2px;">${t("verdictFinalTimeoutSub")}</div></div></div>`;
+    }
+
+    const logRows = [...m.samples].reverse().map((s) => {
+      const right = s.path === "timeout" ? t("legTimeout") : `${s.ms} ms  ${s.via}`;
+      return `<div class="log-row ${s.path}"><span>#${s.seq}</span><span>${esc(right)}</span></div>`;
+    }).join("") || `<div class="log-row log-empty"><span>—</span><span>${esc(t("probing"))}…</span></div>`;
+
+    overlay.innerHTML = `
+      <div class="modal-scrim" id="scrimPing">
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="sheet-head">
+            <div>
+              <div class="sheet-title">${esc(peer.name)}</div>
+              <div class="sheet-sub mono">${esc(peer.ip)}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="status-tag ${statusCls}">${esc(statusText)}</span>
+              <button class="icon-btn" id="btnClosePingX">${ICONS.close}</button>
+            </div>
+          </div>
+
+          <div class="chart-card">
+            <div class="legend">
+              <div class="legend-items">
+                <span class="leg-item"><span class="leg-dot"></span>${t("legDirect")}</span>
+                <span class="leg-item"><span class="leg-dia"></span>${t("legDerp")}</span>
+                <span class="leg-item"><span class="leg-x">×</span>${t("legTimeout")}</span>
+              </div>
+              <span class="mono">ms</span>
+            </div>
+            ${buildChartSvg(m.samples, m.total)}
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box"><div class="stat-k">${t("statLatest")}</div><div class="stat-v">${latest}</div></div>
+            <div class="stat-box"><div class="stat-k">${t("statAvg")}</div><div class="stat-v">${avg}</div></div>
+            <div class="stat-box"><div class="stat-k">${t("statMinMax")}</div><div class="stat-v">${minMax}</div></div>
+          </div>
+
+          ${verdictHtml}
+
+          <div class="log-list">${logRows}</div>
+
+          <div class="actions-row">
+            ${m.running
+              ? `<button class="btn danger" id="btnStopPing">${t("stopBtn")}</button>`
+              : `<button class="btn" id="btnClosePing">${t("closeBtn")}</button><button class="btn primary" id="btnRerunPing">${t("rerunBtn")}</button>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("scrimPing").onclick = (e) => { if (e.target.id === "scrimPing") cancelPingModal(true); };
+    document.getElementById("btnClosePingX").onclick = () => cancelPingModal(true);
+    const stopBtn = document.getElementById("btnStopPing");
+    if (stopBtn) stopBtn.onclick = () => cancelPingModal(false);
+    const closeBtn = document.getElementById("btnClosePing");
+    if (closeBtn) closeBtn.onclick = () => cancelPingModal(true);
+    const rerunBtn = document.getElementById("btnRerunPing");
+    if (rerunBtn) rerunBtn.onclick = () => startPingModal(m.peerId, m.scenario);
+    return;
+  }
+
+  overlay.innerHTML = "";
+}
+
+function renderInspector() {
+  const prev = state.auth.accounts.find((a) => a.id === state.auth.previousAccountId);
+  const lines = [
+    `<span class="k"># Reconciled Auth State (Overview &amp; Accounts synced)</span>`,
+    `state:             <span class="v">${state.auth.status}</span>`,
+    `authUrl:           <span class="v">${esc(state.auth.authUrl || "(empty)")}</span>`,
+    `previousAccountId: <span class="v">${prev ? esc(`${prev.id} (${prev.name})`) : "null"}</span>`,
+    ``,
+    `<span class="k"># Shared PeerLatencyCache (TTL 60s, max 2 concurrent)</span>`,
+    ...PEERS.map((p) => `${p.name.padEnd(13)} -> ${p.ms != null ? `<span class="ok">${p.ms} ms (${p.path})</span>` : `<span class="v">${p.online ? "idle (not auto-probed)" : "offline"}</span>`}`),
+    ``,
+    `<span class="k"># Last Verified Backend Operation</span>`,
+    `<span class="warn-txt">${esc(state.lastCommand)}</span>`,
+  ];
+  document.getElementById("inspector").innerHTML = lines.join("\n");
+}
+
+function bindEvents() {
+  if (state.page === "overview") {
+    document.getElementById("btnHeroMain").onclick = () => {
+      if (state.auth.status === "pendingNew") showToast(t("toastOpenedAuth"));
+      else if (state.auth.status === "clearedEmpty") {
+        state.auth.status = "pendingNew";
+        state.auth.authUrl = "https://login.tailscale.com/a/8f3c91a42e0b";
+        state.lastCommand = "tailscale up --json --timeout=30s";
+        render();
+      }
+    };
+    const copyBtn = document.getElementById("btnHeroCopy");
+    if (copyBtn) copyBtn.onclick = () => showToast(state.auth.authUrl);
+    const cancelBtn = document.getElementById("btnHeroCancel");
+    if (cancelBtn) cancelBtn.onclick = () => { state.confirmCancelLogin = true; render(); };
+    document.getElementById("rowGoPeers").onclick = () => navigateTo("peers");
+    document.getElementById("rowGoAccounts").onclick = () => navigateTo("accounts");
+  }
+  if (state.page === "accounts") {
+    const pend = document.getElementById("rowPendingAuth");
+    if (pend) pend.onclick = () => showToast(t("toastOpenedAuth"));
+    const cancelRow = document.getElementById("btnRowCancelAuth");
+    if (cancelRow) cancelRow.onclick = (e) => { e.stopPropagation(); state.confirmCancelLogin = true; render(); };
+    document.querySelectorAll("[data-switch-acc]").forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.switchAcc;
+        const acc = state.auth.accounts.find((a) => a.id === id);
+        if (!acc || acc.selected) return;
+        state.auth.status = "running";
+        state.auth.authUrl = "";
+        state.auth.accounts.forEach((a) => { a.selected = a.id === id; });
+        state.lastCommand = `tailscale switch -- ${id}`;
+        showToast(t("toastSwitched")(acc.name));
+        render();
+      };
+    });
+  }
+  if (state.page === "peers") {
+    document.querySelectorAll("[data-open-peer]").forEach((btn) => {
+      btn.onclick = () => {
+        state.selectedPeerId = btn.dataset.openPeer;
+        navigateTo("peerdetail");
+      };
+    });
+  }
+  if (state.page === "peerdetail") {
+    document.getElementById("btnOpenPing").onclick = () => startPingModal(state.selectedPeerId, "direct");
+  }
+}
+
+function navigateTo(page) {
+  if (page !== "peerdetail" && state.pingModal) cancelPingModal(true);
+  state.page = page;
+  document.querySelectorAll("#pageSeg button").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
+  render();
+}
+
+function render() {
+  const phone = document.getElementById("phone");
+  phone.dataset.mode = state.mode;
+  phone.dataset.theme = state.theme;
+  renderTopbar();
+  const screen = document.getElementById("screen");
+  if (state.page === "overview") screen.innerHTML = renderOverview();
+  else if (state.page === "accounts") screen.innerHTML = renderAccounts();
+  else if (state.page === "peers") screen.innerHTML = renderPeers();
+  else screen.innerHTML = renderPeerDetail();
+  renderOverlay();
+  renderInspector();
+  bindEvents();
+}
+
+function bindSeg(id, prop) {
+  document.querySelectorAll(`#${id} button`).forEach((btn) => {
+    btn.onclick = () => {
+      if (prop === "page") { navigateTo(btn.dataset.page); return; }
+      document.querySelectorAll(`#${id} button`).forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state[prop] = btn.dataset[prop];
+      render();
+    };
+  });
+}
+
+bindSeg("pageSeg", "page");
+bindSeg("modeSeg", "mode");
+bindSeg("themeSeg", "theme");
+bindSeg("langSeg", "lang");
+
+document.getElementById("prePendingAdd").onclick = () => {
+  state.pingModal = null;
+  state.confirmCancelLogin = false;
+  state.auth = {
+    status: "pendingNew",
+    authUrl: "https://login.tailscale.com/a/8f3c91a42e0b",
+    previousAccountId: "acc-1",
+    accounts: [{ id: "acc-1", name: "kmou424@github", tailnet: "tailcdca3.ts.net", selected: false }],
+  };
+  state.lastCommand = "tailscale login --timeout=30s (PendingNew; prev=acc-1)";
+  navigateTo("overview");
+};
+document.getElementById("prePendingFresh").onclick = () => {
+  state.pingModal = null;
+  state.confirmCancelLogin = false;
+  state.auth = {
+    status: "pendingNew",
+    authUrl: "https://login.tailscale.com/a/5a1c92b00e77",
+    previousAccountId: null,
+    accounts: [],
+  };
+  state.lastCommand = "tailscale up --json --timeout=30s (PendingNew; no saved accounts)";
+  navigateTo("overview");
+};
+document.getElementById("prePingDirect").onclick = () => {
+  state.auth.status = "running";
+  state.auth.authUrl = "";
+  if (!state.auth.accounts.length) state.auth.accounts = [{ id: "acc-1", name: "kmou424@github", tailnet: "tailcdca3.ts.net", selected: true }];
+  else state.auth.accounts[0].selected = true;
+  startPingModal("macbook-pro", "direct");
+};
+document.getElementById("prePingDerp").onclick = () => {
+  state.auth.status = "running";
+  state.auth.authUrl = "";
+  if (!state.auth.accounts.length) state.auth.accounts = [{ id: "acc-1", name: "kmou424@github", tailnet: "tailcdca3.ts.net", selected: true }];
+  else state.auth.accounts[0].selected = true;
+  startPingModal("macbook-pro", "derp");
+};
+
+render();
+</script>
+</body>
+</html>
