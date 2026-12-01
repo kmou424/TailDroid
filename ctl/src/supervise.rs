@@ -179,6 +179,7 @@ mod linux {
             .and_then(|mut cmd| {
                 cmd.args(["-b", "system", "-b", "events", "-T", "1"])
                     .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
                     .spawn()
             })
             .map(BootLog)
