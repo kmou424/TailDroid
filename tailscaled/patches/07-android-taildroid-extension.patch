@@ -855,7 +855,7 @@ new file mode 100644
 +	const path = "/sdcard/Download/Taildrop/My 'file'.txt"
 +	base := []string{
 +		"activity", "broadcast", "--user", "0",
-+		"--include-stopped-packages", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
++		"--include-stopped-packages", "--receiver-foreground", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
 +		"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", path,
 +	}
 +	for _, tt := range []struct {
@@ -1289,7 +1289,7 @@ new file mode 100644
 +func fileReceivedBroadcastArgs(path, sender string) []string {
 +	args := []string{
 +		"activity", "broadcast", "--user", "0",
-+		"--include-stopped-packages", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
++		"--include-stopped-packages", "--receiver-foreground", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
 +		"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", path,
 +	}
 +	if sender = strings.TrimSpace(sender); sender != "" && !strings.ContainsRune(sender, '\x00') {
