@@ -2,9 +2,10 @@ use std::{borrow::Cow, collections::HashSet, fs, io, net::SocketAddr, path::Path
 
 use crate::{Result, atomic_write, decimal, split_tunnel::parse_user_id};
 
-const DEFAULTS: [(&str, &str); 13] = [
+const DEFAULTS: [(&str, &str); 14] = [
     ("AUTO_START", "true"),
     ("TUN_MODE", "kernel"),
+    ("DNS_MODE", "kernel"),
     ("TUN_NAME", "tailscale0"),
     ("PORT", "41641"),
     ("PROXY_LISTEN", ""),
@@ -108,6 +109,14 @@ impl Config {
         }
     }
 
+    pub(crate) fn effective_dns_mode(&self) -> &str {
+        if self["TUN_MODE"] == *"userspace" {
+            "userspace"
+        } else {
+            &self["DNS_MODE"]
+        }
+    }
+
     pub(crate) fn direct_taildrop(&self) -> Option<&str> {
         (&self["TAILDROP_AUTO_RECEIVE"] == "true").then(|| &self["TAILDROP_DIR"])
     }
@@ -173,7 +182,7 @@ pub(crate) fn parse_split_packages(value: &str) -> Option<Vec<(u32, &str)>> {
 fn validate<'a>(key: &str, value: &'a str) -> Option<Cow<'a, str>> {
     let valid = match key {
         "AUTO_START" | "TAILDROP_AUTO_RECEIVE" => matches!(value, "true" | "false"),
-        "TUN_MODE" => matches!(value, "kernel" | "userspace"),
+        "TUN_MODE" | "DNS_MODE" => matches!(value, "kernel" | "userspace"),
         "TUN_NAME" => (1..=15).contains(&value.len()) && allowed(value, b"_-"),
         "PORT" => {
             let value = decimal(value)?;

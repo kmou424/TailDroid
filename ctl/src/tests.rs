@@ -114,7 +114,7 @@ impl Drop for Fixture {
 }
 
 const DEFAULT_CONF: &str = concat!(
-    "AUTO_START=true\nTUN_MODE=kernel\nTUN_NAME=tailscale0\nPORT=41641\n",
+    "AUTO_START=true\nTUN_MODE=kernel\nDNS_MODE=kernel\nTUN_NAME=tailscale0\nPORT=41641\n",
     "PROXY_LISTEN=\nDNS_LISTEN=\n",
     "TAILDROP_DIR=/sdcard/Download/Taildrop\nTAILDROP_AUTO_RECEIVE=true\n",
     "VERBOSE=0\nEXTRA_DAEMON_FLAGS=\nWAKE_MODE=off\n",
@@ -169,6 +169,53 @@ fn config_defaults_and_normalized_updates() {
     );
     fs::write(f.rt.config_path(), "# comment\n\nPORT=00012").unwrap();
     assert_eq!(f.rt.config().unwrap()["PORT"], *"12");
+}
+
+#[test]
+fn dns_mode_round_trips_as_write_only_config() {
+    let f = Fixture::new();
+    let path = f.rt.config_path();
+    fs::write(&path, "TUN_MODE=userspace\n").unwrap();
+    assert_eq!(
+        f.ctl(&["config", "get", "DNS_MODE"]).unwrap(),
+        (0, "kernel\n".into())
+    );
+
+    for mode in ["userspace", "kernel"] {
+        assert_eq!(
+            f.ctl(&["config", "set", "DNS_MODE", mode]).unwrap(),
+            (0, String::new())
+        );
+        let persisted = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            persisted
+                .lines()
+                .find_map(|line| line.strip_prefix("DNS_MODE=")),
+            Some(mode)
+        );
+        assert_eq!(&Config::load(&path).unwrap()["DNS_MODE"], mode);
+        assert_eq!(
+            f.ctl(&["config", "get", "DNS_MODE"]).unwrap(),
+            (0, format!("{mode}\n"))
+        );
+        assert!(!f.rt.run.join("daemon.wanted").exists());
+        assert!(!f.rt.daemon_log().exists());
+    }
+}
+
+#[test]
+fn effective_dns_mode_uses_userspace_when_either_mode_requires_it() {
+    let mut config = Config::default();
+    for (tun, dns, effective) in [
+        ("kernel", "kernel", "kernel"),
+        ("kernel", "userspace", "userspace"),
+        ("userspace", "kernel", "userspace"),
+        ("userspace", "userspace", "userspace"),
+    ] {
+        config.set("TUN_MODE", tun).unwrap();
+        config.set("DNS_MODE", dns).unwrap();
+        assert_eq!(config.effective_dns_mode(), effective, "{tun}/{dns}");
+    }
 }
 
 #[test]
@@ -344,6 +391,7 @@ fn config_rejects_invalid_or_injected_values_without_writing() {
         ("AUTO_START", "yes"),
         ("TAILDROP_AUTO_RECEIVE", "TRUE"),
         ("TUN_MODE", "auto"),
+        ("DNS_MODE", "auto"),
         ("TUN_NAME", ""),
         ("TUN_NAME", "0123456789abcdef"),
         ("TUN_NAME", "bad/name"),
@@ -424,6 +472,7 @@ fn config_rejects_invalid_or_injected_values_without_writing() {
         "UNKNOWN=x",
         "PORT=5\r",
         "PORT=not-a-number",
+        "DNS_MODE=auto",
         "PORT =1",
         " #comment",
         "PORT=3\0",
@@ -484,7 +533,7 @@ fn status_exact_schema_and_socket_presence() {
         r#""daemonWanted":"stopped","socketReady":false,"taildropAutoReceiveRunning":false,"#,
         r#""tailscaleVersion":"1.2.3 \"nightly\"\\dev\tbuild","wakeMode":"off","splitTunnelActive":false,"#,
         r#""capabilities":{"kernelTun":<tun>,"kernelWireGuard":<wg>,"uidSplitTunnel":false,"liveHotReload":false,"ipv6Global":false,"socketKeepaliveOffload":null},"config":{"#,
-        r#""AUTO_START":"true","TUN_MODE":"kernel","TUN_NAME":"tailscale0","PORT":"41641","#,
+        r#""AUTO_START":"true","TUN_MODE":"kernel","DNS_MODE":"kernel","TUN_NAME":"tailscale0","PORT":"41641","#,
         r#""PROXY_LISTEN":"","DNS_LISTEN":"","#,
         r#""TAILDROP_DIR":"/sdcard/Download/Taildrop","TAILDROP_AUTO_RECEIVE":"true","VERBOSE":"0","#,
         r#""EXTRA_DAEMON_FLAGS":"","WAKE_MODE":"off","APP_SPLIT_MODE":"off","APP_SPLIT_PACKAGES":""}}"#,
@@ -835,6 +884,41 @@ fn blocked_start_leaves_intent_and_failed_start_records_running() {
         fs::read_to_string(f.rt.run.join("daemon.wanted")).unwrap(),
         "running\n"
     );
+}
+
+#[test]
+fn daemon_start_sets_effective_dns_mode_and_filters_dns_listener() {
+    let f = Fixture::new();
+    f.stub(
+        "tailscaled",
+        r#"printf '%s\n' "${TAILDROID_DNS_MODE-unset}" "${TAILDROID_DNS_LISTEN-unset}"
+exit 1"#,
+    );
+    let mut config = Config::default();
+    config.set("TAILDROP_AUTO_RECEIVE", "false").unwrap();
+    for tun in ["kernel", "userspace"] {
+        config.set("TUN_MODE", tun).unwrap();
+        for dns in ["kernel", "userspace"] {
+            config.set("DNS_MODE", dns).unwrap();
+            let effective = config.effective_dns_mode().to_owned();
+            for listen in ["", "127.0.0.1:1054"] {
+                config.set("DNS_LISTEN", listen).unwrap();
+                config.write(&f.rt.config_path()).unwrap();
+                let result = f.rt.start_daemon().unwrap_err();
+                assert!(result.to_string().starts_with("tailscaled failed to start"));
+                let expected_listener = if effective == "userspace" && !listen.is_empty() {
+                    listen
+                } else {
+                    "unset"
+                };
+                assert_eq!(
+                    fs::read_to_string(f.rt.daemon_log()).unwrap(),
+                    format!("{effective}\n{expected_listener}\n"),
+                    "{tun}/{dns} with DNS_LISTEN={listen:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

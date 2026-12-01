@@ -155,11 +155,13 @@ impl Runtime {
             cmd.arg(format!("--socks5-server={proxy_listen}"))
                 .arg(format!("--outbound-http-proxy-listen={proxy_listen}"));
         }
+        let dns_mode = config.effective_dns_mode();
+        cmd.env("TAILDROID_DNS_MODE", dns_mode);
         let dns_listen = &config["DNS_LISTEN"];
-        if dns_listen.is_empty() {
-            cmd.env_remove("TAILDROID_DNS_LISTEN");
-        } else {
+        if dns_mode == "userspace" && !dns_listen.is_empty() {
             cmd.env("TAILDROID_DNS_LISTEN", dns_listen);
+        } else {
+            cmd.env_remove("TAILDROID_DNS_LISTEN");
         }
         sys::detach(&mut cmd);
 
