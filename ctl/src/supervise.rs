@@ -3,9 +3,15 @@ use crate::{Result, Runtime};
 #[cfg(any(target_os = "linux", test))]
 use std::{
     fs::{self, File, OpenOptions},
-    io,
-    os::unix::fs::OpenOptionsExt,
+    io::{self, Read},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::OpenOptionsExt, net::UnixStream},
+    },
     path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::mpsc,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -86,6 +92,78 @@ impl Recovery {
 }
 
 #[cfg(any(target_os = "linux", test))]
+fn kill_and_reap(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn wait_for_probe(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {}
+            Err(error) => break Err(error),
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(remaining.min(Duration::from_millis(20)));
+    };
+    kill_and_reap(child);
+    result
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn boot_probe(mut cmd: Command, timeout: Duration) -> io::Result<bool> {
+    let (output, writer) = UnixStream::pair()?;
+    // A descendant retaining stdout must not block the supervisor after getprop exits.
+    output.set_nonblocking(true)?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(OwnedFd::from(writer)))
+        .stderr(Stdio::null())
+        .spawn()?;
+    drop(cmd);
+    if !wait_for_probe(&mut child, timeout)?.success() {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    output.take(64).read_to_end(&mut bytes)?;
+    let mut value = bytes.as_slice();
+    while let Some(rest) = value.strip_suffix(b"\n") {
+        value = rest;
+    }
+    Ok(bytes.len() < 64 && value == b"1")
+}
+
+#[cfg(any(target_os = "linux", test))]
+type Reaped = (Instant, io::Result<ExitStatus>);
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn spawn_reaper(
+    mut child: Child,
+    spawn: impl FnOnce(mpsc::Receiver<Child>) -> io::Result<JoinHandle<Reaped>>,
+) -> io::Result<JoinHandle<Reaped>> {
+    let (send_child, receive_child) = mpsc::channel();
+    // Keep the child until the thread exists; dropping Child does not reap it.
+    let worker = match spawn(receive_child) {
+        Ok(worker) => worker,
+        Err(error) => {
+            kill_and_reap(&mut child);
+            return Err(error);
+        }
+    };
+    if let Err(mpsc::SendError(mut child)) = send_child.send(child) {
+        kill_and_reap(&mut child);
+        return Err(io::Error::other("tailscaled reaper disconnected"));
+    }
+    Ok(worker)
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn rotate_service_log(run_dir: &Path) -> io::Result<(File, bool)> {
     fs::create_dir_all(run_dir)?;
     let path = run_dir.join("service.log");
@@ -140,21 +218,28 @@ pub(crate) fn run(_: &Runtime) -> Result<()> {
 #[cfg(target_os = "linux")]
 pub(crate) use linux::run;
 
+#[cfg(all(target_os = "linux", test))]
+pub(crate) use linux::Supervision;
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
         env,
         fs::File,
         io::{self, Read},
-        os::{fd::AsFd, unix::net::UnixStream},
+        os::{
+            fd::{AsFd, BorrowedFd, OwnedFd},
+            unix::net::UnixStream,
+        },
         path::Path,
-        process::{self, Child, ChildStdout, Command, ExitStatus, Stdio},
+        process::{self, Child, ChildStdout, Command, Stdio},
         thread::{self, JoinHandle},
         time::{Duration, Instant},
     };
 
     use super::{
-        BootWait, Recovery, Result, Runtime, format_log_line, module_label, rotate_service_log,
+        BootWait, Reaped, Recovery, Result, Runtime, boot_probe, format_log_line, kill_and_reap,
+        module_label, rotate_service_log, spawn_reaper,
     };
     use crate::{
         command, split_tunnel,
@@ -206,15 +291,12 @@ mod linux {
                         .as_nanos()
                         .div_ceil(1_000_000) as i32
                 });
-            let [sig, module, intent, child, boot_event] = match sys::poll(
+            let [sig, module, intent, daemon, boot_event] = match sys::poll(
                 [
                     Some(signal),
                     Some(module_watch.as_fd()),
                     Some(intent_watch.as_fd()),
-                    supervision
-                        .child
-                        .as_ref()
-                        .map(|reaper| reaper.event.as_fd()),
+                    supervision.daemon_fd(),
                     boot_log.as_ref().map(|source| source.output.as_fd()),
                 ],
                 timeout,
@@ -232,13 +314,10 @@ mod linux {
             if module_changed {
                 supervision.sync_module(rt);
             }
+            // Consume readiness from the polled watch before installing a replacement.
+            supervision.daemon_exited(rt, daemon);
             if module_changed || intent_changed {
-                supervision
-                    .recovery
-                    .cancel_unless(rt.daemon_recovery_allowed());
-            }
-            if child != 0 {
-                supervision.child_exited(rt);
+                report(supervision.reconcile_daemon(rt));
             }
             if boot_event != 0
                 && let Some(source) = boot_log.as_mut()
@@ -276,9 +355,62 @@ mod linux {
     }
 
     #[derive(Default)]
-    struct Supervision {
-        child: Option<Reaper>,
+    pub(crate) struct Supervision {
+        watched: Option<WatchedDaemon>,
         recovery: Recovery,
+    }
+
+    enum WatchedDaemon {
+        Child(Reaper),
+        External {
+            pid: libc::pid_t,
+            fd: OwnedFd,
+            started: Instant,
+        },
+    }
+
+    struct Reaper {
+        event: UnixStream,
+        worker: JoinHandle<Reaped>,
+        started: Instant,
+        pid: u32,
+    }
+
+    impl WatchedDaemon {
+        fn pid(&self) -> libc::pid_t {
+            match self {
+                Self::Child(reaper) => reaper.pid as libc::pid_t,
+                Self::External { pid, .. } => *pid,
+            }
+        }
+
+        fn fd(&self) -> BorrowedFd<'_> {
+            match self {
+                Self::Child(reaper) => reaper.event.as_fd(),
+                Self::External { fd, .. } => fd.as_fd(),
+            }
+        }
+
+        fn exited(&self, events: libc::c_short) -> bool {
+            let mask = match self {
+                Self::Child(_) => libc::POLLIN | libc::POLLHUP,
+                Self::External { .. } => libc::POLLIN,
+            };
+            events & mask != 0
+        }
+
+        fn exit_status(self) -> (Duration, String) {
+            match self {
+                Self::Child(reaper) => match reaper.worker.join() {
+                    Ok((exited, Ok(status))) => (exited - reaper.started, status.to_string()),
+                    Ok((exited, Err(error))) => {
+                        (exited - reaper.started, format!("wait failed: {error}"))
+                    }
+                    Err(_) => (Duration::ZERO, "reaper panicked".into()),
+                },
+                Self::External { started, .. } => (started.elapsed(), "external process".into()),
+            }
+        }
     }
 
     enum StartReason {
@@ -288,6 +420,15 @@ mod linux {
     }
 
     impl Supervision {
+        pub(crate) fn daemon_fd(&self) -> Option<BorrowedFd<'_>> {
+            self.watched.as_ref().map(WatchedDaemon::fd)
+        }
+
+        #[cfg(test)]
+        pub(crate) fn recovery_deadline(&self) -> Option<Instant> {
+            self.recovery.deadline
+        }
+
         fn sync_module(&mut self, rt: &Runtime) {
             if rt.blocked() {
                 self.recovery.cancel_unless(false);
@@ -306,11 +447,13 @@ mod linux {
 
         fn try_start(&mut self, rt: &Runtime, reason: StartReason) {
             report(rt.with_control_lock(|| {
-                if sys::terminated() || rt.blocked() || self.child.is_some() {
+                if sys::terminated() || rt.blocked() {
                     return Ok(());
                 }
-                if rt.read_daemon_pid().is_some() {
-                    self.recovery.cancel_unless(false);
+                if let Some(pid) = rt.read_daemon_pid() {
+                    return self.watch_daemon(rt, pid);
+                }
+                if self.watched.is_some() {
                     return Ok(());
                 }
                 let wanted = rt.daemon_wanted()?;
@@ -335,56 +478,103 @@ mod linux {
 
         fn start(&mut self, rt: &Runtime) -> Result<()> {
             let (event, notifier) = UnixStream::pair()?;
-            let Some(mut child) = rt.start_daemon()? else {
+            let Some(child) = rt.start_daemon()? else {
                 return Ok(());
             };
-            let started = Instant::now();
             let pid = child.id();
-            let worker = match thread::Builder::new()
-                .name("tailscaled-reaper".into())
-                .spawn(move || {
-                    let result = child.wait();
-                    let exited = Instant::now();
-                    drop(notifier);
-                    (exited, result)
-                }) {
+            let started = Instant::now();
+            let worker = match spawn_reaper(child, |receive| {
+                thread::Builder::new()
+                    .name("tailscaled-reaper".into())
+                    .spawn(move || {
+                        let mut child = receive.recv().expect("tailscaled sent to reaper");
+                        let result = child.wait();
+                        let exited = Instant::now();
+                        drop(notifier);
+                        (exited, result)
+                    })
+            }) {
                 Ok(worker) => worker,
                 Err(error) => {
                     rt.stop_daemon_for_module()?;
                     return Err(error.into());
                 }
             };
-            self.child = Some(Reaper {
+            self.watched = Some(WatchedDaemon::Child(Reaper {
                 event,
                 worker,
                 started,
                 pid,
-            });
+            }));
             log("INFO", &format!("tailscaled started pid={pid}"));
             Ok(())
         }
 
-        fn child_exited(&mut self, rt: &Runtime) {
-            let Some(reaper) = self.child.take() else {
-                return;
-            };
-            let (uptime, status) = match reaper.worker.join() {
-                Ok((exited, Ok(status))) => (exited - reaper.started, status.to_string()),
-                Ok((exited, Err(error))) => {
-                    (exited - reaper.started, format!("wait failed: {error}"))
+        pub(crate) fn reconcile_daemon(&mut self, rt: &Runtime) -> Result<()> {
+            rt.with_control_lock(|| {
+                self.recovery.cancel_unless(rt.daemon_recovery_allowed());
+                if let Some(pid) = rt.read_daemon_pid() {
+                    self.watch_daemon(rt, pid)?;
                 }
-                Err(_) => (Duration::ZERO, "reaper panicked".into()),
-            };
+                Ok(())
+            })
+        }
+
+        fn watch_daemon(&mut self, rt: &Runtime, pid: libc::pid_t) -> Result<()> {
+            if self
+                .watched
+                .as_ref()
+                .is_some_and(|watch| watch.pid() == pid)
+            {
+                return Ok(());
+            }
+            let fd = sys::pidfd_open(pid);
+            // The PID may have exited or been reused between validation and pidfd_open.
+            match rt.read_daemon_pid() {
+                Some(current) if current == pid => {
+                    let fd =
+                        fd.map_err(|error| format!("cannot watch tailscaled pid={pid}: {error}"))?;
+                    self.watched = Some(WatchedDaemon::External {
+                        pid,
+                        fd,
+                        started: Instant::now(),
+                    });
+                    self.recovery.cancel_unless(false);
+                    log("INFO", &format!("watching external tailscaled pid={pid}"));
+                }
+                None if self.watched.is_none() && self.recovery.deadline.is_none() => {
+                    self.schedule_recovery(rt, Duration::ZERO);
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+
+        pub(crate) fn daemon_exited(&mut self, rt: &Runtime, events: libc::c_short) {
+            if !self
+                .watched
+                .as_ref()
+                .is_some_and(|watch| watch.exited(events))
+            {
+                return;
+            }
+            let watched = self.watched.take().expect("ready daemon watch");
+            let pid = watched.pid();
+            let (uptime, status) = watched.exit_status();
             report(rt.with_control_lock(|| {
-                let recover = rt.daemon_recovery_allowed() && rt.read_daemon_pid().is_none();
+                let current = rt.read_daemon_pid();
+                let recover = rt.daemon_recovery_allowed() && current.is_none();
                 log(
                     if recover { "WARN" } else { "INFO" },
-                    &format!("tailscaled pid={} exited: {status}", reaper.pid),
+                    &format!("tailscaled pid={pid} exited: {status}"),
                 );
                 if recover {
                     self.schedule_recovery(rt, uptime);
                 } else {
                     self.recovery.cancel_unless(false);
+                    if let Some(current) = current {
+                        self.watch_daemon(rt, current)?;
+                    }
                 }
                 Ok(())
             }));
@@ -401,13 +591,6 @@ mod linux {
                 self.recovery.cancel_unless(false);
             }
         }
-    }
-
-    struct Reaper {
-        event: UnixStream,
-        worker: JoinHandle<(Instant, io::Result<ExitStatus>)>,
-        started: Instant,
-        pid: u32,
     }
 
     fn watch_changed(watch: &mut File, event: libc::c_short, names: &[&[u8]]) -> Result<bool> {
@@ -483,14 +666,11 @@ mod linux {
 
     fn boot_completed() -> bool {
         boot_command("getprop")
-            .and_then(|mut cmd| cmd.arg("sys.boot_completed").stderr(Stdio::null()).output())
-            .is_ok_and(|output| {
-                let mut value = output.stdout.as_slice();
-                while let Some(rest) = value.strip_suffix(b"\n") {
-                    value = rest;
-                }
-                output.status.success() && value == b"1"
+            .and_then(|mut cmd| {
+                cmd.arg("sys.boot_completed");
+                boot_probe(cmd, Duration::from_secs(2))
             })
+            .unwrap_or(false)
     }
 
     struct BootLog {
@@ -533,8 +713,7 @@ mod linux {
 
     impl Drop for BootLog {
         fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            kill_and_reap(&mut self.child);
         }
     }
 }

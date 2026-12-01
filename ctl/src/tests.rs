@@ -63,6 +63,17 @@ impl Fixture {
         path
     }
 
+    fn register_daemon(&self, pid: u32) -> PathBuf {
+        let proc = self.rt.proc.join(pid.to_string());
+        fs::create_dir(&proc).unwrap();
+        fs::write(proc.join("comm"), "tailscaled\n").unwrap();
+        fs::write(proc.join("stat"), format!("{pid} (tailscaled) S 0\n")).unwrap();
+        let socket_arg = self.rt.socket_arg().into_string().unwrap();
+        fs::write(proc.join("cmdline"), format!("tailscaled\0{socket_arg}\0")).unwrap();
+        fs::write(self.rt.run.join("tailscaled.pid"), format!("{pid}\n")).unwrap();
+        proc
+    }
+
     fn with_localapi(&self, response: Vec<u8>, client: impl FnOnce(&Path)) -> (String, String) {
         use std::{thread, time::Duration};
 
@@ -191,6 +202,62 @@ fn supervisor_boot_wait_recovers_without_a_logcat_event() {
 }
 
 #[test]
+fn supervisor_boot_probe_requires_success_and_the_expected_value() {
+    use std::time::Duration;
+
+    let f = Fixture::new();
+    for (script, ready) in [
+        ("printf '1\\n\\n'", true),
+        ("printf '0\\n'", false),
+        ("printf '1\\n'; exit 1", false),
+    ] {
+        let cmd = command(f.stub("getprop", script));
+        assert_eq!(
+            supervise::boot_probe(cmd, Duration::from_secs(2)).unwrap(),
+            ready
+        );
+    }
+}
+
+fn assert_child_reaped(pid: u32) {
+    // SAFETY: pid names the spawned test child; no exit status output is requested.
+    let result = unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+    assert_eq!(result, -1);
+    assert_eq!(
+        io::Error::last_os_error().raw_os_error(),
+        Some(libc::ECHILD)
+    );
+}
+
+#[test]
+fn supervisor_boot_probe_times_out_kills_and_reaps_getprop() {
+    use std::time::{Duration, Instant};
+
+    let f = Fixture::new();
+    let mut child = command(f.stub("getprop", "exec sleep 10")).spawn().unwrap();
+    let start = Instant::now();
+    let timeout = Duration::from_millis(100);
+    let error = supervise::wait_for_probe(&mut child, timeout).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!((timeout..Duration::from_secs(2)).contains(&start.elapsed()));
+    assert_eq!(
+        child.try_wait().unwrap().unwrap().signal(),
+        Some(libc::SIGKILL)
+    );
+    assert_child_reaped(child.id());
+}
+
+#[test]
+fn supervisor_reaps_daemon_if_reaper_thread_cannot_spawn() {
+    let child = Command::new("sleep").arg("10").spawn().unwrap();
+    let pid = child.id();
+    let error =
+        supervise::spawn_reaper(child, |_| Err(io::ErrorKind::WouldBlock.into())).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    assert_child_reaped(pid);
+}
+
+#[test]
 fn supervisor_crash_backoff_caps_and_resets_after_healthy_uptime() {
     use std::time::{Duration, Instant};
 
@@ -261,6 +328,70 @@ fn supervisor_inotify_wakes_poll_for_stop_and_disable() {
     f.ctl(&["stop"]).unwrap();
     assert_eq!(wait(&intent), [libc::POLLIN]);
     assert_eq!(f.rt.daemon_wanted().unwrap().as_deref(), Some("stopped"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn supervisor_polls_external_pid_exit_and_schedules_recovery() {
+    use std::{
+        os::fd::AsRawFd,
+        time::{Duration, Instant},
+    };
+
+    let f = Fixture::new();
+    let mut child = Command::new("sleep").arg("10").spawn().unwrap();
+    let proc = f.register_daemon(child.id());
+    fs::write(f.rt.run.join("daemon.wanted"), "running\n").unwrap();
+    let mut supervisor = supervise::Supervision::default();
+    supervisor.reconcile_daemon(&f.rt).unwrap();
+    let fd = supervisor.daemon_fd().unwrap();
+    // SAFETY: fd is a live borrowed pidfd, and F_GETFD does not take a third argument.
+    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+    assert_eq!(flags, libc::FD_CLOEXEC);
+    assert_eq!(sys::linux::poll([Some(fd)], 0).unwrap(), [0]);
+
+    child.kill().unwrap();
+    let [events] = sys::linux::poll([supervisor.daemon_fd()], 1_000).unwrap();
+    assert_ne!(events & libc::POLLIN, 0);
+    assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    fs::remove_dir_all(proc).unwrap();
+    let before_exit = Instant::now();
+    supervisor.daemon_exited(&f.rt, events);
+    let delay = Duration::from_secs(2);
+    assert!(
+        (before_exit + delay..=Instant::now() + delay)
+            .contains(&supervisor.recovery_deadline().unwrap())
+    );
+    assert!(supervisor.daemon_fd().is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn supervisor_switches_external_pid_on_restart_without_recovering_an_intentional_stop() {
+    let f = Fixture::new();
+    let mut old = Command::new("sleep").arg("10").spawn().unwrap();
+    f.register_daemon(old.id());
+    fs::write(f.rt.run.join("daemon.wanted"), "running\n").unwrap();
+    let mut supervisor = supervise::Supervision::default();
+    supervisor.reconcile_daemon(&f.rt).unwrap();
+    assert!(supervisor.daemon_fd().is_some());
+
+    let mut new = Command::new("sleep").arg("10").spawn().unwrap();
+    let proc = f.register_daemon(new.id());
+    supervisor.reconcile_daemon(&f.rt).unwrap();
+    old.kill().unwrap();
+    old.wait().unwrap();
+    assert_eq!(sys::linux::poll([supervisor.daemon_fd()], 0).unwrap(), [0]);
+
+    fs::write(f.rt.run.join("daemon.wanted"), "stopped\n").unwrap();
+    new.kill().unwrap();
+    new.wait().unwrap();
+    fs::remove_dir_all(proc).unwrap();
+    let [events] = sys::linux::poll([supervisor.daemon_fd()], 1_000).unwrap();
+    assert_ne!(events & libc::POLLIN, 0);
+    supervisor.daemon_exited(&f.rt, events);
+    assert!(supervisor.recovery_deadline().is_none());
+    assert!(supervisor.daemon_fd().is_none());
 }
 
 #[test]
@@ -1289,44 +1420,96 @@ fn daemon_detection_requires_exact_identity_and_reads_proc_environ() {
 }
 
 #[test]
-fn status_taildrop_fallback_tracks_storage_readiness_without_writing_to_it() {
-    use std::os::unix::fs::symlink;
+fn status_taildrop_tracks_storage_readiness_across_runtime_probes() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
 
-    let f = Fixture::new();
-    let proc = f.rt.proc.join("12345");
-    fs::create_dir(&proc).unwrap();
-    fs::write(f.rt.run.join("tailscaled.pid"), "12345\n").unwrap();
-    fs::write(proc.join("comm"), "tailscaled\n").unwrap();
-    fs::write(proc.join("stat"), "12345 (tailscaled) S 0\n").unwrap();
-    let socket_arg = f.rt.socket_arg().into_string().unwrap();
-    fs::write(proc.join("cmdline"), format!("tailscaled\0{socket_arg}\0")).unwrap();
+    let mut f = Fixture::new();
+    if let Ok(relative) = f.rt.run.strip_prefix(env::current_dir().unwrap()) {
+        f.rt.run = relative.to_owned();
+    }
+    let proc = f.register_daemon(12345);
+    let environ_root = b"/sdcard/FromEnv-\xff";
+    let mut environ = DIRECT_TAILDROP_ENV.as_bytes().to_vec();
+    environ.extend_from_slice(b"=");
+    environ.extend_from_slice(environ_root);
+    environ.push(0);
+    fs::write(proc.join("environ"), environ).unwrap();
 
     let storage = f.root.join("unlocked");
     let sdcard = f.root.join("sdcard");
     symlink(&storage, &sdcard).unwrap();
     let dir = sdcard.join("Download/Taildrop");
-    let status = || {
-        f.rt.status_json_with_taildrop_probe(|configured| {
-            assert_eq!(configured, Path::new("/sdcard/Download/Taildrop"));
-            daemon::taildrop_dir_ready(&dir)
-        })
-        .unwrap()
+    let assert_ready = |ready| {
+        for (response, root, live_reload) in [
+            (
+                "HTTP/1.1 200 OK\r\n\r\n{\"extensionVersion\":1,\
+                 \"directFileRoot\":\"/sdcard/FromApi\",\"directFileModeActive\":true}",
+                Path::new("/sdcard/FromApi"),
+                true,
+            ),
+            (
+                "HTTP/1.1 404 Not Found\r\n\r\n",
+                Path::new(OsStr::from_bytes(environ_root)),
+                false,
+            ),
+            (
+                "HTTP/1.1 503 Service Unavailable\r\n\r\n",
+                Path::new("/sdcard/Download/Taildrop"),
+                false,
+            ),
+        ] {
+            let mut checked = false;
+            f.with_localapi(response.as_bytes().to_vec(), |_| {
+                let status =
+                    f.rt.status_json_with_taildrop_probe(|path| {
+                        assert_eq!(path, root);
+                        checked = true;
+                        daemon::taildrop_dir_ready(&dir)
+                    })
+                    .unwrap();
+                assert!(status.contains(&format!(r#""taildropAutoReceiveRunning":{ready}"#)));
+                assert!(status.contains(&format!(r#""liveHotReload":{live_reload}"#)));
+            });
+            assert!(checked, "readiness was not checked for {root:?}");
+        }
     };
-    assert!(status().contains(r#""taildropAutoReceiveRunning":false"#));
+    assert_ready(false);
     assert!(!storage.exists());
     fs::create_dir_all(storage.join("Download")).unwrap();
     // A file at the destination is unusable even when the tests run as root.
     fs::write(&dir, "").unwrap();
-    assert!(status().contains(r#""taildropAutoReceiveRunning":false"#));
+    assert_ready(false);
     fs::remove_file(&dir).unwrap();
     fs::create_dir(&dir).unwrap();
     if !sys::is_root() {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
-        assert!(status().contains(r#""taildropAutoReceiveRunning":false"#));
+        assert_ready(false);
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    assert!(status().contains(r#""taildropAutoReceiveRunning":true"#));
+    assert_ready(true);
     assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+}
+
+#[test]
+fn status_supported_taildrop_requires_active_mode_and_nonempty_root() {
+    let mut f = Fixture::new();
+    if let Ok(relative) = f.rt.run.strip_prefix(env::current_dir().unwrap()) {
+        f.rt.run = relative.to_owned();
+    }
+    f.register_daemon(12345);
+    for (root, active) in [("", true), ("/sdcard/FromApi", false)] {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\n\r\n{{\"extensionVersion\":1,\
+             \"directFileRoot\":\"{root}\",\"directFileModeActive\":{active}}}"
+        );
+        f.with_localapi(response.into_bytes(), |_| {
+            let status =
+                f.rt.status_json_with_taildrop_probe(|_| panic!("Taildrop is not configured"))
+                    .unwrap();
+            assert!(status.contains(r#""taildropAutoReceiveRunning":false"#));
+            assert!(status.contains(r#""liveHotReload":true"#));
+        });
+    }
 }
 
 #[test]

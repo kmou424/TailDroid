@@ -311,13 +311,11 @@ impl Runtime {
     }
 
     pub(crate) fn prepare_taildrop(&self, dir: &Path) {
+        let host_dir = resolve_taildrop_storage_path(dir);
         // Do not create Android shared-storage roots before they are mounted.
-        let root = ["/sdcard", "/storage/emulated/0"]
-            .into_iter()
-            .map(Path::new)
-            .find(|root| dir.starts_with(root));
-        if root.is_none_or(Path::is_dir) {
-            let _ = fs::create_dir_all(dir);
+        let root = storage_root_for(dir);
+        if root.is_none_or(|root| root.is_dir()) {
+            let _ = fs::create_dir_all(&host_dir);
         }
         if taildrop_dir_ready(dir) {
             return;
@@ -348,8 +346,35 @@ impl Runtime {
     }
 }
 
+fn storage_root_for(path: &Path) -> Option<std::path::PathBuf> {
+    let matched = ["/sdcard", "/storage/emulated/0"]
+        .into_iter()
+        .map(Path::new)
+        .find(|root| path.starts_with(root))?;
+    Some(
+        std::env::var_os("TAILDROID_STORAGE_ROOT")
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| matched.to_path_buf(), std::path::PathBuf::from),
+    )
+}
+
+fn resolve_taildrop_storage_path(path: &Path) -> std::borrow::Cow<'_, Path> {
+    let Some(override_root) =
+        std::env::var_os("TAILDROID_STORAGE_ROOT").filter(|value| !value.is_empty())
+    else {
+        return std::borrow::Cow::Borrowed(path);
+    };
+    for prefix in ["/sdcard", "/storage/emulated/0"] {
+        if let Ok(rest) = path.strip_prefix(prefix) {
+            return std::borrow::Cow::Owned(Path::new(&override_root).join(rest));
+        }
+    }
+    std::borrow::Cow::Borrowed(path)
+}
+
 pub(crate) fn taildrop_dir_ready(path: &Path) -> bool {
-    path.is_dir() && sys::accessible(path, libc::W_OK | libc::X_OK)
+    let resolved = resolve_taildrop_storage_path(path);
+    resolved.is_dir() && sys::accessible(&resolved, libc::W_OK | libc::X_OK)
 }
 
 fn log_failed_child(child: &mut Child) {

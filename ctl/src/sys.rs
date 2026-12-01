@@ -16,32 +16,32 @@ pub(crate) fn local_timestamp() -> String {
     if now == -1 {
         return TIMESTAMP_FALLBACK.into();
     }
+    #[allow(clippy::unnecessary_cast)]
+    let unix_secs = now as i64;
     #[cfg(any(target_os = "linux", test))]
     {
-        #[allow(clippy::unnecessary_cast)]
-        let unix_secs = now as i64;
         if let Some(offset) = crate::tz::local_offset_secs(unix_secs) {
             return format_timestamp_with_offset(unix_secs, offset);
         }
     }
-    format_timestamp(now, false)
+    format_timestamp(unix_secs, false)
 }
 
 const TIMESTAMP_FALLBACK: &str = "1970/01/01 00:00:00";
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn format_timestamp_with_offset(unix_secs: i64, offset_secs: i32) -> String {
-    let shifted = unix_secs.saturating_add(i64::from(offset_secs));
-    let timestamp = shifted as libc::time_t;
-    #[allow(clippy::unnecessary_cast)]
-    if timestamp as i64 != shifted {
-        return TIMESTAMP_FALLBACK.into();
-    }
-    format_timestamp(timestamp, true)
+    format_timestamp(unix_secs.saturating_add(i64::from(offset_secs)), true)
 }
 
-fn format_timestamp(timestamp: libc::time_t, utc: bool) -> String {
+fn format_timestamp(unix_secs: i64, utc: bool) -> String {
     use std::mem::MaybeUninit;
+
+    let timestamp = unix_secs as _;
+    #[allow(clippy::unnecessary_cast)]
+    if timestamp as i64 != unix_secs {
+        return TIMESTAMP_FALLBACK.into();
+    }
 
     let mut local = MaybeUninit::<libc::tm>::uninit();
     // SAFETY: timestamp is initialized and local provides writable storage for the result.
@@ -132,7 +132,7 @@ pub(crate) fn signal(pid: i32, sig: libc::c_int) {
 pub(crate) mod linux {
     use super::*;
     use std::{
-        os::fd::{BorrowedFd, FromRawFd, OwnedFd},
+        os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd},
         sync::{
             OnceLock,
             atomic::{AtomicBool, AtomicI32, Ordering},
@@ -208,6 +208,16 @@ pub(crate) mod linux {
             return Err(io::Error::last_os_error());
         }
         Ok(file)
+    }
+
+    pub(crate) fn pidfd_open(pid: libc::pid_t) -> io::Result<OwnedFd> {
+        // SAFETY: pidfd_open takes a process ID and zero flags, and returns a CLOEXEC fd.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0 as libc::c_uint) };
+        if fd == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the successful syscall returned a newly owned descriptor.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd as RawFd) })
     }
 
     pub(crate) fn poll<const N: usize>(

@@ -612,14 +612,17 @@ class ControlTests(TempTest):
         self.bin = self.mod / "bin"
         self.run_dir = self.data / "run"
         self.proc = self.root / "proc"
+        self.storage = self.root / "storage"
         self.bin.mkdir(parents=True)
         self.run_dir.mkdir(parents=True)
+        self.storage.mkdir(parents=True)
         self.prop = self.mod / "module.prop"
         self.prop.write_bytes(packaging.render_module_prop(TEMPLATE, "1.2.3", 42))
         self.env = {
             "PATH": os.environ.get("PATH", os.defpath),
             "TAILDROID_MODDIR": str(self.mod), "TAILDROID_DATA_DIR": str(self.data),
             "TAILDROID_PROC_DIR": str(self.proc),
+            "TAILDROID_STORAGE_ROOT": str(self.storage),
             "TAILDROID_IP_BIN": str(self.bin / "ip"), "TAILDROID_SKIP_DUMPSYS": "1",
         }
 

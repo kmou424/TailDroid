@@ -1,7 +1,10 @@
 use std::{
     fmt::Write as _,
     fs::{self, Metadata},
-    os::unix::fs::{FileTypeExt, MetadataExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{FileTypeExt, MetadataExt},
+    },
     path::Path,
     process::Stdio,
 };
@@ -40,10 +43,16 @@ impl Runtime {
             localapi::RuntimeProbe::Unavailable
         };
         let (live_hot_reload, receiving) = match probe {
-            localapi::RuntimeProbe::Supported(api) => (true, api.direct_file_mode_active),
+            localapi::RuntimeProbe::Supported(api) => (
+                true,
+                api.direct_file_mode_active
+                    && !api.direct_file_root.is_empty()
+                    && ready_dir(Path::new(&api.direct_file_root)),
+            ),
             localapi::RuntimeProbe::Unsupported => (
                 false,
-                pid.and_then(|pid| self.daemon_taildrop_dir(pid)).is_some(),
+                pid.and_then(|pid| self.daemon_taildrop_dir(pid))
+                    .is_some_and(|dir| ready_dir(Path::new(std::ffi::OsStr::from_bytes(&dir)))),
             ),
             localapi::RuntimeProbe::Unavailable => (
                 false,
