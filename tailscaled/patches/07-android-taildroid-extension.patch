@@ -377,7 +377,7 @@ diff --git a/feature/taildroid/ext_test.go b/feature/taildroid/ext_test.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/ext_test.go
-@@ -0,0 +1,626 @@
+@@ -0,0 +1,627 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
@@ -851,27 +851,28 @@ new file mode 100644
 +	assert.Empty(t, td.DirectFileRoot())
 +}
 +
-+func TestFileReceivedBroadcastArgs(t *testing.T) {
-+	const path = "/sdcard/Download/Taildrop/My 'file'.txt"
++func TestFileReceivedProviderArgs(t *testing.T) {
++	const path = `/sdcard/Download/Taildrop/My: 'file' "quoted".txt`
 +	base := []string{
-+		"activity", "broadcast", "--user", "0",
-+		"--include-stopped-packages", "--receiver-foreground", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
-+		"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", path,
++		"call", "--user", "0", "--uri", "content://moe.kmou424.taildroid.push",
++		"--method", "notify_received", "--arg", path,
 +	}
 +	for _, tt := range []struct {
 +		name, sender, want string
 +	}{
-+		{"present", " \tpeer 'name' $HOME \n", "peer 'name' $HOME"},
++		{"present", " \tpeer: 'name' $HOME \n", "sender:s:peer: 'name' $HOME"},
 +		{"missing", "", ""},
 +		{"blank", " \t\n", ""},
 +		{"NUL", "peer\x00name", ""},
++		{"CR", "peer\rname", ""},
++		{"LF", "peer\nname", ""},
 +	} {
 +		t.Run(tt.name, func(t *testing.T) {
 +			want := base
 +			if tt.want != "" {
-+				want = append(want, "--es", "sender", tt.want)
++				want = append(want, "--extra", tt.want)
 +			}
-+			assert.Equal(t, want, fileReceivedBroadcastArgs(path, tt.sender))
++			assert.Equal(t, want, fileReceivedProviderArgs(path, tt.sender))
 +		})
 +	}
 +}
@@ -1279,21 +1280,17 @@ diff --git a/feature/taildroid/notify.go b/feature/taildroid/notify.go
 new file mode 100644
 --- /dev/null
 +++ b/feature/taildroid/notify.go
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,13 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package taildroid
 +
 +import "strings"
 +
-+func fileReceivedBroadcastArgs(path, sender string) []string {
-+	args := []string{
-+		"activity", "broadcast", "--user", "0",
-+		"--include-stopped-packages", "--receiver-foreground", "-n", "moe.kmou424.taildroid/.transfer.TaildropReceivedReceiver",
-+		"-a", "moe.kmou424.taildroid.ACTION_TAILDROP_RECEIVED", "--es", "path", path,
-+	}
-+	if sender = strings.TrimSpace(sender); sender != "" && !strings.ContainsRune(sender, '\x00') {
-+		args = append(args, "--es", "sender", sender)
++func fileReceivedProviderArgs(path, sender string) []string {
++	args := []string{"call", "--user", "0", "--uri", "content://moe.kmou424.taildroid.push", "--method", "notify_received", "--arg", path}
++	if sender = strings.TrimSpace(sender); sender != "" && !strings.ContainsAny(sender, "\x00\r\n") {
++		args = append(args, "--extra", "sender:s:"+sender)
 +	}
 +	return args
 +}
@@ -1319,9 +1316,9 @@ new file mode 100644
 +			defer func() { <-e.notifySlots }()
 +			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 +			defer cancel()
-+			cmd := exec.CommandContext(ctx, "/system/bin/cmd", fileReceivedBroadcastArgs(finalPath, sender)...)
++			cmd := exec.CommandContext(ctx, "/system/bin/content", fileReceivedProviderArgs(finalPath, sender)...)
 +			if err := cmd.Run(); err != nil {
-+				e.logf("Taildrop arrival broadcast: %v", err)
++				e.logf("Taildrop arrival provider call: %v", err)
 +			}
 +		}()
 +	default:
