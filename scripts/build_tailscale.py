@@ -24,6 +24,7 @@ WORK = ROOT / "build"
 SOURCE = WORK / "tailscale-src"
 OUTPUT = WORK / "tailscale"
 PREPARED = ".taildroid-port-inputs"
+METADATA = "metadata.json"
 PATCHES = (
     "01-android-paths-and-hostinfo.patch",
     "02-android-netmon-and-netns.patch",
@@ -215,16 +216,18 @@ def version_metadata(manifest):
     }
 
 
-def artifact_metadata(binary, manifest):
+def artifact_metadata(binary, manifest, fingerprint):
     return version_metadata(manifest) | {
         "sha256": sha256(binary),
         "sizeBytes": binary.stat().st_size,
+        "inputFingerprint": fingerprint,
     }
 
 
 def build(manifest):
     stamp = SOURCE / PREPARED
-    require(stamp.is_file() and stamp.read_text(encoding="ascii").strip() == input_fingerprint(manifest),
+    fingerprint = input_fingerprint(manifest)
+    require(stamp.is_file() and stamp.read_text(encoding="ascii").strip() == fingerprint,
             "prepared source is missing or stale; run prepare or all")
     tags = run("go", "run", "./cmd/featuretags", "--remove",
                ",".join(manifest["removedFeatureTags"]), "--add",
@@ -241,8 +244,8 @@ def build(manifest):
         run("go", "build", "-buildvcs=false", f"-tags={tags}", f"-ldflags={ldflags}",
             "-trimpath", "-o", str(binary), "./cmd/tailscaled", cwd=SOURCE,
             env=go_env(GOOS="android", GOARCH="arm64", CGO_ENABLED="0"))
-        metadata = artifact_metadata(binary, manifest)
-        metadata_path = binary.with_name("metadata.json")
+        metadata = artifact_metadata(binary, manifest, fingerprint)
+        metadata_path = binary.with_name(METADATA)
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         binary.replace(OUTPUT / binary.name)
         metadata_path.replace(OUTPUT / metadata_path.name)
@@ -289,8 +292,12 @@ def elf_load_alignments(binary):
 def verify(manifest):
     binary = OUTPUT / "tailscaled"
     alignments = elf_load_alignments(binary)
-    metadata = json.loads((OUTPUT / "metadata.json").read_text(encoding="utf-8"))
-    require(metadata == artifact_metadata(binary, manifest), "metadata does not match binary or pin")
+    metadata = json.loads((OUTPUT / METADATA).read_text(encoding="utf-8"))
+    require(isinstance(metadata, dict), "metadata must be an object")
+    fingerprint = input_fingerprint(manifest)
+    require(metadata.get("inputFingerprint") == fingerprint, "binary inputs are stale; run all")
+    require(metadata == artifact_metadata(binary, manifest, fingerprint),
+            "metadata does not match binary or pin")
     contents = binary.read_bytes()
     for key in ("longVersion", "gitCommit"):
         require(metadata[key].encode("ascii") in contents, f"binary is missing the {key} stamp")

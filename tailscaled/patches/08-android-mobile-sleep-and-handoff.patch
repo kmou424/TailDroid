@@ -989,7 +989,7 @@ index 52ca16d..68d0339 100644
 +func (*Manager) startAndroidDNSRefresh() {}
 +func (*Manager) RefreshAndroidDNS()      {}
 diff --git a/net/netcheck/netcheck.go b/net/netcheck/netcheck.go
-index 96785a6..b4b62e3 100644
+index 96785a6..15f918c 100644
 --- a/net/netcheck/netcheck.go
 +++ b/net/netcheck/netcheck.go
 @@ -89,14 +89,15 @@
@@ -1128,6 +1128,15 @@ index 96785a6..b4b62e3 100644
  
  	// Extract preferredDERP from the last report, if available. This will be used
  	// in captive portal detection and DERP flapping suppression. Ideally this would
+@@ -918,7 +948,7 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 		if err := c.runHTTPOnlyChecks(ctx, last, rs, dm); err != nil {
+ 			return nil, err
+ 		}
+-		return c.finishAndStoreReport(rs, dm), nil
++		return c.finishAndStoreReport(ctx, rs, dm), nil
+ 	}
+ 
+ 	ifState := c.NetMon.InterfaceState()
 @@ -931,16 +961,26 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
  		v6udp.Close()
  	}
@@ -1248,7 +1257,7 @@ index 96785a6..b4b62e3 100644
  				if d, ip, err := c.measureHTTPSLatency(ctx, reg); err != nil {
  					c.logf("[v1] netcheck: measuring HTTPS latency of %v (%d): %v", reg.RegionCode, reg.RegionID, err)
  				} else {
-@@ -1054,11 +1100,13 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+@@ -1054,21 +1100,23 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
  				}
  			}(reg)
  		}
@@ -1263,9 +1272,45 @@ index 96785a6..b4b62e3 100644
 +	waitWithinReport(ctx, portMapDone)
 +	waitWithinReport(ctx, captivePortalDone)
  
- 	return c.finishAndStoreReport(rs, dm), nil
+-	return c.finishAndStoreReport(rs, dm), nil
++	return c.finishAndStoreReport(ctx, rs, dm), nil
  }
-@@ -1610,6 +1658,9 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+ 
+-func (c *Client) finishAndStoreReport(rs *reportState, dm *tailcfg.DERPMap) *Report {
++func (c *Client) finishAndStoreReport(ctx context.Context, rs *reportState, dm *tailcfg.DERPMap) *Report {
+ 	rs.mu.Lock()
+ 	report := rs.report.Clone()
+ 	rs.mu.Unlock()
+ 
+-	c.addReportHistoryAndSetPreferredDERP(rs, report, dm.View(), c.timeNow())
++	c.addReportHistoryAndSetPreferredDERP(ctx, rs, report, dm.View(), c.timeNow())
+ 	c.logConciseReport(report, dm)
+ 
+ 	return report
+@@ -1423,9 +1471,12 @@ func (c *Client) addReportAndPruneExpired(now time.Time, r *Report) {
+ 
+ // addReportHistoryAndSetPreferredDERP adds r to the set of recent Reports
+ // and mutates r.PreferredDERP to contain the best recent one.
+-func (c *Client) addReportHistoryAndSetPreferredDERP(rs *reportState, r *Report, dm tailcfg.DERPMapView, now time.Time) {
++func (c *Client) addReportHistoryAndSetPreferredDERP(ctx context.Context, rs *reportState, r *Report, dm tailcfg.DERPMapView, now time.Time) {
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
++	if ctx.Err() != nil {
++		return
++	}
+ 
+ 	var prevDERP tailcfg.DERPRegionID
+ 	if c.last != nil {
+@@ -1559,7 +1610,7 @@ func (c *Client) RecentRegionLatency() map[tailcfg.DERPRegionID]time.Duration {
+ func (c *Client) AddReportHistoryForTest(dm *tailcfg.DERPMap, r *Report, now time.Time) {
+ 	testenv.AssertInTest()
+ 	rs := &reportState{c: c, start: now}
+-	c.addReportHistoryAndSetPreferredDERP(rs, r, dm.View(), now)
++	c.addReportHistoryAndSetPreferredDERP(context.Background(), rs, r, dm.View(), now)
+ }
+ 
+ func updateLatency(m map[tailcfg.DERPRegionID]time.Duration, regionID tailcfg.DERPRegionID, d time.Duration) {
+@@ -1610,6 +1661,9 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
  		c.logf("netcheck.runProbe: named node %q has no %v address", probe.node, probe.proto)
  		return
  	}
@@ -1275,7 +1320,7 @@ index 96785a6..b4b62e3 100644
  
  	txID := stun.NewTxID()
  	req := stun.Request(txID)
-@@ -1622,14 +1673,11 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+@@ -1622,14 +1676,11 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
  		cancelSet() // abort other nodes in this set
  	}
  	rs.mu.Unlock()
@@ -1293,7 +1338,7 @@ index 96785a6..b4b62e3 100644
  
  	switch probe.proto {
  	case probeIPv4:
-@@ -1641,18 +1689,24 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+@@ -1641,18 +1692,24 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
  	}
  
  	n, err := rs.c.SendPacket(req, addr)
@@ -1322,7 +1367,7 @@ index 96785a6..b4b62e3 100644
  
  // nodeAddrPort returns the IP:port to send a STUN queries to for a given node.
 diff --git a/net/netcheck/netcheck_test.go b/net/netcheck/netcheck_test.go
-index 3bf2b84..0f8251e 100644
+index 3bf2b84..e6de288 100644
 --- a/net/netcheck/netcheck_test.go
 +++ b/net/netcheck/netcheck_test.go
 @@ -14,11 +14,13 @@
@@ -1339,7 +1384,31 @@ index 3bf2b84..0f8251e 100644
  	"tailscale.com/net/stun/stuntest"
  	"tailscale.com/tailcfg"
  	"tailscale.com/tstest/nettest"
-@@ -130,6 +132,79 @@ func TestSTUNResponseProvesCanSend(t *testing.T) {
+@@ -35,6 +37,23 @@ func newTestClient(t testing.TB) *Client {
+ 	return c
+ }
+ 
++func TestCanceledReportDoesNotChangeHistory(t *testing.T) {
++	c := newTestClient(t)
++	dm := new(tailcfg.DERPMap)
++	previous := newReport()
++	c.AddReportHistoryForTest(dm, previous, c.timeNow())
++	n := len(c.prev)
++
++	ctx, cancel := context.WithCancel(t.Context())
++	cancel()
++	if _, err := c.GetReport(ctx, dm, &GetReportOpts{OnlySTUN: true}); err != nil {
++		t.Fatal(err)
++	}
++	if c.last != previous || len(c.prev) != n {
++		t.Fatal("canceled report replaced report history")
++	}
++}
++
+ func TestBasic(t *testing.T) {
+ 	stunAddr, cleanup := stuntest.Serve(t)
+ 	defer cleanup()
+@@ -130,6 +149,79 @@ func TestSTUNResponseProvesCanSend(t *testing.T) {
  	}
  }
  
@@ -1419,6 +1488,24 @@ index 3bf2b84..0f8251e 100644
  func TestWorksWhenUDPBlocked(t *testing.T) {
  	blackhole, err := net.ListenPacket("udp4", "127.0.0.1:0")
  	if err != nil {
+@@ -489,7 +581,7 @@ type step struct {
+ 			for _, s := range tt.steps {
+ 				fakeTime = fakeTime.Add(s.after)
+ 				rs.start = fakeTime.Add(-100 * time.Millisecond)
+-				c.addReportHistoryAndSetPreferredDERP(rs, s.r, dm.View(), fakeTime)
++				c.addReportHistoryAndSetPreferredDERP(t.Context(), rs, s.r, dm.View(), fakeTime)
+ 			}
+ 			lastReport := tt.steps[len(tt.steps)-1].r
+ 			if got, want := len(c.prev), tt.wantPrevLen; got != want {
+@@ -543,7 +635,7 @@ func TestRecentReportsRetainFullNetcheck(t *testing.T) {
+ 			regions = allRegions
+ 			lastFull = now
+ 		}
+-		c.addReportHistoryAndSetPreferredDERP(&reportState{c: c, start: now}, mkReport(regions), dm.View(), now)
++		c.addReportHistoryAndSetPreferredDERP(t.Context(), &reportState{c: c, start: now}, mkReport(regions), dm.View(), now)
+ 
+ 		// Recent latency must always cover every region, which is only
+ 		// possible while a full report remains in c.prev.
 diff --git a/net/netmon/interfaces_linux.go b/net/netmon/interfaces_linux.go
 index cf9a9f6..28096f1 100644
 --- a/net/netmon/interfaces_linux.go
@@ -1983,10 +2070,10 @@ index 0000000..ac889e4
 +func createTUN(name string, mtu int) (tun.Device, error) { return tun.CreateTUN(name, mtu) }
 diff --git a/net/tstun/tun_link.go b/net/tstun/tun_link.go
 new file mode 100644
-index 0000000..f547f52
+index 0000000..5a08b8a
 --- /dev/null
 +++ b/net/tstun/tun_link.go
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,134 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +//go:build android || linux || darwin
@@ -1998,6 +2085,7 @@ index 0000000..f547f52
 +	"sync"
 +	"sync/atomic"
 +	"syscall"
++	"time"
 +
 +	"github.com/jsimonetti/rtnetlink"
 +	"github.com/mdlayher/netlink"
@@ -2089,7 +2177,7 @@ index 0000000..f547f52
 +				}
 +			}
 +			if overflow {
-+				if link, err := snapshot(); err == nil && !apply(link) {
++				if link, ok := retryTUNLinkSnapshot(m.stop, snapshot); ok && !apply(link) {
 +					return
 +				}
 +			}
@@ -2097,12 +2185,35 @@ index 0000000..f547f52
 +	}()
 +	return m
 +}
++
++func retryTUNLinkSnapshot(stop <-chan struct{}, snapshot func() (rtnetlink.LinkMessage, error)) (rtnetlink.LinkMessage, bool) {
++	for _, delay := range [...]time.Duration{0, 50 * time.Millisecond, 150 * time.Millisecond, 500 * time.Millisecond, time.Second} {
++		if delay != 0 {
++			timer := time.NewTimer(delay)
++			select {
++			case <-stop:
++				timer.Stop()
++				return rtnetlink.LinkMessage{}, false
++			case <-timer.C:
++			}
++		}
++		select {
++		case <-stop:
++			return rtnetlink.LinkMessage{}, false
++		default:
++		}
++		if link, err := snapshot(); err == nil {
++			return link, true
++		}
++	}
++	return rtnetlink.LinkMessage{}, false
++}
 diff --git a/net/tstun/tun_link_test.go b/net/tstun/tun_link_test.go
 new file mode 100644
-index 0000000..3b5c9b4
+index 0000000..a0813a6
 --- /dev/null
 +++ b/net/tstun/tun_link_test.go
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,135 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +//go:build android || linux || darwin
@@ -2131,6 +2242,7 @@ index 0000000..3b5c9b4
 +	link := func(index, flags, mtu uint32) rtnetlink.LinkMessage {
 +		return rtnetlink.LinkMessage{Index: index, Flags: flags, Attributes: &rtnetlink.LinkAttributes{MTU: mtu}}
 +	}
++	snapshotAttempts := 0
 +	m := newTUNLinkMonitor(link(7, 0, 1280), func() ([]netlink.Message, error) {
 +		select {
 +		case r := <-input:
@@ -2138,7 +2250,13 @@ index 0000000..3b5c9b4
 +		case <-stop:
 +			return nil, os.ErrClosed
 +		}
-+	}, func() { close(stop) }, func() (rtnetlink.LinkMessage, error) { return link(7, 0, 1300), nil })
++	}, func() { close(stop) }, func() (rtnetlink.LinkMessage, error) {
++		snapshotAttempts++
++		if snapshotAttempts < 3 {
++			return rtnetlink.LinkMessage{}, syscall.ENOBUFS
++		}
++		return link(7, 0, 1300), nil
++	})
 +	t.Cleanup(m.close)
 +	check := func(event tun.Event, mtu uint32) {
 +		t.Helper()
@@ -2166,9 +2284,41 @@ index 0000000..3b5c9b4
 +	input <- recv{err: syscall.ENOBUFS}
 +	check(tun.EventDown, 1300)
 +	check(tun.EventMTUUpdate, 1300)
++	if snapshotAttempts != 3 {
++		t.Errorf("snapshot attempts = %d; want 3", snapshotAttempts)
++	}
 +	m.close()
 +	if _, ok := <-m.events; ok {
 +		t.Fatal("event channel still open")
++	}
++}
++
++func TestTUNLinkMonitorCloseDuringSnapshotRetry(t *testing.T) {
++	stop := make(chan struct{})
++	first := make(chan struct{}, 1)
++	m := newTUNLinkMonitor(rtnetlink.LinkMessage{}, func() ([]netlink.Message, error) {
++		return []netlink.Message{{Header: netlink.Header{Type: netlink.Overrun}}}, nil
++	}, func() { close(stop) }, func() (rtnetlink.LinkMessage, error) {
++		select {
++		case first <- struct{}{}:
++		default:
++		}
++		return rtnetlink.LinkMessage{}, syscall.EAGAIN
++	})
++	select {
++	case <-first:
++	case <-time.After(2 * time.Second):
++		t.Fatal("no snapshot attempted after Overrun")
++	}
++	done := make(chan struct{})
++	go func() {
++		m.close()
++		close(done)
++	}()
++	select {
++	case <-done:
++	case <-time.After(time.Second):
++		t.Fatal("Close did not cancel snapshot retries")
 +	}
 +}
 +
@@ -2200,10 +2350,89 @@ index 0000000..3b5c9b4
 +	}
 +}
 diff --git a/wgengine/magicsock/derp.go b/wgengine/magicsock/derp.go
-index 0201162..ce4b104 100644
+index 0201162..755eea3 100644
 --- a/wgengine/magicsock/derp.go
 +++ b/wgengine/magicsock/derp.go
-@@ -904,17 +904,19 @@ func (c *Conn) DebugBreakDERPConns() error {
+@@ -114,7 +114,10 @@ type activeDerp struct {
+ func (c *Conn) pickDERPFallback() tailcfg.DERPRegionID {
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
++	return c.pickDERPFallbackLocked()
++}
+ 
++func (c *Conn) pickDERPFallbackLocked() tailcfg.DERPRegionID {
+ 	if !c.wantDerpLocked() {
+ 		return 0
+ 	}
+@@ -151,12 +154,12 @@ func (c *Conn) pickDERPFallback() tailcfg.DERPRegionID {
+ // behaviour during tests.
+ var checkControlHealthDuringNearestDERPInTests = false
+ 
+-// maybeSetNearestDERP selects and changes the nearest/preferred DERP server
++// maybeSetNearestDERPLocked selects and changes the nearest/preferred DERP server
+ // based on the netcheck report and other heuristics. It returns the DERP
+-// region that it selected and set (via setNearestDERP).
++// region that it selected.
+ //
+-// c.mu must NOT be held.
+-func (c *Conn) maybeSetNearestDERP(report *netcheck.Report, force bool) (preferredDERP tailcfg.DERPRegionID) {
++// c.mu must be held.
++func (c *Conn) maybeSetNearestDERPLocked(report *netcheck.Report, force bool) (preferredDERP tailcfg.DERPRegionID) {
+ 	// Don't change our PreferredDERP if we don't have a connection to
+ 	// control; if we don't, then we can't inform peers about a DERP home
+ 	// change, which breaks all connectivity. Even if this DERP region is
+@@ -180,9 +183,7 @@ func (c *Conn) maybeSetNearestDERP(report *netcheck.Report, force bool) (preferr
+ 	} else {
+ 		connectedToControl = c.health.GetInPollNetMap()
+ 	}
+-	c.mu.Lock()
+ 	myDerp := c.myDerp
+-	c.mu.Unlock()
+ 	if !connectedToControl && !force {
+ 		if myDerp != 0 {
+ 			metricDERPHomeNoChangeNoControl.Add(1)
+@@ -198,14 +199,14 @@ func (c *Conn) maybeSetNearestDERP(report *netcheck.Report, force bool) (preferr
+ 	if preferredDERP == 0 {
+ 		// Perhaps UDP is blocked. Pick a deterministic but arbitrary
+ 		// one.
+-		preferredDERP = c.pickDERPFallback()
++		preferredDERP = c.pickDERPFallbackLocked()
+ 	}
+ 	if preferredDERP != myDerp {
+ 		c.logf(
+ 			"magicsock: home DERP changing from derp-%d [%dms] to derp-%d [%dms] (forced=%t)",
+ 			c.myDerp, report.RegionLatency[myDerp].Milliseconds(), preferredDERP, report.RegionLatency[preferredDERP].Milliseconds(), force)
+ 	}
+-	if !c.setNearestDERP(preferredDERP) {
++	if !c.setNearestDERPLocked(preferredDERP) {
+ 		preferredDERP = 0
+ 	} else if preferredDERP != myDerp {
+ 		c.homeDERPChangedPub.Publish(HomeDERPChanged{Old: myDerp, New: preferredDERP})
+@@ -224,6 +225,12 @@ type HomeDERPChanged struct {
+ 	Old, New tailcfg.DERPRegionID
+ }
+ 
++func (c *Conn) maybeSetNearestDERP(report *netcheck.Report, force bool) tailcfg.DERPRegionID {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.maybeSetNearestDERPLocked(report, force)
++}
++
+ func (c *Conn) ForceSetNearestDERP(regionID tailcfg.DERPRegionID) tailcfg.DERPRegionID {
+ 	return c.maybeSetNearestDERP(&netcheck.Report{PreferredDERP: regionID}, true)
+ }
+@@ -251,6 +258,10 @@ func (c *Conn) setHomeDERPGaugeLocked(derpNum tailcfg.DERPRegionID) {
+ func (c *Conn) setNearestDERP(derpNum tailcfg.DERPRegionID) (wantDERP bool) {
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
++	return c.setNearestDERPLocked(derpNum)
++}
++
++func (c *Conn) setNearestDERPLocked(derpNum tailcfg.DERPRegionID) (wantDERP bool) {
+ 	if !c.wantDerpLocked() {
+ 		c.myDerp = 0
+ 		c.setHomeDERPGaugeLocked(0)
+@@ -904,17 +915,19 @@ func (c *Conn) DebugBreakDERPConns() error {
  
  // maybeCloseDERPsOnRebind, in response to a rebind, closes all
  // DERP connections that don't have a local address in okayLocalIPs
@@ -2225,7 +2454,7 @@ index 0201162..ce4b104 100644
  			c.closeOrReconnectDERPLocked(regionID, "rebind-default-route-change")
  			continue
  		}
-@@ -925,7 +927,9 @@ func (c *Conn) maybeCloseDERPsOnRebind(okayLocalIPs []netip.Prefix) {
+@@ -925,7 +938,9 @@ func (c *Conn) maybeCloseDERPsOnRebind(okayLocalIPs []netip.Prefix) {
  			if err := dc.Ping(ctx); err != nil {
  				c.mu.Lock()
  				defer c.mu.Unlock()
@@ -2346,7 +2575,7 @@ index 372f346..7b441d9 100644
  // current time, and returns the set of endpoints plus any previous-cached and
  // non-expired endpoints that should be advertised to peers.
 diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
-index d68f60d..9e1ca60 100644
+index d68f60d..b5d888b 100644
 --- a/wgengine/magicsock/magicsock.go
 +++ b/wgengine/magicsock/magicsock.go
 @@ -316,7 +316,11 @@ type Conn struct {
@@ -2421,13 +2650,17 @@ index d68f60d..9e1ca60 100644
  	if !anySTUN && c.derpMap == nil && !inTest() {
  		// Don't bother storing or reporting this yet. We
  		// don't have a DERP map or any STUN entries, so we're
-@@ -1022,11 +1044,15 @@ func (c *Conn) setNetInfoHavePortMap() {
+@@ -1022,11 +1044,19 @@ func (c *Conn) setNetInfoHavePortMap() {
  	c.callNetInfoCallbackLocked(ni)
  }
  
 -func (c *Conn) updateNetInfo(ctx context.Context) (*netcheck.Report, error) {
-+func (c *Conn) updateNetInfo(ctx context.Context, uplinkRefresh bool) (*netcheck.Report, error) {
++func (c *Conn) updateNetInfo(ctx context.Context, generation uint64, uplinkRefresh bool) (*netcheck.Report, error) {
  	c.mu.Lock()
++	if generation != c.uplinkGeneration {
++		c.mu.Unlock()
++		return nil, context.Canceled
++	}
  	dm := c.derpMap
 +	home := c.myDerp
  	c.mu.Unlock()
@@ -2438,7 +2671,7 @@ index d68f60d..9e1ca60 100644
  	if dm == nil || c.networkDown() {
  		return new(netcheck.Report), nil
  	}
-@@ -1042,15 +1068,19 @@ func (c *Conn) updateNetInfo(ctx context.Context) (*netcheck.Report, error) {
+@@ -1042,16 +1072,15 @@ func (c *Conn) updateNetInfo(ctx context.Context) (*netcheck.Report, error) {
  		// the exact same state in two different places.
  		GetLastDERPActivity: c.health.GetDERPRegionReceivedTime,
  		OnlyTCP443:          c.onlyTCP443.Load(),
@@ -2447,19 +2680,46 @@ index d68f60d..9e1ca60 100644
  	if err != nil {
  		return nil, err
  	}
++	return c.commitNetCheckReport(ctx, generation, report)
++}
+ 
+-	c.lastNetCheckReport.Store(report)
+-	c.noV4.Store(!report.IPv4)
+-	c.noV6.Store(!report.IPv6)
+-	c.noV4Send.Store(!report.IPv4CanSend)
+-
++func (c *Conn) commitNetCheckReport(ctx context.Context, generation uint64, report *netcheck.Report) (*netcheck.Report, error) {
+ 	ni := &tailcfg.NetInfo{
+ 		DERPLatency:           map[string]float64{},
+ 		MappingVariesByDestIP: report.MappingVariesByDestIP,
+@@ -1072,10 +1101,24 @@ func (c *Conn) updateNetInfo(ctx context.Context) (*netcheck.Report, error) {
+ 	ni.OSHasIPv6.Set(report.OSHasIPv6)
+ 	ni.WorkingUDP.Set(report.UDP)
+ 	ni.WorkingICMPv4.Set(report.ICMPv4)
+-	ni.PreferredDERP = c.maybeSetNearestDERP(report, false)
+ 	ni.FirewallMode = hostinfo.FirewallMode()
+ 
+-	c.callNetInfoCallback(ni)
++	c.mu.Lock()
++	defer c.mu.Unlock()
 +	if err := ctx.Err(); err != nil {
 +		return nil, err
 +	}
- 
- 	c.lastNetCheckReport.Store(report)
- 	c.noV4.Store(!report.IPv4)
- 	c.noV6.Store(!report.IPv6)
--	c.noV4Send.Store(!report.IPv4CanSend)
++	if generation != c.uplinkGeneration {
++		return nil, context.Canceled
++	}
++	c.lastNetCheckReport.Store(report)
++	c.noV4.Store(!report.IPv4)
++	c.noV6.Store(!report.IPv6)
 +	c.noV4Send.Store(report.IPv4SendError && !report.IPv4CanSend)
++	ni.PreferredDERP = c.maybeSetNearestDERPLocked(report, false)
++	if !ni.BasicallyEqual(c.netInfoLast) {
++		c.callNetInfoCallbackLocked(ni)
++	}
+ 	return report, nil
+ }
  
- 	ni := &tailcfg.NetInfo{
- 		DERPLatency:           map[string]float64{},
-@@ -1275,14 +1305,17 @@ func (c *Conn) RotateDiscoKey() {
+@@ -1275,14 +1318,17 @@ func (c *Conn) RotateDiscoKey() {
  // without validating if the node can be reached via those endpoints.
  //
  // c.mu must NOT be held.
@@ -2475,11 +2735,11 @@ index d68f60d..9e1ca60 100644
  	}
  
 -	nr, err := c.updateNetInfo(ctx)
-+	nr, err := c.updateNetInfo(ctx, uplinkRefresh)
++	nr, err := c.updateNetInfo(ctx, generation, uplinkRefresh)
  	if err != nil {
  		c.logf("magicsock.Conn.determineEndpoints: updateNetInfo: %v", err)
  		return nil, err
-@@ -1396,7 +1429,13 @@ func (c *Conn) determineEndpoints(ctx context.Context) ([]tailcfg.Endpoint, erro
+@@ -1396,7 +1442,13 @@ func (c *Conn) determineEndpoints(ctx context.Context) ([]tailcfg.Endpoint, erro
  	// For now, though, rely on a minor LinkChange event causing this to
  	// re-run.
  	if buildfeatures.HasNATTraversal {
@@ -2493,7 +2753,7 @@ index d68f60d..9e1ca60 100644
  	}
  
  	for _, ep := range c.staticEndpoints.All() {
-@@ -3914,6 +3953,40 @@ func (c *Conn) Rebind() {
+@@ -3914,6 +3966,40 @@ func (c *Conn) Rebind() {
  	c.resetEndpointStates()
  }
  
@@ -2536,22 +2796,43 @@ index d68f60d..9e1ca60 100644
  // trust the old routes.
 diff --git a/wgengine/magicsock/uplink_test.go b/wgengine/magicsock/uplink_test.go
 new file mode 100644
-index 0000000..bad0661
+index 0000000..4f860cc
 --- /dev/null
 +++ b/wgengine/magicsock/uplink_test.go
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,66 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package magicsock
 +
 +import (
++	"context"
++	"errors"
 +	"net/netip"
 +	"testing"
 +	"time"
 +
 +	"tailscale.com/disco"
++	"tailscale.com/net/netcheck"
 +	"tailscale.com/tailcfg"
 +)
++
++func TestUplinkGenerationRejectsStaleNetCheckReport(t *testing.T) {
++	c := new(Conn)
++	generation := c.uplinkGeneration
++	current := &netcheck.Report{IPv4: true, IPv6: true, UDP: true}
++	ni := &tailcfg.NetInfo{WorkingUDP: "true"}
++	c.lastNetCheckReport.Store(current)
++	c.netInfoLast = ni
++	c.AdvanceUplinkGeneration()
++
++	report := &netcheck.Report{IPv4SendError: true, PreferredDERP: 1}
++	if got, err := c.commitNetCheckReport(t.Context(), generation, report); got != nil || !errors.Is(err, context.Canceled) {
++		t.Fatalf("commitNetCheckReport = %v, %v; want nil, canceled", got, err)
++	}
++	if c.noV4Send.Load() || c.noV4.Load() || c.noV6.Load() || c.lastNetCheckReport.Load() != current || c.netInfoLast != ni || c.myDerp != 0 {
++		t.Fatal("a report from the old uplink changed live state")
++	}
++}
 +
 +func TestCallMeMaybeDeduplicatesCandidateSets(t *testing.T) {
 +	de := &endpoint{c: new(Conn), endpointState: make(map[netip.AddrPort]*endpointState)}

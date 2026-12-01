@@ -231,6 +231,7 @@ diff --git a/control/controlclient/direct.go b/control/controlclient/direct.go
  	if c.noiseClient != nil {
  		if err := c.noiseClient.Close(); err != nil {
 diff --git a/feature/androiddns/androiddns.go b/feature/androiddns/androiddns.go
+index 7dc6e95..0d3812d 100644
 --- a/feature/androiddns/androiddns.go
 +++ b/feature/androiddns/androiddns.go
 @@ -96,7 +96,6 @@
@@ -241,7 +242,102 @@ diff --git a/feature/androiddns/androiddns.go b/feature/androiddns/androiddns.go
  
  	"golang.org/x/net/dns/dnsmessage"
  )
-@@ -488,15 +487,3 @@
+@@ -127,6 +126,10 @@
+ // recognized" instead of the command's binary reply.
+ var errUnknownCommand = errors.New("androiddns: dnsproxyd does not recognize the command")
+ 
++// errProxyUnavailable is limited to failures of the proxy connection or protocol.
++// A negative result from a working daemon can reflect Private DNS policy.
++var errProxyUnavailable = errors.New("androiddns: proxy unavailable")
++
+ // Query sends the wire-format DNS query msg to the system resolver
+ // daemon and returns the wire-format answer. The answer's ID matches
+ // the query's ID. An unsuccessful rcode (such as NXDOMAIN) is not an
+@@ -143,7 +146,7 @@
+ // and AAAA questions can be answered; see the package documentation.
+ func Query(ctx context.Context, msg []byte) ([]byte, error) {
+ 	if !noResNSend.Load() {
+-		ans, err := queryResNSend(ctx, msg)
++		ans, err := queryRaw(ctx, msg)
+ 		if !errors.Is(err, errUnknownCommand) {
+ 			return ans, err
+ 		}
+@@ -178,7 +181,7 @@ func sendCommand(ctx context.Context, cmd string) (*reply, error) {
+ 	var d net.Dialer
+ 	c, err := d.DialContext(ctx, "unix", socketPath)
+ 	if err != nil {
+-		return nil, fmt.Errorf("androiddns: %w", err)
++		return nil, fmt.Errorf("%w: %w", errProxyUnavailable, err)
+ 	}
+ 	r := &reply{Conn: c}
+ 	r.stop = context.AfterFunc(ctx, func() { c.Close() })
+@@ -190,7 +193,7 @@ func sendCommand(ctx context.Context, cmd string) (*reply, error) {
+ 	// in it, so the command must go out in one write.
+ 	if _, err := c.Write([]byte(cmd + "\x00")); err != nil {
+ 		r.Close()
+-		return nil, fmt.Errorf("androiddns: %w", err)
++		return nil, fmt.Errorf("%w: %w", errProxyUnavailable, err)
+ 	}
+ 	if uc, ok := c.(*net.UnixConn); ok {
+ 		uc.CloseWrite()
+@@ -198,7 +201,7 @@ func sendCommand(ctx context.Context, cmd string) (*reply, error) {
+ 
+ 	if _, err := io.ReadFull(c, r.head[:]); err != nil {
+ 		r.Close()
+-		return nil, fmt.Errorf("androiddns: reading result: %w", err)
++		return nil, fmt.Errorf("%w: reading result: %w", errProxyUnavailable, err)
+ 	}
+ 	return r, nil
+ }
+@@ -216,9 +219,11 @@ func (r *reply) textError() error {
+ 	return fmt.Errorf("androiddns: dnsproxyd: %q", text)
+ }
+ 
+-// queryResNSend resolves msg with the resnsend command, which relays
+-// the raw DNS message and returns the raw answer.
+-func queryResNSend(ctx context.Context, msg []byte) ([]byte, error) {
++// queryRaw uses resnsend without synthesizing legacy getaddrinfo replies.
++func queryRaw(ctx context.Context, msg []byte) ([]byte, error) {
++	if noResNSend.Load() {
++		return nil, fmt.Errorf("%w: %w", errProxyUnavailable, errUnknownCommand)
++	}
+ 	// The command is "resnsend <netId> <flags> <base64 query>".
+ 	// netId 0 is NETID_UNSET, meaning the caller's default network.
+ 	r, err := sendCommand(ctx, "resnsend 0 0 "+base64.StdEncoding.EncodeToString(msg))
+@@ -233,22 +238,27 @@ func queryResNSend(ctx context.Context, msg []byte) ([]byte, error) {
+ 	// ASCII digit instead means the daemon replied with text, which
+ 	// on Android 9 and older is "500 Command not recognized".
+ 	if r.head[0] >= '0' && r.head[0] <= '9' {
+-		return nil, r.textError()
++		err := r.textError()
++		if errors.Is(err, errUnknownCommand) {
++			noResNSend.Store(true)
++			return nil, fmt.Errorf("%w: %w", errProxyUnavailable, err)
++		}
++		return nil, err
+ 	}
+ 	if res := int32(binary.BigEndian.Uint32(r.head[:])); res < 0 {
+ 		return nil, fmt.Errorf("androiddns: dnsproxyd error %d (%v)", res, syscall.Errno(-res))
+ 	}
+ 	var buf [4]byte
+ 	if _, err := io.ReadFull(r, buf[:]); err != nil {
+-		return nil, fmt.Errorf("androiddns: reading answer length: %w", err)
++		return nil, fmt.Errorf("%w: reading answer length: %w", errProxyUnavailable, err)
+ 	}
+ 	ansLen := int32(binary.BigEndian.Uint32(buf[:]))
+-	if ansLen < 0 || ansLen > maxAnswerSize {
+-		return nil, fmt.Errorf("androiddns: bogus answer length %d", ansLen)
++	if ansLen < 12 || ansLen > maxAnswerSize {
++		return nil, fmt.Errorf("%w: bogus answer length %d", errProxyUnavailable, ansLen)
+ 	}
+ 	ans := make([]byte, ansLen)
+ 	if _, err := io.ReadFull(r, ans); err != nil {
+-		return nil, fmt.Errorf("androiddns: reading answer: %w", err)
++		return nil, fmt.Errorf("%w: reading answer: %w", errProxyUnavailable, err)
+ 	}
+ 	return ans, nil
+ }
+@@ -488,15 +498,3 @@ func readAddrInfoList(r io.Reader) ([]netip.Addr, error) {
  		}
  	}
  }
@@ -258,9 +354,31 @@ diff --git a/feature/androiddns/androiddns.go b/feature/androiddns/androiddns.go
 -	return true
 -}
 diff --git a/feature/androiddns/androiddns_test.go b/feature/androiddns/androiddns_test.go
+index 3356732..70f9c92 100644
 --- a/feature/androiddns/androiddns_test.go
 +++ b/feature/androiddns/androiddns_test.go
-@@ -139,6 +139,23 @@
+@@ -6,9 +6,11 @@
+ package androiddns
+ 
+ import (
++	"bytes"
+ 	"context"
+ 	"encoding/base64"
+ 	"encoding/binary"
++	"errors"
+ 	"net"
+ 	"net/netip"
+ 	"path/filepath"
+@@ -72,7 +74,7 @@ func startFakeDaemon(t *testing.T, answer func(query []byte) (ans []byte, errno
+ 					c.Write(be[:])
+ 					return
+ 				}
+-				binary.BigEndian.PutUint32(be[:], 0) // rcode
++				binary.BigEndian.PutUint32(be[:], uint32(errno)) // rcode
+ 				c.Write(be[:])
+ 				binary.BigEndian.PutUint32(be[:], uint32(len(ans)))
+ 				c.Write(be[:])
+@@ -139,6 +141,23 @@ func makeQuery(t *testing.T, name string, qtype dnsmessage.Type) []byte {
  	return msg
  }
  
@@ -284,6 +402,74 @@ diff --git a/feature/androiddns/androiddns_test.go b/feature/androiddns/androidd
  func TestQuery(t *testing.T) {
  	startFakeDaemon(t, func(query []byte) ([]byte, int32) {
  		return dnsAnswer(t, query), 0
+@@ -183,6 +202,67 @@ func TestQueryDaemonError(t *testing.T) {
+ 	if !strings.Contains(err.Error(), "connection refused") {
+ 		t.Errorf("error %q does not mention connection refused", err)
+ 	}
++	if errors.Is(err, errProxyUnavailable) {
++		t.Errorf("a daemon reply must not be classified as a socket failure: %v", err)
++	}
++}
++
++func TestRawQueryPreservesWireReply(t *testing.T) {
++	name := dnsmessage.MustNewName("example.com.")
++	for _, tc := range []struct {
++		name  string
++		qtype dnsmessage.Type
++		rcode dnsmessage.RCode
++		body  dnsmessage.ResourceBody
++	}{
++		{"NODATA", dnsmessage.TypeA, dnsmessage.RCodeSuccess, nil},
++		{"MX", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, &dnsmessage.MXResource{Pref: 50, MX: name}},
++		{"HTTPS", 65, dnsmessage.RCodeSuccess, &dnsmessage.UnknownResource{Type: 65, Data: []byte{0, 1, 0}}},
++		{"SERVFAIL", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, nil},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			q := makeQuery(t, name.String(), tc.qtype)
++			msg := dnsmessage.Message{}
++			if err := msg.Unpack(q); err != nil {
++				t.Fatal(err)
++			}
++			msg.Header.Response, msg.Header.RCode = true, tc.rcode
++			msg.Authorities = []dnsmessage.Resource{{
++				Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET},
++				Body:   &dnsmessage.SOAResource{NS: name, MBox: name},
++			}}
++			if tc.body != nil {
++				msg.Answers = []dnsmessage.Resource{{
++					Header: dnsmessage.ResourceHeader{Name: name, Type: tc.qtype, Class: dnsmessage.ClassINET},
++					Body:   tc.body,
++				}}
++			}
++			want, err := msg.Pack()
++			if err != nil {
++				t.Fatal(err)
++			}
++			startFakeDaemon(t, func(query []byte) ([]byte, int32) {
++				if !bytes.Equal(query, q) {
++					t.Error("daemon received a changed query")
++				}
++				return want, int32(tc.rcode)
++			})
++			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
++			defer cancel()
++			got, err := queryRaw(ctx, q)
++			if err != nil || !bytes.Equal(got, want) {
++				t.Fatalf("raw query = %x, %v; want %x", got, err, want)
++			}
++		})
++	}
++}
++
++func TestRawQueryMissingDaemon(t *testing.T) {
++	tstest.Replace(t, &socketPath, filepath.Join(t.TempDir(), "missing"))
++	_, err := queryRaw(t.Context(), makeQuery(t, "example.com.", dnsmessage.TypeA))
++	if !errors.Is(err, errProxyUnavailable) {
++		t.Fatalf("error = %v; want proxy unavailable", err)
++	}
+ }
+ 
+ func TestQueryTooLarge(t *testing.T) {
 diff --git a/feature/androiddns/auto.go b/feature/androiddns/auto.go
 --- a/feature/androiddns/auto.go
 +++ b/feature/androiddns/auto.go
@@ -304,17 +490,60 @@ diff --git a/feature/androiddns/auto.go b/feature/androiddns/auto.go
  		return
  	}
  	net.DefaultResolver.PreferGo = true
+diff --git a/feature/androiddns/register_android.go b/feature/androiddns/register_android.go
+new file mode 100644
+index 0000000..93f8e78
+--- /dev/null
++++ b/feature/androiddns/register_android.go
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package androiddns
++
++import (
++	"context"
++	"errors"
++	"fmt"
++
++	"tailscale.com/net/dns/resolver"
++)
++
++func init() {
++	resolver.HookAndroidDNSQuery.Set(func(ctx context.Context, msg []byte) ([]byte, error) {
++		ans, err := queryRaw(ctx, msg)
++		if errors.Is(err, errProxyUnavailable) {
++			return nil, fmt.Errorf("%w: %w", resolver.ErrAndroidDNSProxyUnavailable, err)
++		}
++		return ans, err
++	})
++}
 diff --git a/feature/captiveportal/netcheckhook/netcheckhook.go b/feature/captiveportal/netcheckhook/netcheckhook.go
+index 799888c..921125b 100644
 --- a/feature/captiveportal/netcheckhook/netcheckhook.go
 +++ b/feature/captiveportal/netcheckhook/netcheckhook.go
-@@ -30,38 +30,37 @@
+@@ -13,6 +13,7 @@
+ 
+ 	"tailscale.com/net/captivedetection"
+ 	"tailscale.com/net/netcheck"
++	"tailscale.com/net/netmon"
+ 	"tailscale.com/tailcfg"
+ )
+ 
+@@ -25,43 +26,43 @@ func init() {
+ // the probe if it's unnecessary. Chosen semi-arbitrarily.
+ const captivePortalDelay = 200 * time.Millisecond
+ 
+-func startCaptivePortalDetection(ctx context.Context, c *netcheck.Client, dm *tailcfg.DERPMap, preferredDERP tailcfg.DERPRegionID, setCaptivePortal func(bool)) (done <-chan struct{}, stop func()) {
++func startCaptivePortalDetection(ctx context.Context, c *netcheck.Client, state *netmon.State, dm *tailcfg.DERPMap, preferredDERP tailcfg.DERPRegionID, setCaptivePortal func(bool)) (done <-chan struct{}, stop func(), wifi string) {
+ 	logf := c.Logf
  	if logf == nil {
  		logf = log.Printf
  	}
 +	d := captivedetection.NewDetector(logf)
-+	return scheduleDetection(ctx, captivePortalDelay, c.Verbose, func(ctx context.Context) bool {
-+		return d.Detect(ctx, c.NetMon, dm, preferredDERP)
++	done, stop = scheduleDetection(ctx, captivePortalDelay, c.Verbose, func(ctx context.Context) bool {
++		return d.DetectOnState(ctx, state, dm, preferredDERP)
 +	}, setCaptivePortal)
++	return done, stop, captivedetection.AndroidPortalWiFi(state)
 +}
  
 -	// This goroutine can't be tracked by the wait group that
@@ -425,6 +654,97 @@ new file mode 100644
 +		})
 +	}
 +}
+diff --git a/feature/taildroid/localapi.go b/feature/taildroid/localapi.go
+index 8cc668d..8a3bfb1 100644
+--- a/feature/taildroid/localapi.go
++++ b/feature/taildroid/localapi.go
+@@ -6,6 +6,7 @@
+ 	"encoding/json"
+ 	"io"
+ 	"net/http"
++	"os"
+ 	"strings"
+ 
+ 	"tailscale.com/feature/taildrop"
+@@ -19,7 +20,22 @@ type taildropMode struct {
+ }
+ 
+ func modeForRoot(root string) taildropMode {
+-	return taildropMode{DirectFileRoot: root, DirectFileModeActive: root != ""}
++	mode := taildropMode{DirectFileRoot: root}
++	if root == "" {
++		return mode
++	}
++	info, err := os.Stat(root)
++	if err != nil || !info.IsDir() {
++		return mode
++	}
++	// Emulated storage may reject writes before first unlock, even for root.
++	probe, err := os.CreateTemp(root, ".taildroid-write-*")
++	if err == nil {
++		closeErr := probe.Close()
++		removeErr := os.Remove(probe.Name())
++		mode.DirectFileModeActive = closeErr == nil && removeErr == nil
++	}
++	return mode
+ }
+ 
+ type runtimeStatus struct {
+diff --git a/feature/taildroid/localapi_test.go b/feature/taildroid/localapi_test.go
+new file mode 100644
+index 0000000..a831437
+--- /dev/null
++++ b/feature/taildroid/localapi_test.go
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package taildroid
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestModeForRootRequiresWritableDirectory(t *testing.T) {
++	dir := t.TempDir()
++	file := filepath.Join(t.TempDir(), "not-a-directory")
++	if err := os.WriteFile(file, nil, 0600); err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name, root string
++		writable   bool
++	}{
++		{"disabled", "", false},
++		{"missing", filepath.Join(dir, "unmounted"), false},
++		{"regular file", file, false},
++		{"writable directory", dir, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := modeForRoot(tc.root); got.DirectFileRoot != tc.root || got.DirectFileModeActive != tc.writable {
++				t.Errorf("modeForRoot = %+v; want path %q, writable %t", got, tc.root, tc.writable)
++			}
++		})
++	}
++	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
++		t.Errorf("probe left entries %v, err %v", entries, err)
++	}
++}
++
++func TestModeForRootUnwritableDirectory(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0500); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { os.Chmod(dir, 0700) })
++	if os.Getuid() == 0 {
++		t.Skip("root can write to a directory without its write bit")
++	}
++	if got := modeForRoot(dir); got.DirectFileRoot != dir || got.DirectFileModeActive {
++		t.Fatalf("modeForRoot = %+v; want path %q, not writable", got, dir)
++	}
++}
 diff --git a/hostinfo/hostinfo_android.go b/hostinfo/hostinfo_android.go
 --- a/hostinfo/hostinfo_android.go
 +++ b/hostinfo/hostinfo_android.go
@@ -453,9 +773,10 @@ diff --git a/hostinfo/hostinfo_android.go b/hostinfo/hostinfo_android.go
  	}
 diff --git a/ipn/ipnlocal/android_state_test.go b/ipn/ipnlocal/android_state_test.go
 new file mode 100644
+index 0000000..c05f26f
 --- /dev/null
 +++ b/ipn/ipnlocal/android_state_test.go
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,44 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package ipnlocal
@@ -464,31 +785,56 @@ new file mode 100644
 +	"path/filepath"
 +	"testing"
 +
++	"tailscale.com/ipn"
 +	"tailscale.com/ipn/store"
++	"tailscale.com/ipn/store/mem"
++	"tailscale.com/types/opt"
 +)
 +
-+func TestAndroidFileStateNotEncrypted(t *testing.T) {
++type encryptedTestStore struct {
++	ipn.StateStore
++	ipn.EncryptedStateStore
++}
++
++type unencryptedTestStore struct{ ipn.StateStore }
++
++func TestAndroidStateEncryption(t *testing.T) {
 +	s, err := store.NewFileStore(t.Logf, filepath.Join(t.TempDir(), "tailscaled.state"))
 +	if err != nil {
 +		t.Fatal(err)
 +	}
-+	b := &LocalBackend{store: s}
-+	if got := b.stateEncryptedForOS("android"); !got.EqualBool(false) {
-+		t.Fatalf("Android file store reports StateEncrypted=%v", got)
++	for _, tc := range []struct {
++		name  string
++		store ipn.StateStore
++		want  opt.Bool
++	}{
++		{"file", s, opt.NewBool(false)},
++		{"memory", new(mem.Store), opt.Bool("")},
++		{"encrypted", encryptedTestStore{}, opt.NewBool(true)},
++		{"unmarked", unencryptedTestStore{}, opt.NewBool(false)},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			b := &LocalBackend{store: tc.store}
++			if got := b.stateEncryptedForOS("android"); got != tc.want {
++				t.Errorf("StateEncrypted = %q; want %q", got, tc.want)
++			}
++		})
 +	}
 +}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
+index b7f0146..8bb4e79 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,8 @@
  	"tailscale.com/ipn/ipnauth"
  	"tailscale.com/ipn/ipnext"
  	"tailscale.com/ipn/ipnstate"
 +	"tailscale.com/ipn/store"
++	memstore "tailscale.com/ipn/store/mem"
  	"tailscale.com/log/sockstatlog"
  	"tailscale.com/logpolicy"
  	"tailscale.com/net/dns"
-@@ -9381,8 +9382,17 @@
+@@ -9381,8 +9383,22 @@ func maybeUsernameOf(actor ipnauth.Actor) string {
  )
  
  func (b *LocalBackend) stateEncrypted() opt.Bool {
@@ -500,15 +846,21 @@ diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
 +func (b *LocalBackend) stateEncryptedForOS(goos string) opt.Bool {
 +	switch goos {
 +	case "android":
-+		if _, ok := b.store.(*store.FileStore); ok {
++		switch b.store.(type) {
++		case *memstore.Store:
++			return opt.Bool("")
++		case *store.FileStore:
 +			return opt.NewBool(false)
++		default:
++			_, ok := b.store.(ipn.EncryptedStateStore)
++			return opt.NewBool(ok)
 +		}
-+		return opt.NewBool(true)
 +	case "ios":
  		return opt.NewBool(true)
  	case "darwin":
  		switch {
 diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/captivedetection.go
+index 024d136..f8dd4a4 100644
 --- a/net/captivedetection/captivedetection.go
 +++ b/net/captivedetection/captivedetection.go
 @@ -18,7 +18,6 @@
@@ -519,7 +871,7 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
  	"tailscale.com/tailcfg"
  	"tailscale.com/types/logger"
  )
-@@ -30,10 +29,6 @@
+@@ -30,10 +29,6 @@ type Detector struct {
  	// httpClient is the HTTP client that is used for captive portal detection. It is configured
  	// to not follow redirects, have a short timeout and no keep-alive.
  	httpClient *http.Client
@@ -530,18 +882,33 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
  	// logf is the logger used for logging messages. If it is nil, log.Printf is used.
  	logf logger.Logf
  }
-@@ -85,6 +80,10 @@
+@@ -74,17 +69,22 @@ func (d *Detector) Now() time.Time {
+ // This function might take a while to return, as it will attempt to detect a captive portal on all available interfaces
+ // by performing multiple HTTP requests. It should be called in a separate goroutine if you want to avoid blocking.
+ func (d *Detector) Detect(ctx context.Context, netMon *netmon.Monitor, derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.DERPRegionID) (found bool) {
+-	return d.detectCaptivePortalWithGOOS(ctx, netMon, derpMap, preferredDERPRegionID, runtime.GOOS)
++	return d.DetectOnState(ctx, netMon.InterfaceState(), derpMap, preferredDERPRegionID)
+ }
+ 
+-func (d *Detector) detectCaptivePortalWithGOOS(ctx context.Context, netMon *netmon.Monitor, derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.DERPRegionID, goos string) (found bool) {
+-	ifState := netMon.InterfaceState()
++// DetectOnState runs detection against a fixed interface snapshot.
++func (d *Detector) DetectOnState(ctx context.Context, ifState *netmon.State, derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.DERPRegionID) (found bool) {
+ 	if !ifState.AnyInterfaceUp() {
+ 		d.logf("[v2] DetectCaptivePortal: no interfaces up, returning false")
+ 		return false
  	}
  
++	goos := runtime.GOOS
  	endpoints := availableEndpoints(derpMap, preferredDERPRegionID, d.logf, goos)
 +	wifi := ""
 +	if goos == "android" {
-+		wifi = activeAndroidPortalWiFi(ifState)
++		wifi = AndroidPortalWiFi(ifState)
 +	}
  
  	// Here we try detecting a captive portal using *all* available interfaces on the system
  	// that have a IPv4 address. We consider to have found a captive portal when any interface
-@@ -93,6 +92,12 @@
+@@ -93,6 +93,12 @@ func (d *Detector) detectCaptivePortalWithGOOS(ctx context.Context, netMon *netm
  	// the captive portal alert thrown by the system. If no default route interface is known,
  	// we need to try with anything that might remotely resemble a Wi-Fi interface.
  	for ifName, i := range ifState.Interface {
@@ -554,13 +921,13 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
  		if !i.IsUp() || i.IsLoopback() || interfaceNameDoesNotNeedCaptiveDetection(ifName, goos) {
  			continue
  		}
-@@ -114,6 +119,16 @@
- 
- 	d.logf("DetectCaptivePortal(found=false)")
+@@ -116,6 +122,18 @@ func (d *Detector) detectCaptivePortalWithGOOS(ctx context.Context, netMon *netm
  	return false
-+}
-+
-+func activeAndroidPortalWiFi(state *netmon.State) string {
+ }
+ 
++// AndroidPortalWiFi returns the Wi-Fi interface that alone will be probed,
++// or empty when detection must consider multiple interfaces.
++func AndroidPortalWiFi(state *netmon.State) string {
 +	name := state.DefaultRouteInterface
 +	if strings.HasPrefix(name, "wlan") && !interfaceNameDoesNotNeedCaptiveDetection(name, "android") &&
 +		state.Interface[name].IsUp() && len(state.InterfaceIPs[name]) != 0 {
@@ -568,10 +935,12 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
 +	}
 +	// Cellular may remain the default until the Wi-Fi portal is cleared.
 +	return ""
- }
- 
++}
++
  // interfaceNameDoesNotNeedCaptiveDetection returns true if an interface does not require captive portal detection
-@@ -128,7 +143,11 @@
+ // based on its name. This is useful to avoid making unnecessary HTTP requests on interfaces that are known to not
+ // require it. We also avoid making requests on the interface prefixes "pdp" and "rmnet", which are cellular data
+@@ -128,7 +146,11 @@ func interfaceNameDoesNotNeedCaptiveDetection(ifName string, goos string) bool {
  	} else if goos == "darwin" || goos == "ios" {
  		excludedPrefixes = append(excludedPrefixes, "pdp", "awdl", "bridge", "ap", "utun", "tap", "llw", "anpi", "lo", "stf", "gif", "xhc", "pktap")
  	} else if goos == "android" {
@@ -584,7 +953,7 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
  	}
  	for _, prefix := range excludedPrefixes {
  		if strings.HasPrefix(ifName, prefix) {
-@@ -191,6 +210,13 @@
+@@ -191,6 +213,13 @@ func (d *Detector) detectOnInterface(ctx context.Context, ifIndex int, endpoints
  	return false
  }
  
@@ -598,7 +967,7 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
  // verifyCaptivePortalEndpoint checks if the given Endpoint is a captive portal by making an HTTP request to the
  // given Endpoint URL using the interface with index ifIndex, and checking if the response looks like a captive portal.
  func (d *Detector) verifyCaptivePortalEndpoint(ctx context.Context, e Endpoint, ifIndex int) (found bool, err error) {
-@@ -202,7 +228,7 @@
+@@ -202,7 +231,7 @@ func (d *Detector) verifyCaptivePortalEndpoint(ctx context.Context, e Endpoint,
  	v.Add("t", strconv.Itoa(int(d.Now().Unix())))
  	u.RawQuery = v.Encode()
  
@@ -607,23 +976,23 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
  	if err != nil {
  		return false, err
  	}
-@@ -214,13 +240,8 @@
+@@ -214,14 +243,9 @@ func (d *Detector) verifyCaptivePortalEndpoint(ctx context.Context, e Endpoint,
  		// Note: the set of valid characters in a challenge and the total
  		// length is limited; see isChallengeChar in cmd/derper for more
  		// details.
 -		chal := "ts_" + e.URL.Host
 -		req.Header.Set("X-Tailscale-Challenge", chal)
--	}
--
++		req.Header.Set("X-Tailscale-Challenge", e.challenge())
+ 	}
+ 
 -	d.mu.Lock()
 -	d.currIfIndex = ifIndex
 -	d.mu.Unlock()
-+		req.Header.Set("X-Tailscale-Challenge", e.challenge())
-+	}
- 
+-
  	// Make the actual request, and check if the response looks like a captive portal or not.
  	r, err := d.httpClient.Do(req)
-@@ -232,15 +253,16 @@
+ 	if err != nil {
+@@ -232,15 +256,16 @@ func (d *Detector) verifyCaptivePortalEndpoint(ctx context.Context, e Endpoint,
  }
  
  func (d *Detector) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -646,6 +1015,7 @@ diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/cap
  	}
  
 diff --git a/net/captivedetection/captivedetection_test.go b/net/captivedetection/captivedetection_test.go
+index 6b09ca0..71d53f0 100644
 --- a/net/captivedetection/captivedetection_test.go
 +++ b/net/captivedetection/captivedetection_test.go
 @@ -5,8 +5,10 @@
@@ -659,14 +1029,10 @@ diff --git a/net/captivedetection/captivedetection_test.go b/net/captivedetectio
  	"net/url"
  	"runtime"
  	"strconv"
-@@ -33,6 +35,35 @@
- 	for _, e := range endpoints {
- 		if e.URL.Scheme != "http" {
- 			t.Errorf("Expected HTTP URL in Endpoint, got HTTPS")
-+		}
-+	}
-+}
-+
+@@ -37,6 +39,35 @@ func TestAvailableEndpointsAlwaysAtLeastTwo(t *testing.T) {
+ 	}
+ }
+ 
 +func TestAndroidPortalUsesActiveWiFiAndLiteralEndpoints(t *testing.T) {
 +	for _, name := range []string{"v4-rmnet_data0", "rmnet_data0", "ap0", "wlan1", "rndis0", "ncm0", "bt-pan", "usb0"} {
 +		if !interfaceNameDoesNotNeedCaptiveDetection(name, "android") {
@@ -678,11 +1044,11 @@ diff --git a/net/captivedetection/captivedetection_test.go b/net/captivedetectio
 +		Interface:             map[string]netmon.Interface{"wlan0": {Interface: &net.Interface{Name: "wlan0", Flags: net.FlagUp}}},
 +		InterfaceIPs:          map[string][]netip.Prefix{"wlan0": {netip.MustParsePrefix("192.168.0.4/24")}},
 +	}
-+	if got := activeAndroidPortalWiFi(s); got != "wlan0" {
++	if got := AndroidPortalWiFi(s); got != "wlan0" {
 +		t.Fatalf("active portal Wi-Fi = %q", got)
 +	}
 +	s.DefaultRouteInterface = "rmnet0"
-+	if got := activeAndroidPortalWiFi(s); got != "" || interfaceNameDoesNotNeedCaptiveDetection("wlan0", "android") {
++	if got := AndroidPortalWiFi(s); got != "" || interfaceNameDoesNotNeedCaptiveDetection("wlan0", "android") {
 +		t.Fatal("Wi-Fi must remain eligible while cellular is the default")
 +	}
 +	endpoints := availableEndpoints(nil, 0, t.Logf, "android")
@@ -692,10 +1058,14 @@ diff --git a/net/captivedetection/captivedetection_test.go b/net/captivedetectio
 +	for _, ep := range endpoints {
 +		if _, err := netip.ParseAddr(ep.URL.Hostname()); err != nil {
 +			t.Errorf("Android endpoint requires DNS: %s", ep.URL)
- 		}
- 	}
- }
-@@ -150,3 +181,17 @@
++		}
++	}
++}
++
+ func TestDetectCaptivePortalReturnsFalse(t *testing.T) {
+ 	d := NewDetector(t.Logf)
+ 	found := d.Detect(context.Background(), netmon.NewStatic(), nil, 0)
+@@ -150,3 +181,17 @@ func TestAgainstDERPHandler(t *testing.T) {
  		t.Errorf("verifyCaptivePortalEndpoint = %v, want false", found)
  	}
  }
@@ -889,12 +1259,14 @@ new file mode 100644
 +	return sockErr
 +}
 diff --git a/net/dns/android_discovery.go b/net/dns/android_discovery.go
+index 4f11dc3..be3c6f4 100644
 --- a/net/dns/android_discovery.go
 +++ b/net/dns/android_discovery.go
-@@ -5,12 +5,50 @@
+@@ -5,13 +5,84 @@
  import (
  	"context"
  	"errors"
++	"fmt"
 +	"net/netip"
  	"slices"
 +	"strings"
@@ -903,25 +1275,27 @@ diff --git a/net/dns/android_discovery.go b/net/dns/android_discovery.go
  )
  
  var errAndroidUplinkChanged = errors.New("Android uplink changed during DNS discovery")
+ 
++var errAndroidDNSInterfaceMismatch = fmt.Errorf("Android connectivity DNS is not on the default uplink: %w", ErrGetBaseConfigNoResolvers)
 +
-+func discoverAndroidDNS(parent context.Context, command func(context.Context, string, ...string) ([]byte, error)) (OSConfig, error) {
++func discoverAndroidDNS(parent context.Context, defaultInterface func() string, command func(context.Context, string, ...string) ([]byte, error)) (OSConfig, error) {
 +	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
-+	output, err := command(ctx, "dumpsys", "connectivity")
++	netID, ns, err := readAndroidConnectivityDNS(ctx, defaultInterface, command)
 +	cancel()
-+	if err == nil {
-+		if netID, ns := androidDefaultNameservers(string(output)); len(ns) > 0 {
-+			resolverCtx, cancel := context.WithTimeout(parent, 3*time.Second)
-+			defer cancel()
-+			var broken map[netip.Addr]bool
-+			if output, err := command(resolverCtx, "dumpsys", "dnsresolver"); err == nil {
-+				broken = androidBrokenNameservers(string(output), netID)
-+			}
-+			return OSConfig{Nameservers: orderAndroidNameservers(ns, broken)}, nil
++	if errors.Is(err, errAndroidDNSInterfaceMismatch) {
++		return OSConfig{}, err
++	}
++	if len(ns) > 0 {
++		resolverCtx, cancel := context.WithTimeout(parent, 3*time.Second)
++		defer cancel()
++		var broken map[netip.Addr]bool
++		if output, err := command(resolverCtx, "dumpsys", "dnsresolver"); err == nil {
++			broken = androidBrokenNameservers(string(output), netID)
 +		}
++		return OSConfig{Nameservers: orderAndroidNameservers(ns, broken)}, nil
 +	}
 +	ctx, cancel = context.WithTimeout(parent, 2*time.Second)
 +	defer cancel()
-+	var ns []netip.Addr
 +	for _, prop := range []string{"net.dns1", "net.dns2", "net.dns3", "net.dns4"} {
 +		if ctx.Err() != nil {
 +			break
@@ -939,11 +1313,56 @@ diff --git a/net/dns/android_discovery.go b/net/dns/android_discovery.go
 +	}
 +	return OSConfig{Nameservers: orderAndroidNameservers(ns, nil)}, nil
 +}
- 
++
++func readAndroidConnectivityDNS(ctx context.Context, defaultInterface func() string, command func(context.Context, string, ...string) ([]byte, error)) (string, []netip.Addr, error) {
++	var mismatch error
++	var want string
++	for _, delay := range [...]time.Duration{0, 50 * time.Millisecond, 150 * time.Millisecond} {
++		if delay != 0 {
++			timer := time.NewTimer(delay)
++			select {
++			case <-ctx.Done():
++				timer.Stop()
++				return "", nil, mismatch
++			case <-timer.C:
++			}
++		}
++		output, err := command(ctx, "dumpsys", "connectivity")
++		if err != nil {
++			break
++		}
++		netID, iface, ns := androidDefaultNameservers(string(output))
++		// 464XLAT's stacked interface shares its parent DNS.
++		if current := strings.TrimPrefix(defaultInterface(), "v4-"); current != "" {
++			want = current
++		}
++		if want == "" || iface == want || (iface == "" && len(ns) == 0 && mismatch == nil) {
++			return netID, ns, nil
++		}
++		mismatch = fmt.Errorf("%w (connectivity %q, RTNL %q)", errAndroidDNSInterfaceMismatch, iface, want)
++	}
++	return "", nil, mismatch
++}
++
  type androidDNSFlight struct {
  	done       chan struct{}
+ 	superseded chan struct{}
+@@ -52,7 +123,11 @@ func (d *androidDNSDiscovery) lookup(ctx context.Context, read func(context.Cont
+ 			defer cancel()
+ 			cfg, err := read(readCtx)
+ 			d.mu.Lock()
+-			f.cfg, f.err, f.expires = cfg, err, time.Now().Add(5*time.Second)
++			ttl := 5 * time.Second
++			if errors.Is(err, errAndroidDNSInterfaceMismatch) {
++				ttl = 250 * time.Millisecond
++			}
++			f.cfg, f.err, f.expires = cfg, err, time.Now().Add(ttl)
+ 			close(f.done)
+ 			d.mu.Unlock()
+ 		}()
 diff --git a/net/dns/android_firewall.go b/net/dns/android_firewall.go
 new file mode 100644
+index 0000000..40d7f29
 --- /dev/null
 +++ b/net/dns/android_firewall.go
 @@ -0,0 +1,130 @@
@@ -998,7 +1417,7 @@ new file mode 100644
 +				"--dport", "53", "-j", "DNAT", "--to-destination", net.JoinHostPort(addr.String(), "53")})
 +		}
 +		if tun != "" && tun != "userspace-networking" {
-+			for _, iface := range []string{tun, "tun+", "ap0", "wlan1", "rndis0", "ncm0", "bt-pan", "usb0"} {
++			for _, iface := range []string{tun, "tun+", "ap+", "swlan+", "wlan1", "rndis+", "ncm+", "usb+", "bt-pan"} {
 +				pre.rules = append(pre.rules, []string{"-i", iface, "-j", "RETURN"})
 +			}
 +			pre.rules = append(pre.rules, []string{"-j", outputChain})
@@ -1079,9 +1498,10 @@ new file mode 100644
 +}
 diff --git a/net/dns/android_firewall_test.go b/net/dns/android_firewall_test.go
 new file mode 100644
+index 0000000..971c1c4
 --- /dev/null
 +++ b/net/dns/android_firewall_test.go
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,85 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +//go:build linux
@@ -1142,13 +1562,14 @@ new file mode 100644
 +	}
 +	apply(target)
 +	pre := f["ts-android-dnspre"]
-+	for _, iface := range []string{"ap0", "wlan1", "rndis0", "ncm0", "bt-pan", "usb0", "tailscale0", "tun+"} {
-+		if !slices.Contains(pre[:len(pre)-1], "-i "+iface+" -j RETURN") {
-+			t.Errorf("missing exemption before DNAT for %s", iface)
-+		}
++	wantPre := []string{
++		"-i tailscale0 -j RETURN", "-i tun+ -j RETURN",
++		"-i ap+ -j RETURN", "-i swlan+ -j RETURN", "-i wlan1 -j RETURN",
++		"-i rndis+ -j RETURN", "-i ncm+ -j RETURN", "-i usb+ -j RETURN", "-i bt-pan -j RETURN",
++		"-j ts-android-dns",
 +	}
-+	if pre[len(pre)-1] != "-j ts-android-dns" {
-+		t.Fatalf("last prerouting rule = %s", pre[len(pre)-1])
++	if !slices.Equal(pre, wantPre) {
++		t.Fatalf("PREROUTING rules = %v; want %v", pre, wantPre)
 +	}
 +	f["ts-android-dns"] = nil // netd flushed rules but left the chain
 +	f["PREROUTING"] = nil     // netd removed the hook
@@ -1166,11 +1587,99 @@ new file mode 100644
 +		t.Fatalf("userspace mode left kernel rules: %v", f)
 +	}
 +}
+diff --git a/net/dns/android_nameservers.go b/net/dns/android_nameservers.go
+index db4799c..006d15c 100644
+--- a/net/dns/android_nameservers.go
++++ b/net/dns/android_nameservers.go
+@@ -12,8 +12,7 @@
+ 	"tailscale.com/net/tsaddr"
+ )
+ 
+-func androidDefaultNameservers(dump string) (string, []netip.Addr) {
+-	var netID string
++func androidDefaultNameservers(dump string) (netID, iface string, nameservers []netip.Addr) {
+ 	for line := range strings.SplitSeq(dump, "\n") {
+ 		if id, ok := strings.CutPrefix(strings.TrimSpace(line), "Active default network: "); ok {
+ 			netID = strings.TrimSpace(id)
+@@ -21,7 +20,7 @@ func androidDefaultNameservers(dump string) (string, []netip.Addr) {
+ 		}
+ 	}
+ 	if netID == "" {
+-		return "", nil
++		return "", "", nil
+ 	}
+ 	// NetworkAgentInfo includes the ID and LinkProperties on one line.
+ 	needle := "network{" + netID + "}"
+@@ -29,6 +28,11 @@ func androidDefaultNameservers(dump string) (string, []netip.Addr) {
+ 		if !strings.Contains(line, needle) {
+ 			continue
+ 		}
++		if _, field, ok := strings.Cut(line, "InterfaceName: "); ok {
++			if fields := strings.Fields(field); len(fields) > 0 {
++				iface = strings.TrimRight(fields[0], ",}]")
++			}
++		}
+ 		_, fields, ok := strings.Cut(line, "DnsAddresses: [")
+ 		if !ok {
+ 			continue
+@@ -37,13 +41,12 @@ func androidDefaultNameservers(dump string) (string, []netip.Addr) {
+ 		if !ok {
+ 			continue
+ 		}
+-		var ns []netip.Addr
+ 		for _, addr := range strings.FieldsFunc(addrs, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) {
+-			ns = appendAndroidNameserver(ns, strings.TrimPrefix(addr, "/"))
++			nameservers = appendAndroidNameserver(nameservers, strings.TrimPrefix(addr, "/"))
+ 		}
+-		return netID, ns
++		return netID, iface, nameservers
+ 	}
+-	return netID, nil
++	return netID, iface, nil
+ }
+ 
+ func appendAndroidNameserver(addrs []netip.Addr, text string) []netip.Addr {
+diff --git a/net/dns/android_nameservers_test.go b/net/dns/android_nameservers_test.go
+index c1a66ba..f33d854 100644
+--- a/net/dns/android_nameservers_test.go
++++ b/net/dns/android_nameservers_test.go
+@@ -12,7 +12,7 @@
+ func TestAndroidDefaultNameservers(t *testing.T) {
+ 	const connectivity = `Active default network: 103
+   NetworkAgentInfo{network{102} lp{DnsAddresses: [ /10.0.0.1 ]}}
+-  NetworkAgentInfo{network{103} lp{DnsAddresses: [ /2409:8a62:3b56:3230::1, /192.168.8.4, /119.29.29.29, /2001:4860::8888, /192.168.8.5, /192.168.8.4, /100.100.100.100, /:: ]}}`
++  NetworkAgentInfo{network{103} lp{InterfaceName: wlan0 DnsAddresses: [ /2409:8a62:3b56:3230::1, /192.168.8.4, /119.29.29.29, /2001:4860::8888, /192.168.8.5, /192.168.8.4, /100.100.100.100, /:: ]}}`
+ 	const resolver = `NetId: 102
+   DNS servers:
+     192.168.8.4 (BROKEN)
+@@ -32,9 +32,9 @@ func TestAndroidDefaultNameservers(t *testing.T) {
+ 	good4b := netip.MustParseAddr("119.29.29.29")
+ 	good6 := netip.MustParseAddr("2001:4860::8888")
+ 	bad4 := netip.MustParseAddr("192.168.8.5")
+-	netID, got := androidDefaultNameservers(connectivity)
+-	if want := []netip.Addr{bad6, good4, good4b, good6, bad4}; netID != "103" || !slices.Equal(got, want) {
+-		t.Fatalf("default network = %q, %v; want 103, %v", netID, got, want)
++	netID, iface, got := androidDefaultNameservers(connectivity)
++	if want := []netip.Addr{bad6, good4, good4b, good6, bad4}; netID != "103" || iface != "wlan0" || !slices.Equal(got, want) {
++		t.Fatalf("default network = %q, %q, %v; want 103, wlan0, %v", netID, iface, got, want)
+ 	}
+ 	broken := androidBrokenNameservers(resolver, netID)
+ 	if len(broken) != 2 || !broken[bad6] || !broken[bad4] {
+@@ -43,7 +43,7 @@ func TestAndroidDefaultNameservers(t *testing.T) {
+ 	if want := []netip.Addr{good4, good4b, good6, bad6, bad4}; !slices.Equal(orderAndroidNameservers(got, broken), want) {
+ 		t.Errorf("ordered nameservers = %v, want %v", orderAndroidNameservers(got, broken), want)
+ 	}
+-	if netID, ns := androidDefaultNameservers("Active default network: 103\nNetworkAgentInfo{network{102} lp{DnsAddresses: [/10.0.0.1]}}"); netID != "103" || len(ns) != 0 {
++	if netID, _, ns := androidDefaultNameservers("Active default network: 103\nNetworkAgentInfo{network{102} lp{DnsAddresses: [/10.0.0.1]}}"); netID != "103" || len(ns) != 0 {
+ 		t.Errorf("default network without nameservers = %q, %v", netID, ns)
+ 	}
+ }
 diff --git a/net/dns/android_query_test.go b/net/dns/android_query_test.go
 new file mode 100644
+index 0000000..9ce063e
 --- /dev/null
 +++ b/net/dns/android_query_test.go
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,80 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package dns
@@ -1178,14 +1687,16 @@ new file mode 100644
 +import (
 +	"context"
 +	"errors"
++	"fmt"
 +	"net/netip"
++	"slices"
 +	"testing"
 +	"time"
 +)
 +
 +func TestAndroidGetpropFallbackContext(t *testing.T) {
 +	var dumpsysCtx context.Context
-+	got, err := discoverAndroidDNS(t.Context(), func(ctx context.Context, command string, args ...string) ([]byte, error) {
++	got, err := discoverAndroidDNS(t.Context(), func() string { return "" }, func(ctx context.Context, command string, args ...string) ([]byte, error) {
 +		if command == "dumpsys" {
 +			dumpsysCtx = ctx
 +			return nil, context.DeadlineExceeded
@@ -1203,6 +1714,40 @@ new file mode 100644
 +	})
 +	if err != nil || len(got.Nameservers) != 1 || got.Nameservers[0] != netip.MustParseAddr("192.0.2.53") {
 +		t.Fatalf("getprop fallback = %v, %v", got, err)
++	}
++}
++
++func TestAndroidDiscoveryWaitsForMatchingUplink(t *testing.T) {
++	for _, settle := range []bool{true, false} {
++		t.Run(fmt.Sprintf("settles=%t", settle), func(t *testing.T) {
++			var calls int
++			var gotNetwork string
++			cfg, err := discoverAndroidDNS(t.Context(), func() string { return "v4-rmnet_data0" },
++				func(_ context.Context, command string, args ...string) ([]byte, error) {
++					switch {
++					case command == "dumpsys" && args[0] == "connectivity":
++						calls++
++						id, iface, server := "100", "wlan0", "192.0.2.53"
++						if settle && calls == 2 {
++							id, iface, server = "101", "rmnet_data0", "192.0.2.54"
++						}
++						gotNetwork = id
++						return fmt.Appendf(nil, "Active default network: %s\nNetworkAgentInfo{network{%s} lp{InterfaceName: %s DnsAddresses: [/%s]}}", id, id, iface, server), nil
++					case command == "dumpsys" && args[0] == "dnsresolver" && gotNetwork == "101":
++						return nil, nil
++					default:
++						t.Fatalf("unexpected command %s %v for network %s", command, args, gotNetwork)
++						return nil, nil
++					}
++				})
++			if settle {
++				if err != nil || calls != 2 || !slices.Equal(cfg.Nameservers, []netip.Addr{netip.MustParseAddr("192.0.2.54")}) {
++					t.Fatalf("discovery after %d snapshots = %v, %v; want current cellular DNS", calls, cfg.Nameservers, err)
++				}
++			} else if calls != 3 || !errors.Is(err, errAndroidDNSInterfaceMismatch) || len(cfg.Nameservers) != 0 {
++				t.Fatalf("discovery after %d snapshots = %v, %v; want bounded retry and no stale DNS", calls, cfg.Nameservers, err)
++			}
++		})
 +	}
 +}
 +
@@ -1272,6 +1817,7 @@ diff --git a/net/dns/manager.go b/net/dns/manager.go
  	if err != nil {
  		return outbs, err
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
+index 98f8e07..5f7945b 100644
 --- a/net/dns/manager_android.go
 +++ b/net/dns/manager_android.go
 @@ -5,8 +5,6 @@
@@ -1283,23 +1829,34 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
  	"net/netip"
  	"os"
  	"os/exec"
-@@ -19,15 +17,9 @@
+@@ -18,20 +16,20 @@
+ 	"tailscale.com/control/controlknobs"
  	"tailscale.com/health"
  	"tailscale.com/net/dns/resolvconffile"
++	"tailscale.com/net/dns/resolver"
  	"tailscale.com/net/dnscache"
 -	"tailscale.com/tsconst"
++	"tailscale.com/net/netmon"
  	"tailscale.com/types/logger"
  	"tailscale.com/util/eventbus"
  	"tailscale.com/util/syspolicy/policyclient"
--)
--
+ )
+ 
 -const (
 -	androidDNSChain      = "ts-android-dns"
 -	androidDNSPrerouting = "ts-android-dnspre"
- )
- 
+-)
+-
  var androidDiscovery androidDNSDiscovery
-@@ -107,10 +99,8 @@
+ 
++func init() {
++	resolver.HookAndroidNameservers.Set(AndroidNameservers)
++}
++
+ var androidNameserverHealth struct {
+ 	mu        sync.Mutex
+ 	unhealthy map[netip.Addr]time.Time
+@@ -107,10 +105,8 @@ func AndroidNameservers(ctx context.Context) []netip.Addr {
  }
  
  type androidManager struct {
@@ -1312,7 +1869,7 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
  }
  
  func NewOSConfigurator(logf logger.Logf, _ *health.Tracker, _ *eventbus.Bus, _ policyclient.Client, _ *controlknobs.Knobs, tun string) (OSConfigurator, error) {
-@@ -127,30 +117,9 @@
+@@ -127,30 +123,12 @@ func readAndroidBaseConfig(parent context.Context) (OSConfig, error) {
  	if config, err := resolvconffile.ParseFile(resolvConf); err == nil && len(config.Nameservers) > 0 {
  		return OSConfig{Nameservers: orderAndroidNameservers(config.Nameservers, nil), SearchDomains: config.SearchDomains}, nil
  	}
@@ -1340,13 +1897,16 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 -		return OSConfig{}, ErrGetBaseConfigNoResolvers
 -	}
 -	return OSConfig{Nameservers: orderAndroidNameservers(ns, nil)}, nil
-+	return discoverAndroidDNS(parent, func(ctx context.Context, command string, args ...string) ([]byte, error) {
++	return discoverAndroidDNS(parent, func() string {
++		name, _ := netmon.DefaultRouteInterface()
++		return name
++	}, func(ctx context.Context, command string, args ...string) ([]byte, error) {
 +		return exec.CommandContext(ctx, "/system/bin/"+command, args...).Output()
 +	})
  }
  
  func shouldSkipAndroidOSDNS(tun, dnsMode string) bool {
-@@ -159,7 +128,6 @@
+@@ -159,7 +137,6 @@ func shouldSkipAndroidOSDNS(tun, dnsMode string) bool {
  
  func (m *androidManager) SetDNS(cfg OSConfig) error {
  	if shouldSkipAndroidOSDNS(m.tun, os.Getenv("TAILDROID_DNS_MODE")) {
@@ -1354,7 +1914,7 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
  		cfg.Nameservers = nil
  	}
  	var targets [2]netip.Addr
-@@ -174,19 +142,13 @@
+@@ -174,19 +151,13 @@ func (m *androidManager) SetDNS(cfg OSConfig) error {
  	}
  	var v4err error
  	for i, addr := range targets {
@@ -1374,7 +1934,7 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
  	}
  	return v4err
  }
-@@ -202,75 +164,5 @@
+@@ -202,75 +173,5 @@ func (m *androidManager) setFamily(ipv6 bool, addr netip.Addr) error {
  	if err != nil {
  		return err
  	}
@@ -1434,8 +1994,7 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 -		}
 -	}
 -	return nil
-+	return ensureAndroidDNSRules(ipt, m.tun, addr)
- }
+-}
 -
 -func (m *androidManager) addPrerouting(ipt *iptables.IPTables, table string, jump, hook []string) error {
 -	if err := ipt.NewChain(table, androidDNSPrerouting); err != nil {
@@ -1450,22 +2009,269 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 -		return err
 -	}
 -	return ipt.Insert(table, "PREROUTING", 1, hook...)
--}
++	return ensureAndroidDNSRules(ipt, m.tun, addr)
+ }
+diff --git a/net/dns/resolver/android_forwarding_test.go b/net/dns/resolver/android_forwarding_test.go
+new file mode 100644
+index 0000000..2d3f58d
+--- /dev/null
++++ b/net/dns/resolver/android_forwarding_test.go
+@@ -0,0 +1,159 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package resolver
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"strconv"
++	"testing"
++	"time"
++
++	dns "golang.org/x/net/dns/dnsmessage"
++	"tailscale.com/health"
++	"tailscale.com/net/netmon"
++	"tailscale.com/tstest"
++	"tailscale.com/types/dnstype"
++	"tailscale.com/types/nettype"
++	"tailscale.com/util/dnsname"
++	"tailscale.com/util/eventbus/eventbustest"
++)
++
++func TestAndroidPacketListenerSelection(t *testing.T) {
++	bypass := nettype.MakePacketListenerWithNetIP(new(net.ListenConfig))
++	tstest.Replace(t, &androidBypassPacketListener, bypass)
++	fwd := new(forwarder)
++	for _, tc := range []struct {
++		ip, goos string
++		bypass   bool
++	}{
++		{"192.0.2.1", "android", true},
++		{"2001:db8::1", "android", true},
++		{"100.64.0.1", "android", false},
++		{"::ffff:100.64.0.1", "android", false},
++		{"fd7a:115c:a1e0::1", "android", false},
++		{"127.0.0.1", "android", false},
++		{"::ffff:127.0.0.1", "android", false},
++		{"::1", "android", false},
++		{"192.0.2.1", "linux", false},
++	} {
++		got, err := fwd.packetListenerForOS(netip.MustParseAddr(tc.ip), tc.goos)
++		want := stdNetPacketListener
++		if tc.bypass {
++			want = bypass
++		}
++		if err != nil || got != want {
++			t.Errorf("%s on %s selected %v, %v; want %v", tc.ip, tc.goos, got, err, want)
++		}
++	}
++}
++
++func TestAndroidPeerAPIRawDNS(t *testing.T) {
++	name := dns.MustNewName("exit.example.")
++	for _, tc := range []struct {
++		name  string
++		qtype dns.Type
++		rcode dns.RCode
++		body  dns.ResourceBody
++	}{
++		{"NODATA", dns.TypeAAAA, dns.RCodeSuccess, nil},
++		{"MX", dns.TypeMX, dns.RCodeSuccess, &dns.MXResource{Pref: 10, MX: name}},
++		{"HTTPS", 65, dns.RCodeSuccess, &dns.UnknownResource{Type: 65, Data: []byte{0, 1, 0}}},
++		{"REFUSED", dns.TypeA, dns.RCodeRefused, nil},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			q := dns.Message{
++				Header:    dns.Header{ID: 0x4321, RecursionDesired: true},
++				Questions: []dns.Question{{Name: name, Type: tc.qtype, Class: dns.ClassINET}},
++			}
++			request, err := q.Pack()
++			if err != nil {
++				t.Fatal(err)
++			}
++			q.Header.Response, q.Header.RCode = true, tc.rcode
++			q.Authorities = []dns.Resource{{
++				Header: dns.ResourceHeader{Name: name, Type: dns.TypeSOA, Class: dns.ClassINET, TTL: 90},
++				Body:   &dns.SOAResource{NS: name, MBox: name, MinTTL: 90},
++			}}
++			if tc.body != nil {
++				q.Answers = []dns.Resource{{
++					Header: dns.ResourceHeader{Name: name, Type: tc.qtype, Class: dns.ClassINET, TTL: 300},
++					Body:   tc.body,
++				}}
++			}
++			response, err := q.Pack()
++			if err != nil {
++				t.Fatal(err)
++			}
++			for _, mode := range []string{"dnsproxyd", "discovered", "default"} {
++				if tc.rcode == dns.RCodeRefused && mode != "dnsproxyd" {
++					continue
++				}
++				t.Run(mode, func(t *testing.T) {
++					r := &Resolver{logf: t.Logf}
++					t.Cleanup(HookAndroidDNSQuery.SetForTest(func(_ context.Context, q []byte) ([]byte, error) {
++						if !bytes.Equal(q, request) {
++							t.Error("proxy received a rewritten DNS query")
++						}
++						if mode == "dnsproxyd" {
++							return response, nil
++						}
++						return nil, ErrAndroidDNSProxyUnavailable
++					}))
++					var calls int
++					t.Cleanup(HookAndroidNameservers.SetForTest(func(context.Context) []netip.Addr {
++						calls++
++						if mode == "discovered" {
++							return []netip.Addr{netstackUpstream.Addr()}
++						}
++						return nil
++					}))
++					if mode != "dnsproxyd" {
++						port := runDNSServer(t, &testDNSServerOptions{SkipUDP: true}, response, func(tcp bool, q []byte) {
++							if !tcp || !bytes.Equal(q, request) {
++								t.Error("fallback did not send the wire query over TCP")
++							}
++						})
++						bus := eventbustest.NewBus(t)
++						mon := netmon.NewStatic()
++						peer := netip.MustParseAddrPort("127.0.0.1:" + strconv.Itoa(int(port)))
++						dialer, _ := newNetstackDialer(t, mon, bus, peer)
++						r.forwarder = newForwarder(t.Logf, mon, nil, dialer, health.NewTracker(bus), nil)
++						t.Cleanup(func() { r.forwarder.Close() })
++						if mode == "default" {
++							r.forwarder.setRoutes(map[dnsname.FQDN][]*dnstype.Resolver{".": {{Addr: netstackUpstream.String()}}}, false)
++						}
++					}
++					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++					defer cancel()
++					got, err := r.handlePeerDNSQuery(ctx, request, netip.AddrPort{}, func(string) bool { return true }, "android")
++					if err != nil || !bytes.Equal(got, response) {
++						t.Fatalf("wire response = %x, %v; want %x", got, err, response)
++					}
++					if (mode == "dnsproxyd") != (calls == 0) {
++						t.Fatalf("unexpected fallback discovery count %d in %s mode", calls, mode)
++					}
++				})
++			}
++		})
++	}
++}
++
++func TestAndroidPeerAPIDoesNotFallbackOnQueryError(t *testing.T) {
++	queryErr := errors.New("system DNS policy did not allow the request")
++	t.Cleanup(HookAndroidDNSQuery.SetForTest(func(context.Context, []byte) ([]byte, error) {
++		return nil, queryErr
++	}))
++	t.Cleanup(HookAndroidNameservers.SetForTest(func(context.Context) []netip.Addr {
++		t.Fatal("system query error triggered direct DNS")
++		return nil
++	}))
++	r := &Resolver{logf: t.Logf}
++	req := makeTestRequest(t, "exit.example.", dns.TypeA, 0)
++	if _, err := r.handlePeerDNSQuery(t.Context(), req, netip.AddrPort{}, func(string) bool { return true }, "android"); !errors.Is(err, queryErr) {
++		t.Fatalf("error = %v; want %v", err, queryErr)
++	}
++}
+diff --git a/net/dns/resolver/forwarder.go b/net/dns/resolver/forwarder.go
+index c931ccb..9f61d00 100644
+--- a/net/dns/resolver/forwarder.go
++++ b/net/dns/resolver/forwarder.go
+@@ -37,6 +37,7 @@
+ 	"tailscale.com/net/netmon"
+ 	"tailscale.com/net/netx"
+ 	"tailscale.com/net/sockstats"
++	"tailscale.com/net/tsaddr"
+ 	"tailscale.com/net/tsdial"
+ 	"tailscale.com/syncs"
+ 	"tailscale.com/types/dnstype"
+@@ -502,7 +503,17 @@ func (f *forwarder) setRoutes(routesBySuffix map[dnsname.FQDN][]*dnstype.Resolve
+ 
+ var stdNetPacketListener nettype.PacketListenerWithNetIP = nettype.MakePacketListenerWithNetIP(new(net.ListenConfig))
+ 
++// Set on Android, where local UDP DNS is subject to MagicDNS DNAT.
++var androidBypassPacketListener nettype.PacketListenerWithNetIP
++
+ func (f *forwarder) packetListener(ip netip.Addr) (nettype.PacketListenerWithNetIP, error) {
++	return f.packetListenerForOS(ip, runtime.GOOS)
++}
++
++func (f *forwarder) packetListenerForOS(ip netip.Addr, goos string) (nettype.PacketListenerWithNetIP, error) {
++	if goos == "android" && ip.IsValid() && !tsaddr.IsTailscaleIP(ip.Unmap()) && !ip.IsLoopback() {
++		return androidBypassPacketListener, nil
++	}
+ 	if f.linkSel == nil || initListenConfig == nil {
+ 		return stdNetPacketListener, nil
+ 	}
+diff --git a/net/dns/resolver/forwarder_android.go b/net/dns/resolver/forwarder_android.go
+new file mode 100644
+index 0000000..3bdcae9
+--- /dev/null
++++ b/net/dns/resolver/forwarder_android.go
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package resolver
++
++import (
++	"fmt"
++	"net"
++	"os"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++	"tailscale.com/tsconst"
++	"tailscale.com/types/nettype"
++)
++
++func init() {
++	androidBypassPacketListener = nettype.MakePacketListenerWithNetIP(&net.ListenConfig{
++		Control: func(_, _ string, c syscall.RawConn) error {
++			if os.Getuid() != 0 {
++				return nil
++			}
++			var sockErr error
++			if err := c.Control(func(fd uintptr) {
++				sockErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, tsconst.LinuxBypassMarkNum)
++			}); err != nil {
++				return err
++			}
++			if sockErr != nil {
++				return fmt.Errorf("setting SO_MARK bypass: %w", sockErr)
++			}
++			return nil
++		},
++	})
++}
 diff --git a/net/dns/resolver/tsdns.go b/net/dns/resolver/tsdns.go
+index 3e22a83..f540483 100644
 --- a/net/dns/resolver/tsdns.go
 +++ b/net/dns/resolver/tsdns.go
-@@ -472,6 +472,10 @@
+@@ -472,6 +472,20 @@ func parseExitNodeQuery(q []byte) *response {
  // and a nil error.
  // TODO: figure out if we even need an error result.
  func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.AddrPort, allowName func(name string) bool) (res []byte, err error) {
 +	return r.handlePeerDNSQuery(ctx, q, from, allowName, runtime.GOOS)
 +}
 +
++// HookAndroidDNSQuery sends wire-format queries to Android's system resolver.
++// Only ErrAndroidDNSProxyUnavailable permits direct DNS fallback.
++var HookAndroidDNSQuery feature.Hook[func(context.Context, []byte) ([]byte, error)]
++
++// ErrAndroidDNSProxyUnavailable indicates that dnsproxyd cannot handle raw DNS.
++var ErrAndroidDNSProxyUnavailable = errors.New("Android DNS proxy is unavailable")
++
++// HookAndroidNameservers returns the active Android network's DNS servers.
++var HookAndroidNameservers feature.Hook[func(context.Context) []netip.Addr]
++
 +func (r *Resolver) handlePeerDNSQuery(ctx context.Context, q []byte, from netip.AddrPort, allowName func(name string) bool, goos string) (res []byte, err error) {
  	if !buildfeatures.HasDNS {
  		return nil, feature.ErrUnavailable
  	}
-@@ -489,10 +493,13 @@
+@@ -489,10 +503,30 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
  		return marshalResponse(resp)
  	}
  
@@ -1475,58 +2281,254 @@ diff --git a/net/dns/resolver/tsdns.go b/net/dns/resolver/tsdns.go
  		return nil, errors.New("unsupported exit node OS")
 -	case "windows", "android":
 +	case "android":
-+		// Standalone Android builds install the upstream Dial hook here.
-+		return handleExitNodeDNSQueryWithNetPkg(ctx, r.logf, net.DefaultResolver, resp)
++		if query, ok := HookAndroidDNSQuery.GetOk(); ok {
++			ans, err := query(ctx, q)
++			if !errors.Is(err, ErrAndroidDNSProxyUnavailable) {
++				return ans, err
++			}
++		}
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		var resolvers []*dnstype.Resolver
++		if nameservers, ok := HookAndroidNameservers.GetOk(); ok {
++			for _, addr := range nameservers(ctx) {
++				resolvers = append(resolvers, &dnstype.Resolver{Addr: netip.AddrPortFrom(addr, 53).String()})
++			}
++		}
++		if err := r.forwarder.forwardWithDestChan(ctx, packet{q, "tcp", from}, ch, resolversWithDelays(resolvers)...); err != nil {
++			metricDNSExitProxyErrorForward.Add(1)
++			return nil, err
++		}
 +	case "windows":
  		return handleExitNodeDNSQueryWithNetPkg(ctx, r.logf, nil, resp)
  	case "darwin":
  		// /etc/resolv.conf is a lie and only says one upstream DNS
-diff --git a/net/dns/resolver/tsdns_test.go b/net/dns/resolver/tsdns_test.go
---- a/net/dns/resolver/tsdns_test.go
-+++ b/net/dns/resolver/tsdns_test.go
-@@ -1417,6 +1417,37 @@
- 		},
+diff --git a/net/dnscache/dnscache.go b/net/dnscache/dnscache.go
+index 70f3fdd..3cf9706 100644
+--- a/net/dnscache/dnscache.go
++++ b/net/dnscache/dnscache.go
+@@ -152,6 +152,7 @@ type Resolver struct {
+ 	mu              syncs.Mutex
+ 	ipCache         map[string]ipCacheEntry
+ 	cacheGeneration uint64
++	generationFwd   *net.Resolver // guarded by mu
+ }
+ 
+ type lookupKey struct {
+@@ -166,6 +167,9 @@ func (r *Resolver) FlushCaches() {
+ 	defer r.mu.Unlock()
+ 	r.ipCache = nil
+ 	r.cacheGeneration++
++	// A fresh resolver also resets the standard library's own lookup group.
++	base := r.configuredForwarder()
++	r.generationFwd = &net.Resolver{PreferGo: base.PreferGo, StrictErrors: base.StrictErrors, Dial: base.Dial}
+ }
+ 
+ // ipRes is the type used by the Resolver.sf singleflight group.
+@@ -181,7 +185,7 @@ type ipCacheEntry struct {
+ 	expires time.Time
+ }
+ 
+-func (r *Resolver) fwd() *net.Resolver {
++func (r *Resolver) configuredForwarder() *net.Resolver {
+ 	if r.Forward != nil {
+ 		return r.Forward
+ 	}
+@@ -284,14 +288,14 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+ 		return ip, zaddr, []netip.Addr{ip}, nil
  	}
  
-+	t.Run("AndroidPeerAPI", func(t *testing.T) {
-+		old := net.DefaultResolver
-+		net.DefaultResolver = backResolver
-+		defer func() { net.DefaultResolver = old }()
-+		r := &Resolver{logf: t.Logf}
-+		for _, tc := range []struct {
-+			name string
-+			typ  dns.Type
-+			want dns.RCode
-+		}{
-+			{"one-a.test.", dns.TypeA, dns.RCodeSuccess},
-+			{"one-aaaa.test.", dns.TypeAAAA, dns.RCodeSuccess},
-+			{"nx-domain.test.", dns.TypeA, dns.RCodeNameError},
-+		} {
-+			q := dns.Message{Questions: []dns.Question{{Name: dns.MustNewName(tc.name), Type: tc.typ, Class: dns.ClassINET}}}
-+			wire, err := q.Pack()
-+			if err != nil {
-+				t.Fatal(err)
-+			}
-+			bs, err := r.handlePeerDNSQuery(t.Context(), wire, netip.AddrPort{}, func(string) bool { return true }, "android")
-+			if err != nil {
-+				t.Fatal(err)
-+			}
-+			var reply dns.Message
-+			if err := reply.Unpack(bs); err != nil || reply.Header.RCode != tc.want ||
-+				(tc.want == dns.RCodeSuccess && (len(reply.Answers) == 0 || reply.Answers[0].Header.Type != tc.typ)) {
-+				t.Errorf("%s: reply %v, %v; want RCODE %v and answers of type %v on success", tc.name, reply, err, tc.want, tc.typ)
+-	ip, ip6, allIPs, generation, ok := r.lookupIPCache(host)
++	ip, ip6, allIPs, generation, fwd, ok := r.lookupIPCache(host)
+ 	if ok {
+ 		r.dlogf("%q = %v (cached)", host, ip)
+ 		return ip, ip6, allIPs, nil
+ 	}
+ 
+ 	ch := r.sf.DoChanContext(ctx, lookupKey{host, generation}, func(ctx context.Context) (ret ipRes, _ error) {
+-		ip, ip6, allIPs, err := r.lookupIP(ctx, host, generation)
++		ip, ip6, allIPs, err := r.lookupIP(ctx, host, generation, fwd)
+ 		if err != nil {
+ 			return ret, err
+ 		}
+@@ -317,13 +321,17 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+ 	}
+ }
+ 
+-func (r *Resolver) lookupIPCache(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, generation uint64, ok bool) {
++func (r *Resolver) lookupIPCache(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, generation uint64, fwd *net.Resolver, ok bool) {
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
+ 	if ent, ok := r.ipCache[host]; ok && ent.expires.After(time.Now()) {
+-		return ent.ip, ent.ip6, ent.allIPs, r.cacheGeneration, true
++		return ent.ip, ent.ip6, ent.allIPs, r.cacheGeneration, nil, true
+ 	}
+-	return zaddr, zaddr, nil, r.cacheGeneration, false
++	fwd = r.generationFwd
++	if fwd == nil {
++		fwd = r.configuredForwarder()
++	}
++	return zaddr, zaddr, nil, r.cacheGeneration, fwd, false
+ }
+ 
+ func (r *Resolver) lookupIPCacheExpired(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, ok bool) {
+@@ -352,8 +360,8 @@ func (r *Resolver) lookupTimeoutForHost(host string) time.Duration {
+ 	return 10 * time.Second
+ }
+ 
+-func (r *Resolver) lookupIP(ctx context.Context, host string, generation uint64) (ip, ip6 netip.Addr, allIPs []netip.Addr, err error) {
+-	if ip, ip6, allIPs, _, ok := r.lookupIPCache(host); ok {
++func (r *Resolver) lookupIP(ctx context.Context, host string, generation uint64, fwd *net.Resolver) (ip, ip6 netip.Addr, allIPs []netip.Addr, err error) {
++	if ip, ip6, allIPs, _, _, ok := r.lookupIPCache(host); ok {
+ 		r.dlogf("%q found in cache as %v", host, ip)
+ 		return ip, ip6, allIPs, nil
+ 	}
+@@ -366,7 +374,7 @@ func (r *Resolver) lookupIP(ctx context.Context, host string, generation uint64)
+ 	if r.LookupIPForTest != nil && testenv.InTest() {
+ 		ips, err = r.LookupIPForTest(ctx, host)
+ 	} else {
+-		ips, err = r.fwd().LookupNetIP(lookupCtx, "ip", host)
++		ips, err = fwd.LookupNetIP(lookupCtx, "ip", host)
+ 		if err != nil || len(ips) == 0 {
+ 			if resolver, ok := r.cloudHostResolver(); ok {
+ 				r.dlogf("resolving %q via cloud resolver", host)
+@@ -440,21 +448,18 @@ func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []net
+ 		return
+ 	}
+ 
+-	// Skip persisting disk-sourced results to avoid rewriting the
+-	// disk cache files with their own contents.
+-	if buildfeatures.HasDNSResolveCache && src != srcDisk {
+-		if f, ok := HookPersistResolution.GetOk(); ok {
+-			f(host, src, allIPs)
+-		}
+-	}
+-
+-	r.dlogf("%q resolved to IP %v; caching", host, ip)
+-
++	r.dlogf("%q resolved to IP %v", host, ip)
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
+ 	if generation != r.cacheGeneration {
+ 		return
+ 	}
++	// Skip persisting disk-sourced results to avoid rewriting their cache files.
++	if buildfeatures.HasDNSResolveCache && src != srcDisk {
++		if f, ok := HookPersistResolution.GetOk(); ok {
++			f(host, src, allIPs)
++		}
++	}
+ 	if r.ipCache == nil {
+ 		r.ipCache = make(map[string]ipCacheEntry)
+ 	}
+diff --git a/net/dnscache/flush_test.go b/net/dnscache/flush_test.go
+index a773f96..a2b1f2b 100644
+--- a/net/dnscache/flush_test.go
++++ b/net/dnscache/flush_test.go
+@@ -4,15 +4,96 @@
+ 
+ import (
+ 	"context"
++	"net"
+ 	"net/netip"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
+ 
++	"github.com/miekg/dns"
+ 	"github.com/stretchr/testify/assert"
+ 	"github.com/stretchr/testify/require"
+ )
+ 
++func TestFlushCachesRotatesNetResolver(t *testing.T) {
++	oldIP := netip.MustParseAddr("198.51.100.1")
++	newIP := netip.MustParseAddr("198.51.100.2")
++	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++	defer cancel()
++	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
++	require.NoError(t, err)
++	started := make(chan struct{}, 2)
++	unblock := make(chan struct{})
++	var newNetwork atomic.Bool
++	server := &dns.Server{PacketConn: conn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
++		ip := newIP
++		if !newNetwork.Load() {
++			ip = oldIP
++			started <- struct{}{}
++			select {
++			case <-unblock:
++			case <-ctx.Done():
++				return
 +			}
 +		}
-+	})
++		resp := new(dns.Msg).SetReply(q)
++		if question := q.Question[0]; question.Qtype == dns.TypeA {
++			resp.Answer = []dns.RR{&dns.A{
++				Hdr: dns.RR_Header{Name: question.Name, Rrtype: dns.TypeA, Class: dns.ClassINET},
++				A:   ip.AsSlice(),
++			}}
++		}
++		w.WriteMsg(resp)
++	})}
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		server.ActivateAndServe()
++	}()
++	defer func() {
++		cancel()
++		conn.Close()
++		<-done
++	}()
++	var dial net.Dialer
++	r := &Resolver{Forward: &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
++		return dial.DialContext(ctx, network, conn.LocalAddr().String())
++	}}}
++	lookup := func() (netip.Addr, error) {
++		ip, _, _, err := r.LookupIP(ctx, "handoff.example.")
++		return ip, err
++	}
++	type result struct {
++		ip  netip.Addr
++		err error
++	}
++	old := make(chan result, 1)
++	go func() {
++		ip, err := lookup()
++		old <- result{ip, err}
++	}()
++	for range 2 { // Park both A and AAAA from the original stdlib lookup.
++		select {
++		case <-started:
++		case <-ctx.Done():
++			t.Fatal(ctx.Err())
++		}
++	}
++	r.FlushCaches()
++	assert.True(t, r.generationFwd.StrictErrors)
++	newNetwork.Store(true)
++	got, err := lookup()
++	require.NoError(t, err, "new lookup must complete while the old lookup is blocked")
++	assert.Equal(t, newIP, got)
++	close(unblock)
++	oldResult := <-old
++	require.NoError(t, oldResult.err)
++	assert.Equal(t, oldIP, oldResult.ip)
++	got, err = lookup()
++	require.NoError(t, err)
++	assert.Equal(t, newIP, got, "the old lookup must not replace the current cache")
++}
 +
- 	t.Run("no_such_host", func(t *testing.T) {
- 		res, err := handleExitNodeDNSQueryWithNetPkg(context.Background(), t.Logf, backResolver, &response{
- 			Header: dns.Header{
+ func TestFlushCaches(t *testing.T) {
+ 	oldIP := netip.MustParseAddr("198.51.100.1")
+ 	newIP := netip.MustParseAddr("198.51.100.2")
 diff --git a/net/netcheck/android_uplink_test.go b/net/netcheck/android_uplink_test.go
 new file mode 100644
+index 0000000..9517771
 --- /dev/null
 +++ b/net/netcheck/android_uplink_test.go
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,54 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package netcheck
@@ -1538,6 +2540,26 @@ new file mode 100644
 +
 +	"tailscale.com/net/dnscache"
 +)
++
++func TestOnlySTUNOnPortalNetworkCancelsDetection(t *testing.T) {
++	for _, tc := range []struct {
++		name, goos, wifi, ipv4If, ipv6If string
++		report                           Report
++		want                             bool
++	}{
++		{"cellular default", "android", "", "rmnet_data0", "rmnet_data0", Report{UDP: true, IPv4: true}, false},
++		{"Wi-Fi with cellular STUN", "android", "wlan0", "rmnet_data0", "wlan0", Report{UDP: true, IPv4: true}, false},
++		{"Wi-Fi STUN", "android", "wlan0", "rmnet_data0", "wlan0", Report{UDP: true, IPv6: true}, true},
++		{"no STUN", "android", "wlan0", "wlan0", "wlan0", Report{}, false},
++		{"non-Android", "linux", "", "eth0", "", Report{UDP: true, IPv4: true}, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := stunReachedPortalNetwork(tc.goos, tc.wifi, tc.ipv4If, tc.ipv6If, &tc.report); got != tc.want {
++				t.Errorf("cancel portal = %t; want %t", got, tc.want)
++			}
++		})
++	}
++}
 +
 +func TestFlushNetcheckPrivateDNSCache(t *testing.T) {
 +	oldIP := netip.MustParseAddr("192.0.2.1")
@@ -1562,9 +2584,74 @@ new file mode 100644
 +	check(newIP)
 +}
 diff --git a/net/netcheck/netcheck.go b/net/netcheck/netcheck.go
+index 15f918c..f814285 100644
 --- a/net/netcheck/netcheck.go
 +++ b/net/netcheck/netcheck.go
-@@ -1807,6 +1807,15 @@
+@@ -651,6 +651,17 @@ func (rs *reportState) anyUDP() bool {
+ 	return rs.report.UDP
+ }
+ 
++func (rs *reportState) canStopCaptivePortal(state *netmon.State, wifi string) bool {
++	rs.mu.Lock()
++	defer rs.mu.Unlock()
++	return stunReachedPortalNetwork(runtime.GOOS, wifi, state.AndroidUplinkInterface(false), state.AndroidUplinkInterface(true), rs.report)
++}
++
++func stunReachedPortalNetwork(goos, wifi, ipv4If, ipv6If string, r *Report) bool {
++	return r.UDP && (goos != "android" ||
++		wifi != "" && (r.IPv4 && ipv4If == wifi || r.IPv6 && ipv6If == wifi))
++}
++
+ func (rs *reportState) haveRegionLatency(regionID tailcfg.DERPRegionID) bool {
+ 	rs.mu.Lock()
+ 	defer rs.mu.Unlock()
+@@ -848,8 +859,9 @@ func (c *Client) SetForcePreferredDERP(region tailcfg.DERPRegionID) {
+ //
+ // The returned done channel is closed when detection has finished (and
+ // setCaptivePortal has been called with the result, if it ran); the returned
+-// stop function cancels a detection that has not yet started.
+-var HookStartCaptivePortalDetection feature.Hook[func(ctx context.Context, c *Client, dm *tailcfg.DERPMap, preferredDERP tailcfg.DERPRegionID, setCaptivePortal func(bool)) (done <-chan struct{}, stop func())]
++// stop function cancels detection. On Android, wifi names the interface
++// if detection is scoped to just that Wi-Fi network.
++var HookStartCaptivePortalDetection feature.Hook[func(ctx context.Context, c *Client, state *netmon.State, dm *tailcfg.DERPMap, preferredDERP tailcfg.DERPRegionID, setCaptivePortal func(bool)) (done <-chan struct{}, stop func(), wifi string)]
+ 
+ // GetReport gets a report. The 'opts' argument is optional and can be nil.
+ // Callers are discouraged from passing a ctx with an arbitrary deadline as this
+@@ -988,9 +1000,10 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 	// it's unnecessary.
+ 	captivePortalDone := syncs.ClosedChan()
+ 	captivePortalStop := func() {}
++	var captivePortalWiFi string
+ 	if buildfeatures.HasCaptivePortal && !rs.incremental && !onlySTUN {
+ 		if start, ok := HookStartCaptivePortalDetection.GetOk(); ok {
+-			captivePortalDone, captivePortalStop = start(ctx, c, dm, preferredDERP, func(found bool) {
++			captivePortalDone, captivePortalStop, captivePortalWiFi = start(ctx, c, ifState, dm, preferredDERP, func(found bool) {
+ 				rs.setOptBool(&rs.report.CaptivePortal, found)
+ 			})
+ 		}
+@@ -1022,17 +1035,15 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
+ 	case <-stunTimer.C:
+ 	case <-ctx.Done():
+ 	case <-wg.DoneChan():
+-		// All of our probes finished, so if we have >0 responses, we
+-		// stop our captive portal check.
+-		if rs.anyUDP() {
++		if rs.canStopCaptivePortal(ifState, captivePortalWiFi) {
+ 			captivePortalStop()
+ 		}
+ 	case <-rs.stopProbeCh:
+ 		// Saw enough regions.
+ 		c.vlogf("saw enough regions; not waiting for rest")
+-		// We can stop the captive portal check since we know that we
+-		// got a bunch of STUN responses.
+-		captivePortalStop()
++		if rs.canStopCaptivePortal(ifState, captivePortalWiFi) {
++			captivePortalStop()
++		}
+ 	}
+ 
+ 	stopSTUN()
+@@ -1810,6 +1821,15 @@ func (c *Client) nodeAddrPort(ctx context.Context, n *tailcfg.DERPNode, port int
  	return zero, false
  }
  
@@ -1833,9 +2920,10 @@ diff --git a/net/netmon/netmon_linux.go b/net/netmon/netmon_linux.go
  	return m.Table == tsTable || tsaddr.IsTailscaleIP(m.Dst.Addr())
  }
 diff --git a/net/netmon/state.go b/net/netmon/state.go
+index 6f1b1e6..fa490e7 100644
 --- a/net/netmon/state.go
 +++ b/net/netmon/state.go
-@@ -58,6 +58,10 @@
+@@ -58,6 +58,10 @@ func isProblematicInterface(nif *net.Interface) bool {
  // it will return any IPv4 linklocal or IPv6 unique local addresses because we
  // know of environments where these are used with NAT to provide connectivity.
  func LocalAddresses() (regular, loopback []netip.Addr, err error) {
@@ -1846,7 +2934,7 @@ diff --git a/net/netmon/state.go b/net/netmon/state.go
  	// TODO(crawshaw): don't serve interface addresses that we are routing
  	ifaces, err := netInterfaces()
  	if err != nil {
-@@ -92,7 +96,7 @@
+@@ -92,7 +96,7 @@ func LocalAddresses() (regular, loopback []netip.Addr, err error) {
  				// very well be something we can route to
  				// directly, because both nodes are
  				// behind the same CGNAT router.
@@ -1855,7 +2943,7 @@ diff --git a/net/netmon/state.go b/net/netmon/state.go
  					continue
  				}
  				if ip.IsLoopback() || ifcIsLoopback {
-@@ -915,6 +919,63 @@
+@@ -915,6 +919,72 @@ type uplinkRoute struct {
  	gateway netip.Addr
  }
  
@@ -1882,6 +2970,15 @@ diff --git a/net/netmon/state.go b/net/netmon/state.go
 +		return 0
 +	}
 +	return int(route.table)
++}
++
++// AndroidUplinkInterface returns the RTNL-selected interface for the family,
++// or empty if the monitor could not determine one.
++func (s *State) AndroidUplinkInterface(ipv6 bool) string {
++	if ipv6 {
++		return s.androidUplink[1].ifName
++	}
++	return s.androidUplink[0].ifName
 +}
 +
 +// AndroidPortMappingInterface returns the interface used by IPv4 port mapping.
@@ -2625,9 +3722,10 @@ diff --git a/net/portmapper/upnp_test.go b/net/portmapper/upnp_test.go
  			}
 diff --git a/util/linuxfw/android_forwarding_test.go b/util/linuxfw/android_forwarding_test.go
 new file mode 100644
+index 0000000..62d688b
 --- /dev/null
 +++ b/util/linuxfw/android_forwarding_test.go
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,71 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +//go:build linux
@@ -2654,20 +3752,28 @@ new file mode 100644
 +
 +func TestAndroidForwardingMSSAndOptionalSNAT(t *testing.T) {
 +	f := androidMSSFake{newFakeIPTables()}
-+	for _, chain := range []string{"mangle/ts-prerouting", "mangle/ts-postrouting", "nat/ts-postrouting", "filter/ts-forward"} {
++	for _, chain := range []string{"nat/ts-postrouting", "filter/ts-forward"} {
 +		f.n[chain] = nil
++	}
++	for _, hook := range androidMangleHooks {
++		f.n["mangle/"+tsChain(hook)] = nil
 +	}
 +	if err := addAndroidBase(f, "tailscale0"); err != nil {
 +		t.Fatal(err)
 +	}
 +	for _, tc := range []struct{ chain, direction, mss string }{
-+		{"mangle/ts-prerouting", "-i", "--set-mss 1200"},
++		{"mangle/ts-forward", "-i", "--clamp-mss-to-pmtu"},
 +		{"mangle/ts-postrouting", "-o", "--clamp-mss-to-pmtu"},
 +	} {
 +		want := tc.direction + " tailscale0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS " + tc.mss
 +		if !slices.Contains(f.n[tc.chain], want) {
 +			t.Errorf("%s lacks %q: %v", tc.chain, want, f.n[tc.chain])
 +		}
++	}
++	if got := f.n["mangle/ts-prerouting"]; !slices.Equal(got, []string{
++		"-i tailscale0 -j MARK --set-mark " + subnetRouteMark + "/" + fwmarkMask,
++	}) {
++		t.Errorf("mangle/ts-prerouting = %v; want only the TUN mark", got)
 +	}
 +	i := &iptablesRunner{ipt4: f}
 +	if n := len(f.n["nat/ts-postrouting"]); n != 0 {
@@ -2692,9 +3798,10 @@ new file mode 100644
 +	}
 +}
 diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
+index 8ade83d..55fc577 100644
 --- a/util/linuxfw/iptables.go
 +++ b/util/linuxfw/iptables.go
-@@ -176,7 +176,7 @@
+@@ -176,7 +176,7 @@ func checkSupportsV6NAT(ipt *iptables.IPTables, logf logger.Logf) bool {
  		logf("[unexpected] listing nat chains failed, but /proc/net/ip6_tables_name reports a nat table existing")
  		return true
  	}
@@ -2703,58 +3810,68 @@ diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
  		logf("[unexpected] listing nat chains failed, but modprobe ip6table_nat succeeded")
  		return true
  	}
-@@ -227,6 +227,9 @@
- 		if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
- 			errs = append(errs, err)
+@@ -224,8 +224,8 @@ func clearRules(proto iptables.Protocol, logf logger.Logf) error {
+ 		errs = append(errs, err)
+ 	}
+ 	if runtime.GOOS == "android" {
+-		if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
+-			errs = append(errs, err)
++		for _, hook := range androidMangleHooks {
++			errs = append(errs, delTSHook(ipt, "mangle", hook, logf))
  		}
-+		if err := delTSHook(ipt, "mangle", "POSTROUTING", logf); err != nil {
-+			errs = append(errs, err)
-+		}
  	}
  	if err := delTSHook(ipt, "nat", "POSTROUTING", logf); err != nil {
+@@ -239,8 +239,8 @@ func clearRules(proto iptables.Protocol, logf logger.Logf) error {
  		errs = append(errs, err)
-@@ -242,6 +245,9 @@
- 		if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
- 			errs = append(errs, err)
+ 	}
+ 	if runtime.GOOS == "android" {
+-		if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
+-			errs = append(errs, err)
++		for _, hook := range androidMangleHooks {
++			errs = append(errs, delChain(ipt, "mangle", tsChain(hook)))
  		}
-+		if err := delChain(ipt, "mangle", "ts-postrouting"); err != nil {
-+			errs = append(errs, err)
-+		}
  	}
  
- 	if err := delChain(ipt, "nat", "ts-postrouting"); err != nil {
 diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
+index 82a38e2..5e7917e 100644
 --- a/util/linuxfw/iptables_runner.go
 +++ b/util/linuxfw/iptables_runner.go
-@@ -6,6 +6,7 @@
- package linuxfw
+@@ -102,6 +102,8 @@ func tsChain(chain string) string {
+ 	return "ts-" + strings.ToLower(chain)
+ }
  
- import (
-+	"errors"
- 	"fmt"
- 	"log"
- 	"net/netip"
-@@ -176,6 +177,9 @@
- 			if err := divert(ipt, "mangle", "PREROUTING"); err != nil {
- 				return err
- 			}
-+			if err := divert(ipt, "mangle", "POSTROUTING"); err != nil {
-+				return err
-+			}
- 		}
- 	}
- 
-@@ -213,6 +217,9 @@
++var androidMangleHooks = [...]string{"PREROUTING", "FORWARD", "POSTROUTING"}
++
+ // DelLoopbackRule removes the iptables rule permitting loopback
+ // traffic to a Tailscale IP. A missing rule is not an error: an address
+ // left on the interface by a previous tailscaled instance never went
+@@ -173,8 +175,10 @@ func (i *iptablesRunner) AddHooks() error {
+ 			return err
  		}
  		if runtime.GOOS == "android" {
- 			if err := create(ipt, "mangle", "ts-prerouting"); err != nil {
-+				return err
-+			}
-+			if err := create(ipt, "mangle", "ts-postrouting"); err != nil {
- 				return err
+-			if err := divert(ipt, "mangle", "PREROUTING"); err != nil {
+-				return err
++			for _, hook := range androidMangleHooks {
++				if err := divert(ipt, "mangle", hook); err != nil {
++					return err
++				}
  			}
  		}
-@@ -279,7 +286,7 @@
+ 	}
+@@ -212,8 +216,10 @@ func (i *iptablesRunner) AddChains() error {
+ 			return err
+ 		}
+ 		if runtime.GOOS == "android" {
+-			if err := create(ipt, "mangle", "ts-prerouting"); err != nil {
+-				return err
++			for _, hook := range androidMangleHooks {
++				if err := create(ipt, "mangle", tsChain(hook)); err != nil {
++					return err
++				}
+ 			}
+ 		}
+ 	}
+@@ -279,7 +285,7 @@ func (i *iptablesRunner) addBase4(tunname string) error {
  	}
  
  	if runtime.GOOS == "android" {
@@ -2763,23 +3880,18 @@ diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
  	}
  
  	return nil
-@@ -396,32 +403,42 @@
+@@ -396,32 +402,33 @@ func (i *iptablesRunner) addBase6(tunname string) error {
  	}
  
  	if runtime.GOOS == "android" {
 -		return addAndroidBase(i.ipt6, tunname, i.v6NATAvailable)
--	}
--
--	return nil
--}
--
--func addAndroidBase(ipt iptablesInterface, tunname string, nat bool) error {
 +		return addAndroidBase(i.ipt6, tunname)
-+	}
-+
-+	return nil
-+}
-+
+ 	}
+ 
+ 	return nil
+ }
+ 
+-func addAndroidBase(ipt iptablesInterface, tunname string, nat bool) error {
 +// androidTunSNATMark distinguishes forwarded traffic into the TUN from local output.
 +const androidTunSNATMark = "0x2000000"
 +
@@ -2797,63 +3909,63 @@ diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
  		return err
  	}
 -	if !nat {
-+	if err := addAndroidMSSRule(ipt, "ts-prerouting", "-i", tunname); err != nil {
-+		return err
-+	}
+-		return nil
+-	}
+-	// Translate exit node traffic and allow hotspot clients to reach Tailscale.
+-	if err := ipt.Append("nat", "ts-postrouting", "-i", tunname, "!", "-o", tunname,
+-		"-j", "MASQUERADE"); err != nil {
++	if err := addAndroidMSSRule(ipt, "ts-forward", "-i", tunname); err != nil {
+ 		return err
+ 	}
+-	return ipt.Append("nat", "ts-postrouting", "-o", tunname, "-j", "MASQUERADE")
 +	return addAndroidMSSRule(ipt, "ts-postrouting", "-o", tunname)
 +}
 +
 +func addAndroidMSSRule(ipt iptablesInterface, chain, direction, tunname string) error {
-+	args := []string{direction, tunname, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS"}
-+	err := ipt.Append("mangle", chain, append(args, "--clamp-mss-to-pmtu")...)
-+	if err == nil {
- 		return nil
- 	}
--	// Translate exit node traffic and allow hotspot clients to reach Tailscale.
--	if err := ipt.Append("nat", "ts-postrouting", "-i", tunname, "!", "-o", tunname,
--		"-j", "MASQUERADE"); err != nil {
--		return err
--	}
--	return ipt.Append("nat", "ts-postrouting", "-o", tunname, "-j", "MASQUERADE")
-+	// Some kernels only support PMTU clamping after the route lookup.
-+	if fallbackErr := ipt.Append("mangle", chain, append(args, "--set-mss", "1200")...); fallbackErr != nil {
-+		return errors.Join(err, fallbackErr)
-+	}
-+	return nil
++	return ipt.Append("mangle", chain, direction, tunname, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu")
  }
  
  // DelChains removes the custom Tailscale chains from netfilter via iptables.
-@@ -435,6 +452,9 @@
+@@ -434,8 +441,10 @@ func (i *iptablesRunner) DelChains() error {
+ 			return err
  		}
  		if runtime.GOOS == "android" {
- 			if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
-+				return err
-+			}
-+			if err := delChain(ipt, "mangle", "ts-postrouting"); err != nil {
- 				return err
+-			if err := delChain(ipt, "mangle", "ts-prerouting"); err != nil {
+-				return err
++			for _, hook := range androidMangleHooks {
++				if err := delChain(ipt, "mangle", tsChain(hook)); err != nil {
++					return err
++				}
  			}
- 		}
-@@ -475,6 +495,9 @@
- 			if err := del(ipt, "mangle", "ts-prerouting"); err != nil {
- 				return err
- 			}
-+			if err := del(ipt, "mangle", "ts-postrouting"); err != nil {
-+				return err
-+			}
  		}
  	}
- 	for _, ipt := range i.getNATTables() {
-@@ -500,6 +523,9 @@
- 			if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
- 				return err
+@@ -472,8 +481,10 @@ func (i *iptablesRunner) DelBase() error {
+ 			return err
+ 		}
+ 		if runtime.GOOS == "android" {
+-			if err := del(ipt, "mangle", "ts-prerouting"); err != nil {
+-				return err
++			for _, hook := range androidMangleHooks {
++				if err := del(ipt, "mangle", tsChain(hook)); err != nil {
++					return err
++				}
  			}
-+			if err := delTSHook(ipt, "mangle", "POSTROUTING", logf); err != nil {
-+				return err
-+			}
  		}
  	}
- 	for _, ipt := range i.getNATTables() {
-@@ -514,10 +540,33 @@
+@@ -497,8 +508,10 @@ func (i *iptablesRunner) DelHooks(logf logger.Logf) error {
+ 			return err
+ 		}
+ 		if runtime.GOOS == "android" {
+-			if err := delTSHook(ipt, "mangle", "PREROUTING", logf); err != nil {
+-				return err
++			for _, hook := range androidMangleHooks {
++				if err := delTSHook(ipt, "mangle", hook, logf); err != nil {
++					return err
++				}
+ 			}
+ 		}
+ 	}
+@@ -514,10 +527,33 @@ func (i *iptablesRunner) DelHooks(logf logger.Logf) error {
  // AddSNATRule adds a netfilter rule to SNAT traffic destined for
  // local subnets.
  func (i *iptablesRunner) AddSNATRule() error {
@@ -2890,7 +4002,7 @@ diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
  		}
  	}
  	return nil
-@@ -526,13 +575,7 @@
+@@ -526,13 +562,7 @@ func (i *iptablesRunner) AddSNATRule() error {
  // DelSNATRule removes the netfilter rule to SNAT traffic destined for
  // local subnets. An error is returned if the rule does not exist.
  func (i *iptablesRunner) DelSNATRule() error {
@@ -2906,9 +4018,10 @@ diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
  
  func statefulRuleArgs(tunname string) []string {
 diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index b5d888b..5b6fd28 100644
 --- a/wgengine/magicsock/magicsock.go
 +++ b/wgengine/magicsock/magicsock.go
-@@ -1346,7 +1346,8 @@
+@@ -1359,7 +1359,8 @@ func (c *Conn) determineEndpoints(ctx context.Context, generation uint64, uplink
  		return
  	}
  	addAddr := func(ipp netip.AddrPort, et tailcfg.EndpointType) {
@@ -2918,7 +4031,7 @@ diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
  			return
  		}
  		if _, ok := already[ipp]; !ok {
-@@ -3955,6 +3956,9 @@
+@@ -3968,6 +3969,9 @@ func (c *Conn) Rebind() {
  
  // AdvanceUplinkGeneration invalidates results from the superseded uplink.
  func (c *Conn) AdvanceUplinkGeneration() {
@@ -2967,9 +4080,10 @@ diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
  	}
  	serviceName, isVIPServiceIP := ns.atomicIPVIPServiceMap.Load()[dst]
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
+index 196cb43..9c3d974 100644
 --- a/wgengine/router/osrouter/router_linux.go
 +++ b/wgengine/router/osrouter/router_linux.go
-@@ -401,7 +401,7 @@
+@@ -401,7 +401,7 @@ func (r *linuxRouter) Up() error {
  			defer r.mu.Unlock()
  			if !r.closed.Load() && r.androidForward {
  				for _, family := range r.addrFamilies() {
@@ -2978,7 +4092,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  						r.logf("refreshing Android exit route: %v", err)
  					}
  				}
-@@ -626,7 +626,7 @@
+@@ -626,7 +626,7 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
  	if runtime.GOOS == "android" && r.ipRuleAvailable {
  		r.androidForward = advertisingRoutes
  		for _, family := range r.addrFamilies() {
@@ -2987,7 +4101,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  				errs = append(errs, err)
  			}
  		}
-@@ -1696,12 +1696,10 @@
+@@ -1696,12 +1696,10 @@ func ipRules() []netlink.Rule {
  }
  
  const (
@@ -3004,7 +4118,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  )
  
  func androidIPRules(family addrFamily) []*netlink.Rule {
-@@ -1712,15 +1710,12 @@
+@@ -1712,15 +1710,12 @@ func androidIPRules(family addrFamily) []*netlink.Rule {
  	tailnet.Mask = tsconst.LinuxFwmarkMaskNum
  	tailnet.Invert = true
  
@@ -3021,7 +4135,7 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  }
  
  func androidMarkedRule(family addrFamily, priority, table int) *netlink.Rule {
-@@ -1730,62 +1725,56 @@
+@@ -1730,62 +1725,76 @@ func androidMarkedRule(family addrFamily, priority, table int) *netlink.Rule {
  	return rule
  }
  
@@ -3064,12 +4178,11 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 -	table := 0
 -	if enable {
 -		table = androidDefaultNetdTable(rules)
--	}
 +	var downstream, upstream *netlink.Rule
 +	if forward {
 +		downstream = androidMarkedRule(family, androidForwardPriority, mainRouteTable.Num)
 +		downstream.SuppressPrefixlen = 0 // Use main's specific routes, not its default.
-+	}
+ 	}
 +	if exit && r.netMon != nil {
 +		if table := r.netMon.InterfaceState().AndroidUplinkTable(family == v6); table != 0 {
 +			upstream = androidMarkedRule(family, androidExitPriority, table)
@@ -3106,8 +4219,6 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  	}
 -	if table == 0 || found {
 -		return nil
--	}
--	return netlink.RuleAdd(androidMarkedRule(family, androidExitPriority, table))
 +	var errs []error
 +	for _, rule := range stale {
 +		delRule := androidMarkedRule(family, priority, rule.Table)
@@ -3115,12 +4226,33 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
 +		if err := del(delRule); err != nil && !errors.Is(err, errENOENT) {
 +			errs = append(errs, err)
 +		}
+ 	}
+-	return netlink.RuleAdd(androidMarkedRule(family, androidExitPriority, table))
++	return errors.Join(errs...)
++}
++
++func delAndroidIPRules(families []addrFamily, list func(int) ([]netlink.Rule, error), del func(*netlink.Rule) error) error {
++	var errs []error
++	for _, family := range families {
++		rules, err := list(family.netlinkInt())
++		if err != nil {
++			errs = append(errs, err)
++		} else {
++			for _, priority := range []int{androidForwardPriority, androidExitPriority} {
++				errs = append(errs, syncAndroidMarkedRule(rules, family, priority, nil, nil, del))
++			}
++		}
++		for _, rule := range androidIPRules(family) {
++			if err := del(rule); err != nil && !errors.Is(err, errENOENT) {
++				errs = append(errs, err)
++			}
++		}
 +	}
 +	return errors.Join(errs...)
  }
  
  // justAddIPRules adds policy routing rule without deleting any first.
-@@ -1801,9 +1790,7 @@
+@@ -1801,9 +1810,7 @@ func (r *linuxRouter) justAddIPRules() error {
  					errs = append(errs, err)
  				}
  			}
@@ -3131,16 +4263,37 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  		}
  		return errors.Join(errs...)
  	}
-@@ -1887,7 +1874,7 @@
+@@ -1885,16 +1892,7 @@ func (r *linuxRouter) delIPRules() error {
+ 		return nil
+ 	}
  	if runtime.GOOS == "android" {
- 		var errs []error
- 		for _, family := range r.addrFamilies() {
+-		var errs []error
+-		for _, family := range r.addrFamilies() {
 -			errs = append(errs, syncAndroidExitRule(family, false))
-+			errs = append(errs, r.syncAndroidForwardRules(family, false, false))
- 			for _, rule := range androidIPRules(family) {
- 				if err := netlink.RuleDel(rule); err != nil && !errors.Is(err, errENOENT) {
- 					errs = append(errs, err)
-@@ -2146,7 +2133,7 @@
+-			for _, rule := range androidIPRules(family) {
+-				if err := netlink.RuleDel(rule); err != nil && !errors.Is(err, errENOENT) {
+-					errs = append(errs, err)
+-				}
+-			}
+-		}
+-		return errors.Join(errs...)
++		return delAndroidIPRules(r.addrFamilies(), netlink.RuleList, netlink.RuleDel)
+ 	}
+ 	if r.useIPCommand() {
+ 		return r.delIPRulesWithIPCommand()
+@@ -2097,6 +2095,11 @@ func platformCanNetfilter() bool {
+ // The function calls cleanUp for both iptables and nftables since which ever
+ // netfilter runner is used, the cleanUp function for the other one doesn't do anything.
+ func cleanUp(logf logger.Logf, interfaceName string) {
++	if runtime.GOOS == "android" {
++		if err := delAndroidIPRules([]addrFamily{v4, v6}, netlink.RuleList, netlink.RuleDel); err != nil {
++			logf("router: removing Android routing policy rules during cleanup: %v", err)
++		}
++	}
+ 	if interfaceName == "userspace-networking" {
+ 		return
+ 	}
+@@ -2146,7 +2149,7 @@ func removeOrphanedAddrsForCleanup(logf logger.Logf, cmd commandRunner, interfac
  // of the config file being present as well as a policy rule with a specific
  // priority (2000 + 1 - first interface mwan3 manages) and non-zero mark.
  func checkOpenWRTUsingMWAN3() (bool, error) {
@@ -3150,15 +4303,13 @@ diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter
  	}
  
 diff --git a/wgengine/router/osrouter/router_linux_test.go b/wgengine/router/osrouter/router_linux_test.go
+index 33cef7a..e9937c5 100644
 --- a/wgengine/router/osrouter/router_linux_test.go
 +++ b/wgengine/router/osrouter/router_linux_test.go
-@@ -67,6 +67,34 @@
- 			assert.Equal(t, tsconst.LinuxFwmarkMaskNum, tailnet.Mask)
- 			assert.True(t, tailnet.Invert)
- 		})
-+	}
-+}
-+
+@@ -70,6 +70,63 @@ func TestAndroidIPRulesTailnet(t *testing.T) {
+ 	}
+ }
+ 
 +func TestAndroidForwardingRulesAddBeforeDelete(t *testing.T) {
 +	for _, family := range []addrFamily{v4, v6} {
 +		for _, priority := range []int{androidForwardPriority, androidExitPriority} {
@@ -3184,6 +4335,38 @@ diff --git a/wgengine/router/osrouter/router_linux_test.go b/wgengine/router/osr
 +				func(*netlink.Rule) error { return errENOENT }, del))
 +			require.Empty(t, ops, "must not delete the old rule if adding fails")
 +		}
- 	}
- }
- 
++	}
++}
++
++func TestCleanupAndroidIPRulesWithoutTUN(t *testing.T) {
++	var want, deleted []*netlink.Rule
++	var listed []int
++	rules := make(map[int][]netlink.Rule)
++	for _, family := range []addrFamily{v4, v6} {
++		forward := androidMarkedRule(family, androidForwardPriority, mainRouteTable.Num)
++		forward.SuppressPrefixlen = 0
++		exit := androidMarkedRule(family, androidExitPriority, 1024)
++		want = append(want, forward, exit)
++		want = append(want, androidIPRules(family)...)
++		notOurs := *exit
++		notOurs.Mark = 42
++		rules[family.netlinkInt()] = []netlink.Rule{*forward, *exit, notOurs}
++	}
++	err := delAndroidIPRules([]addrFamily{v4, v6}, func(family int) ([]netlink.Rule, error) {
++		listed = append(listed, family)
++		return rules[family], nil
++	}, func(rule *netlink.Rule) error {
++		deleted = append(deleted, rule)
++		if rule.Priority == androidFallbackPriority {
++			return errENOENT
++		}
++		return nil
++	})
++	require.NoError(t, err)
++	require.Equal(t, []int{netlink.FAMILY_V4, netlink.FAMILY_V6}, listed)
++	require.Equal(t, want, deleted)
++}
++
+ func TestRouterStates(t *testing.T) {
+ 	basic := `
+ ip rule add -4 pref 5210 fwmark 0x80000/0xff0000 table main

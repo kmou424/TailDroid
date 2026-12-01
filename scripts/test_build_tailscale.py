@@ -6,6 +6,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts import build_tailscale as build
 
@@ -218,6 +219,28 @@ class ElfTests(unittest.TestCase):
         self.write_elf(self.segment(), mode=0o644)
         with self.assertRaisesRegex(ValueError, "non-empty executable"):
             build.elf_load_alignments(self.binary)
+
+    def test_verify_rejects_binary_after_patch_change(self):
+        manifest = build.load_manifest()
+        self.write_elf(self.segment())
+        with self.binary.open("ab") as stream:
+            for key in ("longVersion", "gitCommit"):
+                stream.write(build.version_metadata(manifest)[key].encode("ascii"))
+        root = self.binary.parent
+        port = root / "port"
+        patches = port / "patches"
+        patches.mkdir(parents=True)
+        (port / "transforms.json").write_text("[]", encoding="utf-8")
+        patch = patches / "test.patch"
+        patch.write_text("original patch", encoding="utf-8")
+        with mock.patch.multiple(build, OUTPUT=root, PORT=port, PATCHES=(patch.name,)):
+            fingerprint = build.input_fingerprint(manifest)
+            metadata = build.artifact_metadata(self.binary, manifest, fingerprint)
+            (root / build.METADATA).write_text(json.dumps(metadata), encoding="utf-8")
+            build.verify(manifest)
+            patch.write_text("changed patch", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "binary inputs are stale"):
+                build.verify(manifest)
 
 
 class PatchTests(unittest.TestCase):
