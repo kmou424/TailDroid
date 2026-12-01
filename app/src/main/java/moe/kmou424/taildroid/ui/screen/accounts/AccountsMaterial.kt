@@ -1,5 +1,6 @@
 package moe.kmou424.taildroid.ui.screen.accounts
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -7,8 +8,10 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.PageAction
@@ -30,13 +33,20 @@ fun AccountsMaterial(
     state: AccountsUiState,
     actions: AccountsActions,
 ) {
+    val operationBusy = state.busy && !state.loading
     ExpressiveScaffold(
         stringResource(R.string.accounts),
         back = actions.back,
         refresh = actions.refresh.takeIf { state.available },
         refreshing = state.busy,
         actions = {
-            MaterialPageIconButton(Icons.Rounded.Add, stringResource(R.string.add_account), { actions.login("") }, state.canManage)
+            MaterialPageIconButton(
+                Icons.Rounded.Add,
+                stringResource(R.string.add_account),
+                { actions.login("") },
+                enabled = state.canManage,
+                busy = operationBusy,
+            )
             MaterialOverflowMenu(
                 listOf(
                     PageAction(stringResource(R.string.refresh), Icons.Rounded.Refresh, state.canManage, run = actions.refresh),
@@ -58,6 +68,7 @@ fun AccountsMaterial(
             if (state.editingControlServer) ExpressiveEditDialog(state.controlServerRequest(actions), actions.dismissControlServer)
         },
     ) {
+        if (operationBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item {
             when {
                 state.loading -> TonalCard { Text(stringResource(R.string.loading)) }

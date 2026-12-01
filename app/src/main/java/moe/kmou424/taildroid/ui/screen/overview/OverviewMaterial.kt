@@ -22,9 +22,11 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -218,10 +220,11 @@ private fun StatusCardMaterial(
                     ),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (state.heroAction) {
-                        HeroAction.Power -> Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
-                        HeroAction.SignIn -> Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp))
-                        HeroAction.Runtime -> Unit
+                    when {
+                        state.heroActionBusy ->
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                        state.heroAction == HeroAction.Power -> Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(18.dp))
+                        state.heroAction == HeroAction.SignIn -> Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp))
                     }
                     Text(stringResource(state.heroActionLabel))
                 }

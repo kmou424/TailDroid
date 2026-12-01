@@ -1,6 +1,8 @@
 package moe.kmou424.taildroid.ui.screen.accounts
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.PageAction
@@ -17,6 +19,7 @@ import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 @Composable
@@ -24,13 +27,20 @@ fun AccountsMiuix(
     state: AccountsUiState,
     actions: AccountsActions,
 ) {
+    val operationBusy = state.busy && !state.loading
     MiuixPageScaffold(
         stringResource(R.string.accounts),
         back = actions.back,
         refresh = actions.refresh.takeIf { state.available },
         refreshing = state.busy,
         actions = {
-            MiuixPageIconButton(MiuixTaildroidIcons.Add, stringResource(R.string.add_account), { actions.login("") }, state.canManage)
+            MiuixPageIconButton(
+                MiuixTaildroidIcons.Add,
+                stringResource(R.string.add_account),
+                { actions.login("") },
+                enabled = state.canManage,
+                busy = operationBusy,
+            )
             MiuixOverflowMenu(
                 listOf(
                     PageAction(stringResource(R.string.refresh), MiuixTaildroidIcons.Refresh, state.canManage, run = actions.refresh),
@@ -52,6 +62,7 @@ fun AccountsMiuix(
             if (state.editingControlServer) MiuixEditDialog(state.controlServerRequest(actions), actions.dismissControlServer)
         },
     ) {
+        if (operationBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item {
             when {
                 state.loading -> MiuixSettingGroup { BasicComponent(title = stringResource(R.string.loading)) }

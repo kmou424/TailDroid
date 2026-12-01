@@ -51,10 +51,27 @@ class OverviewUiStateTest {
             assertEquals(HeroAction.SignIn, state.heroAction)
             assertEquals(R.string.sign_in, state.heroActionLabel)
             assertTrue(state.heroActionEnabled)
-            assertFalse(OverviewUiState(runtime.copy(busy = true)).heroActionEnabled)
+            assertFalse(state.heroActionBusy)
+            val busy = OverviewUiState(runtime.copy(busy = true))
+            assertFalse(busy.heroActionEnabled)
+            assertTrue(busy.heroActionBusy)
+            assertEquals(R.string.signing_in, busy.heroActionLabel)
             assertNull(state.authUrl)
             assertNull(state.alert)
         }
+    }
+
+    @Test
+    fun busyPowerShowsProgressButRuntimeRemainsAvailable() {
+        val power = OverviewUiState(running("Running").copy(busy = true))
+        assertTrue(power.heroActionBusy)
+        assertFalse(power.heroActionEnabled)
+        assertEquals(R.string.disconnect, power.heroActionLabel)
+
+        val runtime = OverviewUiState(RuntimeState(busy = true))
+        assertFalse(runtime.heroActionBusy)
+        assertTrue(runtime.heroActionEnabled)
+        assertEquals(R.string.open_runtime, runtime.heroActionLabel)
     }
 
     @Test

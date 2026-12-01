@@ -235,16 +235,16 @@ class TailscaleClient(
 ) {
     suspend fun status(): TailscaleStatus = TailscaleStatusParser.status(command("status", "--json"))
 
-    suspend fun up(flags: List<String> = emptyList()): String = interactiveCommand("up", "--json", "--timeout=15s", *flags.toTypedArray())
+    suspend fun up(flags: List<String> = emptyList()): String = interactiveCommand("up", "--json", "--timeout=30s", *flags.toTypedArray())
 
     // Only a bare up prints the approval URL for a machine already awaiting approval.
-    suspend fun upForApproval(): String = interactiveCommand("up")
+    suspend fun upForApproval(): String = interactiveCommand("up", timeoutMs = 20_000)
 
     suspend fun down(): String = boundedCommand("down")
 
     suspend fun logout(): String = boundedCommand("logout")
 
-    suspend fun login(flags: List<String>): String = interactiveCommand("login", "--timeout=15s", *flags.toTypedArray())
+    suspend fun login(flags: List<String>): String = interactiveCommand("login", "--timeout=30s", *flags.toTypedArray())
 
     suspend fun switchAccount(id: String): String = boundedCommand("switch", "--", id)
 
@@ -271,8 +271,11 @@ class TailscaleClient(
     private suspend fun boundedCommand(vararg args: String): String =
         withTimeout(20_000) { cancellableRunner.run(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args) }
 
-    private suspend fun interactiveCommand(vararg args: String): String =
-        withTimeout(20_000) {
+    private suspend fun interactiveCommand(
+        vararg args: String,
+        timeoutMs: Long = 35_000,
+    ): String =
+        withTimeout(timeoutMs) {
             val fullCommand = ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", *args)
             val stoppedEarly = AtomicBoolean()
             val result =

@@ -86,6 +86,33 @@ data class RuntimeState(
     val taildropAutoReceive: Boolean get() = module?.config?.taildropAutoReceive == ConfigSwitch.On
 }
 
+private val foregroundTransitionStates = setOf("NeedsLogin", "NeedsMachineAuth", "Starting", "NoState")
+
+internal fun foregroundRefreshIntervalMs(state: RuntimeState): Long =
+    when {
+        state.module?.daemonRunning == true &&
+            (!state.module.socketReady || state.tailscale == null || state.tailscale.backendState in foregroundTransitionStates) -> 1_500L
+        state.tailscale?.backendState == "Running" -> 10_000L
+        else -> 15_000L
+    }
+
+internal fun signInFlags(status: TailscaleStatus?): List<String> =
+    if (status?.backendState == "NeedsLogin" && status.haveNodeKey && status.authUrl.isBlank()) {
+        listOf("--force-reauth")
+    } else {
+        emptyList()
+    }
+
+internal fun isInteractiveLoginTimeout(error: Throwable): Boolean =
+    when (error) {
+        is TimeoutCancellationException -> true
+        is CommandFailure -> {
+            val message = "timeout waiting for Tailscale service"
+            error.result.output.contains(message, ignoreCase = true) || error.result.error.contains(message, ignoreCase = true)
+        }
+        else -> false
+    }
+
 class TaildroidViewModel(
     private val app: Application,
 ) : AndroidViewModel(app) {
@@ -123,6 +150,20 @@ class TaildroidViewModel(
             } finally {
                 updates.update { it.copy(refreshing = false) }
             }
+        }
+    }
+
+    suspend fun refreshSilently() {
+        if (!mutex.tryLock()) return
+        try {
+            val wasRunning = updates.value.tailscale?.backendState == "Running"
+            refreshSnapshot()
+            val state = updates.value
+            if (!wasRunning && state.tailscale?.backendState == "Running" && state.preferences == null) {
+                recover { loadPreferences() }
+            }
+        } finally {
+            mutex.unlock()
         }
     }
 
@@ -178,10 +219,13 @@ class TaildroidViewModel(
             authLinks.trySend(url)
         } else {
             action(refresh = true) {
-                if (updates.value.tailscale?.backendState == "NeedsMachineAuth") {
-                    TailscaleStatusParser.extractAuthUrl(tailscale.upForApproval())?.let { authLinks.trySend(it) }
-                } else {
-                    publishAuthUrl(tailscale.up())
+                interactiveLogin {
+                    val current = updates.value.tailscale
+                    if (current?.backendState == "NeedsMachineAuth") {
+                        TailscaleStatusParser.extractAuthUrl(tailscale.upForApproval())?.let { authLinks.trySend(it) }
+                    } else {
+                        publishAuthUrl(tailscale.up(signInFlags(current)))
+                    }
                 }
             }
         }
@@ -353,9 +397,25 @@ class TaildroidViewModel(
                         require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null)
                         listOf("--login-server=$it")
                     }.orEmpty()
-            publishAuthUrl(tailscale.login(flags))
-            recover { loadPreferences() }
+            interactiveLogin {
+                publishAuthUrl(tailscale.login(flags))
+                recover { loadPreferences() }
+            }
         }
+
+    private suspend fun interactiveLogin(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (error: Exception) {
+            if (!isInteractiveLoginTimeout(error)) throw error
+            val url = recover { tailscale.status() }?.authUrl?.takeIf(String::isNotBlank)
+            if (url != null) {
+                authLinks.trySend(url)
+            } else {
+                messages.trySend(localString(R.string.login_timeout))
+            }
+        }
+    }
 
     private suspend fun publishAuthUrl(output: String) {
         val url = TailscaleStatusParser.extractAuthUrl(output) ?: recover { tailscale.status() }?.authUrl

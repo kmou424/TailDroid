@@ -78,9 +78,15 @@ data class OverviewUiState(
             connection == ConnectionState.Unknown && !powerEnabled -> HeroAction.Runtime
             else -> HeroAction.Power
         }
+    internal val heroActionBusy = runtime.busy && heroAction != HeroAction.Runtime
     internal val heroActionLabel =
         when (heroAction) {
-            HeroAction.SignIn -> if (authUrl != null) R.string.open_auth else R.string.sign_in
+            HeroAction.SignIn ->
+                when {
+                    heroActionBusy -> R.string.signing_in
+                    authUrl != null -> R.string.open_auth
+                    else -> R.string.sign_in
+                }
             HeroAction.Runtime -> R.string.open_runtime
             HeroAction.Power -> powerLabel
         }

@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import moe.kmou424.taildroid.transfer.TaildropReceivedReceiver
 import moe.kmou424.taildroid.ui.HomeRequest
@@ -87,6 +88,12 @@ fun ComponentActivity.TaildroidContent(
     LaunchedEffect(model, context) {
         repeatOnLifecycle(Lifecycle.State.STARTED) {
             model.refresh()
+            launch {
+                while (true) {
+                    delay(foregroundRefreshIntervalMs(model.runtime.value))
+                    model.refreshSilently()
+                }
+            }
             launch { model.notices.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
             launch { model.authUrls.collect(context::openWeb) }
         }

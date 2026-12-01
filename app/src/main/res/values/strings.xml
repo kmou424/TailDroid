@@ -55,6 +55,7 @@
     <string name="manager_unavailable">A supported root manager executable was not found.</string>
     <string name="invalid_value">Check the entered value and try again.</string>
     <string name="command_failed">Command failed. Check Root module status and diagnostics.</string>
+    <string name="login_timeout">Timed out waiting for a sign-in link. Check your network and try again.</string>
     <string name="connected">Connected</string>
     <string name="disconnected">Disconnected</string>
     <string name="connecting">Connecting</string>
@@ -74,6 +75,7 @@
     <string name="disconnect">Disconnect</string>
     <string name="open_auth">Open sign-in page</string>
     <string name="sign_in">Sign in</string>
+    <string name="signing_in">Preparing sign-in…</string>
     <string name="copy_auth">Copy sign-in link</string>
     <string name="direct">Direct</string>
     <string name="idle">Idle</string>

@@ -55,21 +55,23 @@ class TailscaleClientTest {
                     }
                 }
             val client = TailscaleClient(CommandRunner { error("Expected the cancellable root runner") }, hanging)
-            val actions: List<suspend () -> Any> =
+            val actions: List<Pair<Long, suspend () -> Any>> =
                 listOf(
-                    { client.up() },
-                    { client.login(emptyList()) },
-                    { client.switchAccount("id") },
-                    client::down,
-                    client::logout,
-                    { client.ping("peer") },
-                    client::netcheck,
+                    35_000L to { client.up() },
+                    35_000L to { client.login(emptyList()) },
+                    20_000L to client::upForApproval,
+                    20_000L to { client.switchAccount("id") },
+                    20_000L to client::down,
+                    20_000L to client::logout,
+                    20_000L to { client.ping("peer") },
+                    20_000L to client::netcheck,
                 )
-            for ((index, action) in actions.withIndex()) {
+            for ((index, entry) in actions.withIndex()) {
+                val (deadline, action) = entry
                 val start = currentTime
                 val result = runCatching { action() }
                 assertTrue(result.exceptionOrNull() is TimeoutCancellationException)
-                assertEquals(20_000L, currentTime - start)
+                assertEquals(deadline, currentTime - start)
                 assertEquals(index + 1, cancelled)
             }
         }
@@ -93,7 +95,7 @@ class TailscaleClientTest {
                         command: String,
                         stopOnStdout: (String) -> Boolean,
                     ): CommandResult {
-                        assertTrue(command.contains("'--json'"))
+                        assertEquals(ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "up", "--json", "--timeout=30s"), command)
                         val out = StringBuilder()
                         for (line in chunks) {
                             if (out.isNotEmpty()) out.append('\n')
@@ -126,7 +128,7 @@ class TailscaleClientTest {
                         command: String,
                         stopOnStdout: (String) -> Boolean,
                     ): CommandResult {
-                        assertEquals(ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "login", "--timeout=15s", flag), command)
+                        assertEquals(ShellEscaper.command(TAILSCALE_BIN, "--socket=$SOCKET_PATH", "login", "--timeout=30s", flag), command)
                         assertTrue(stopOnStdout(stderr))
                         return CommandResult("Waiting for login", stderr, 0)
                     }

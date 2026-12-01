@@ -37,10 +37,12 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Copy
+import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -201,10 +203,10 @@ private fun StatusCardMiuix(
                         ?: buttonColors,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (state.heroAction) {
-                        HeroAction.Power -> Icon(MiuixTaildroidIcons.Power, null, Modifier.size(18.dp))
-                        HeroAction.SignIn -> Icon(MiuixTaildroidIcons.Lock, null, Modifier.size(18.dp))
-                        HeroAction.Runtime -> Unit
+                    when {
+                        state.heroActionBusy -> InfiniteProgressIndicator(color = LocalContentColor.current, size = 18.dp)
+                        state.heroAction == HeroAction.Power -> Icon(MiuixTaildroidIcons.Power, null, Modifier.size(18.dp))
+                        state.heroAction == HeroAction.SignIn -> Icon(MiuixTaildroidIcons.Lock, null, Modifier.size(18.dp))
                     }
                     Text(stringResource(state.heroActionLabel))
                 }
