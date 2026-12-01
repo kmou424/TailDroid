@@ -33,7 +33,7 @@
     <string name="empty_logs">No logs to show</string>
     <string name="empty_logs_hint">Refresh to check for new entries.</string>
     <string name="empty_logs_filter">No matching logs</string>
-    <string name="empty_logs_filter_hint">Try a different keyword.</string>
+    <string name="empty_logs_filter_hint">Try a different keyword or severity filter.</string>
     <string name="none">None</string>
     <string name="suggested">Suggested</string>
     <string name="yes">Yes</string>
@@ -318,6 +318,16 @@
     <string name="daemon">Daemon</string>
     <string name="service">Service</string>
     <string name="filter_logs">Filter logs</string>
+    <string name="log_level_all">All</string>
+    <string name="log_level_warn">Warn</string>
+    <string name="log_level_error">Error</string>
+    <string name="log_level_count">%1$s %2$d</string>
+    <string name="log_wrap">Wrap</string>
+    <string name="log_no_wrap">No wrap</string>
+    <string name="log_jump_bottom">Bottom</string>
+    <string name="log_lines_total">%1$d lines</string>
+    <string name="log_lines_matched">%1$d / %2$d matched</string>
+    <string name="log_line_label">line %1$d</string>
     <string name="copy_logs">Copy logs</string>
     <string name="export_logs">Export logs</string>
     <string name="pass">Pass</string>

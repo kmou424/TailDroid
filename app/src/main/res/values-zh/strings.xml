@@ -33,7 +33,7 @@
     <string name="empty_logs">暂无日志</string>
     <string name="empty_logs_hint">刷新以查看新日志。</string>
     <string name="empty_logs_filter">没有匹配的日志</string>
-    <string name="empty_logs_filter_hint">试试其他关键词。</string>
+    <string name="empty_logs_filter_hint">试试其他关键词或日志级别。</string>
     <string name="none">无</string>
     <string name="suggested">推荐</string>
     <string name="yes">是</string>
@@ -317,6 +317,16 @@
     <string name="daemon">守护进程</string>
     <string name="service">服务</string>
     <string name="filter_logs">筛选日志</string>
+    <string name="log_level_all">全部</string>
+    <string name="log_level_warn">警告</string>
+    <string name="log_level_error">错误</string>
+    <string name="log_level_count">%1$s %2$d</string>
+    <string name="log_wrap">折行</string>
+    <string name="log_no_wrap">不折行</string>
+    <string name="log_jump_bottom">到底部</string>
+    <string name="log_lines_total">%1$d 行</string>
+    <string name="log_lines_matched">匹配 %1$d / %2$d 行</string>
+    <string name="log_line_label">第 %1$d 行</string>
     <string name="copy_logs">复制日志</string>
     <string name="export_logs">导出日志</string>
     <string name="pass">通过</string>

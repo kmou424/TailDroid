@@ -433,7 +433,13 @@ private fun SettingsDestination(
         SettingsPage.Logs ->
             LogsScreen(
                 LogsUiState(state.logs, state.busy, module),
-                LogsActions(back, model::logs, context::copyText, context::shareText),
+                LogsActions(
+                    back,
+                    model::logs,
+                    context::copyText,
+                    context::shareText,
+                    copyLine = { number, line -> context.copyText(line, context.getString(R.string.log_line_label, number)) },
+                ),
             )
         SettingsPage.About -> AboutScreen(AboutUiState(state), AboutActions(back) { push(Route.license(it)) })
     }

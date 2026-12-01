@@ -3,6 +3,7 @@ package moe.kmou424.taildroid.ui.theme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import moe.kmou424.taildroid.ui.component.LogSyntax
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -128,6 +129,40 @@ class TaildroidContrastTest {
                     assertAa("Material $seed $mode chart labels", material.onSurfaceVariant, material.surfaceContainerHighest)
                 }
             }
+        }
+    }
+
+    @Test
+    fun logSyntaxTextMeetsWcagAaInLightDarkAndAmoled() {
+        for (mode in explicitModes) {
+            val palette = LogSyntax.palette(mode, isDark = mode != ColorMode.Light)
+            val foregrounds =
+                mapOf(
+                    "base" to palette.base,
+                    "lineNo" to palette.lineNo,
+                    "timestamp" to palette.timestamp,
+                    "subsystem" to palette.subsystem,
+                    "info" to palette.info,
+                    "verbose" to palette.verbose,
+                    "warn" to palette.warn,
+                    "error" to palette.error,
+                    "network" to palette.network,
+                    "key" to palette.key,
+                    "string" to palette.string,
+                )
+            val backgrounds =
+                mapOf(
+                    "consoleBg" to palette.consoleBg,
+                    "gutterBg" to palette.gutterBg,
+                    "rowWarnBg" to palette.rowWarnBg,
+                    "rowErrorBg" to palette.rowErrorBg,
+                )
+            for ((name, foreground) in foregrounds) {
+                for ((surface, background) in backgrounds) {
+                    assertAa("Logs $mode $name on $surface", foreground, background)
+                }
+            }
+            assertAa("Logs $mode matchFg on matchBg", palette.matchFg, palette.matchBg)
         }
     }
 
