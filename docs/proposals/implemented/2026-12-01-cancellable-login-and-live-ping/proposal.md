@@ -105,7 +105,19 @@ Workers implementing UI changes MUST follow this exact component contract (`Tool
 ## Checklist
 
 - [x] **Design Gate (`55-ui-ux-design.md`):** Sign off on standalone interactive HTML prototype (`ui-prototype.html`) covering Overview cancel `×`, Accounts pending-login row + cancel `×`, confirmation dialog, Peers cached latency rows, and Live Streaming Ping modal with real-time line chart & final verdict.
-- [ ] **Wave 1 (Parallel `app/` slices or clean sequential slices):**
-  - [ ] Slice 1: Leak-free process-group streaming runner (`RootAccess.kt`) + `TailscaleClient` cancel/switch/ping-stream APIs + `PeerLatencyCache` + `TaildroidViewModel` state machine & JVM tests.
-  - [ ] Slice 2: Overview & Accounts cancellable pending-login UI + confirmation dialog + Peers cached latency UI + shared `PingLatencyChart` Canvas + Live Ping modal (Miuix & Material 3) + EN/ZH strings & JVM tests.
-- [ ] **Wave 2:** Two-pass aggregate code review, `just verify release`, live E2E + `ps -ef` process-leak verification on `emulator-5580`, sync `docs/design/ui-screens.md` & `docs/README.md`, close proposal to `docs/proposals/implemented/`.
+- [x] **Wave 1 (Parallel `app/` slices or clean sequential slices):**
+  - [x] Slice 1: Leak-free process-group streaming runner (`RootAccess.kt`) + `TailscaleClient` cancel/switch/ping-stream APIs + `PeerLatencyCache` + `TaildroidViewModel` state machine & JVM tests.
+  - [x] Slice 2: Overview & Accounts cancellable pending-login UI + confirmation dialog + Peers cached latency UI + shared `PingLatencyChart` Canvas + Live Ping modal (Miuix & Material 3) + EN/ZH strings & JVM tests.
+- [x] **Wave 2:** Two-pass aggregate code review, `just verify release`, live E2E + `ps -ef` process-leak verification on `emulator-5580`, sync `docs/design/ui-screens.md` & `docs/README.md`, close proposal to `docs/proposals/implemented/`.
+
+## Result
+
+Implemented, hardened via two-pass aggregate review, verified on `emulator-5580`, and closed on 2026-12-01.
+
+- **Commits:** `3ccb55c` (proposal acceptance), `447b807` (Slice 1 core: process-group streaming ping, `PeerLatencyCache`, `PeerPingController`, `PendingLoginState`), `50bebc6` (Slice 2 UI: synchronized Overview/Accounts cancellation, Peers latency indicators, shared `PingLatencyChart`, Miuix & Material 3 Live Ping modal with fixed 5-row reply log), `39a3901` (two-pass review hardening: cancellable startup in `CancellableRootRunner`, peer-scoped `closeLivePing(peerId)`, disabling stale OAuth links during mutation, immediate tab-departure probing stop, exact 60s cache TTL expiry refresh, preserving fatal error verdicts after partial replies, accessible reply row height, dead single-shot ping cleanup), `b0a2b13` & `7e3c4e0` (root Miuix `Scaffold` popup hosting above the floating bottom bar and single-line `Open sign-in` hero CTA).
+- **Verification:**
+  - `ANDROID_HOME=/Users/kmou424/Android/sdk just verify release`: exit `0` (`dist/TailDroid-0.1.0.apk`, `15,443,747` bytes, Rust 35/35, Python unittest, `ktlintCheck`, 30 JVM suites / 168/168 tests including `ToolkitIsolationTest` and `TaildroidContrastTest`, zero U+00B7 middle dots in `app/src/main/`, 348/348 EN/ZH string parity), followed by `./gradlew ktlintCheck testDebugUnitTest assembleRelease` exit `0` on `7e3c4e0`.
+  - Live on-device E2E (`emulator-5580`, Android 17 / HyperOS 4 / KernelSU):
+    - `su -c` + `setsid` process-group wrapper verified returning exit `143` within 1s on stdin EOF with zero residual processes.
+    - Live Ping modal verified across streaming, 20/20 completion, and mid-stream Stop (3 replies): zero pixels of vertical modal jump (`[445,618][676,689]` header and `[249,2288][378,2355]` footer identical between 3, 9, and 20 replies), clear `Direct connection established` final verdict, immediate `5.0 ms` cached latency propagation back to `Peers` with zero wakeup of `Idle` peers, and `ZERO_PING_LEAKS` confirmed via `ps -ef`.
+    - Cancellable pending login verified end-to-end (`Accounts` `+` -> highlighted `Pending sign-in` row -> synchronized `Overview` `Open sign-in` + `Copy` + `×` -> root-hosted Miuix `GlassDialog` cleanly above floating bottom bar -> confirm `Cancel sign-in` -> `kmou424@github` (`5fa2`) restored to `Connected`, zero `AndroidRuntime:E` crashes).

@@ -45,3 +45,4 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 - [2026-11-30-android-runtime-and-ux-adaptation](proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/proposal.md)
 - [2026-12-01-split-tunnel-and-typography-polish](proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/proposal.md)
 - [2026-12-01-decoupled-tailnet-and-magicdns-modes](proposals/implemented/2026-12-01-decoupled-tailnet-and-magicdns-modes/proposal.md)
+- [2026-12-01-cancellable-login-and-live-ping](proposals/implemented/2026-12-01-cancellable-login-and-live-ping/proposal.md)
