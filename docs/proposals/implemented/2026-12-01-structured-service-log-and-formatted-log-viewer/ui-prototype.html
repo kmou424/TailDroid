@@ -1,0 +1,1335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TailDroid — Formatted Log Viewer Prototype (Miuix + Material 3)</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Roboto", "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", "Roboto Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans);
+    background: #0e1117;
+    color: #e6edf3;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px 40px;
+    gap: 18px;
+  }
+
+  /* Control Dock */
+  .dock {
+    width: 100%;
+    max-width: 960px;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 16px;
+    padding: 14px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dock-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .dock-label {
+    font-size: 12px;
+    color: #8b949e;
+    font-weight: 600;
+    margin-right: 2px;
+  }
+  .dock-btn {
+    border: 1px solid #30363d;
+    background: #21262d;
+    color: #c9d1d9;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .dock-btn:hover { border-color: #58a6ff; }
+  .dock-btn.active {
+    background: #2c71e8;
+    border-color: #2c71e8;
+    color: #fff;
+  }
+
+  /* Stage */
+  .stage {
+    width: 100%;
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: 392px 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 860px) {
+    .stage { grid-template-columns: 1fr; justify-items: center; }
+  }
+
+  /* Phone Frame */
+  .phone {
+    width: 392px;
+    height: 816px;
+    border-radius: 40px;
+    border: 8px solid #262b35;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+    transition: background 0.18s ease, color 0.18s ease;
+  }
+
+  /* Theme Tokens */
+  .phone[data-ui="miuix"][data-color="light"] {
+    --bg: #F7F7F7;
+    --surface: #FFFFFF;
+    --surface-sub: #F4F5F8;
+    --surface-high: #ECEEF2;
+    --fg: #111318;
+    --fg-muted: #5F6878;
+    --accent: #2C71E8;
+    --accent-soft: #E5EEFD;
+    --accent-fg: #174EA6;
+    --divider: rgba(17, 19, 24, 0.08);
+    --card-radius: 18px;
+    --chip-radius: 999px;
+    --seg-radius: 14px;
+    --gutter: 12px;
+    --console-bg: #FFFFFF;
+    --gutter-bg: #F7F8FA;
+    --row-warn-bg: #FFF8EC;
+    --row-err-bg: #FFF5F4;
+    --row-warn-bar: #D97706;
+    --row-err-bar: #DC2626;
+    --tok-base: #181C24;
+    --tok-lineno: #5A6475;
+    --tok-ts: #525D70;
+    --tok-sub: #1D4ED8;
+    --tok-info: #0E6B38;
+    --tok-verbose: #4F46E5;
+    --tok-warn: #9A4200;
+    --tok-err: #B4141F;
+    --tok-net: #0C6478;
+    --tok-key: #6D28D9;
+    --tok-str: #0F664A;
+    --tok-match-bg: #FDE08D;
+    --tok-match-fg: #3B2000;
+    --warn-pill-bg: #FFEED6; --warn-pill-fg: #7D3400;
+    --err-pill-bg: #FFDAD6; --err-pill-fg: #93000A;
+  }
+  .phone[data-ui="miuix"][data-color="dark"] {
+    --bg: #111216;
+    --surface: #1D1F26;
+    --surface-sub: #232630;
+    --surface-high: #282B34;
+    --fg: #F1F3F8;
+    --fg-muted: #959CAD;
+    --accent: #2D6EF1;
+    --accent-soft: #1E2E4E;
+    --accent-fg: #A8C7FA;
+    --divider: rgba(255, 255, 255, 0.09);
+    --card-radius: 18px;
+    --chip-radius: 999px;
+    --seg-radius: 14px;
+    --gutter: 12px;
+    --console-bg: #1D1F26;
+    --gutter-bg: #232630;
+    --row-warn-bg: #2E2313;
+    --row-err-bg: #2F1A1D;
+    --row-warn-bar: #F59E0B;
+    --row-err-bar: #F87171;
+    --tok-base: #E6EAF2;
+    --tok-lineno: #98A2B8;
+    --tok-ts: #9BA5BB;
+    --tok-sub: #82B1FF;
+    --tok-info: #6EE7A8;
+    --tok-verbose: #B4A7FF;
+    --tok-warn: #FFC773;
+    --tok-err: #FF9B93;
+    --tok-net: #67E2F0;
+    --tok-key: #D6A8FF;
+    --tok-str: #7CE8B9;
+    --tok-match-bg: #F5C451;
+    --tok-match-fg: #1B1200;
+    --warn-pill-bg: #3A2510; --warn-pill-fg: #FFD699;
+    --err-pill-bg: #42171B; --err-pill-fg: #FFB4AB;
+  }
+  .phone[data-ui="miuix"][data-color="amoled"] {
+    --bg: #000000;
+    --surface: #14151A;
+    --surface-sub: #1A1C23;
+    --surface-high: #1F212A;
+    --fg: #F1F3F8;
+    --fg-muted: #959CAD;
+    --accent: #2D6EF1;
+    --accent-soft: #172745;
+    --accent-fg: #A8C7FA;
+    --divider: rgba(255, 255, 255, 0.09);
+    --card-radius: 18px;
+    --chip-radius: 999px;
+    --seg-radius: 14px;
+    --gutter: 12px;
+    --console-bg: #14151A;
+    --gutter-bg: #1A1C23;
+    --row-warn-bg: #241B0E;
+    --row-err-bg: #261316;
+    --row-warn-bar: #F59E0B;
+    --row-err-bar: #F87171;
+    --tok-base: #EDF0F7;
+    --tok-lineno: #949EB5;
+    --tok-ts: #96A0B8;
+    --tok-sub: #82B1FF;
+    --tok-info: #6EE7A8;
+    --tok-verbose: #B4A7FF;
+    --tok-warn: #FFC773;
+    --tok-err: #FF9B93;
+    --tok-net: #67E2F0;
+    --tok-key: #D6A8FF;
+    --tok-str: #7CE8B9;
+    --tok-match-bg: #F5C451;
+    --tok-match-fg: #1B1200;
+    --warn-pill-bg: #35210D; --warn-pill-fg: #FFD699;
+    --err-pill-bg: #3B1317; --err-pill-fg: #FFB4AB;
+  }
+
+  .phone[data-ui="material"][data-color="light"] {
+    --bg: #FAF9FE;
+    --surface: #F2F0FA;
+    --surface-sub: #EAE7F4;
+    --surface-high: #E4E1F0;
+    --fg: #1A1B23;
+    --fg-muted: #565B70;
+    --accent: #3B5BDB;
+    --accent-soft: #DCE2FF;
+    --accent-fg: #102678;
+    --divider: rgba(26, 27, 35, 0.10);
+    --card-radius: 20px;
+    --chip-radius: 10px;
+    --seg-radius: 999px;
+    --gutter: 16px;
+    --console-bg: #FFFFFF;
+    --gutter-bg: #F5F4FB;
+    --row-warn-bg: #FFF8EC;
+    --row-err-bg: #FFF5F4;
+    --row-warn-bar: #D97706;
+    --row-err-bar: #DC2626;
+    --tok-base: #181C24;
+    --tok-lineno: #5A6475;
+    --tok-ts: #525D70;
+    --tok-sub: #1D4ED8;
+    --tok-info: #0E6B38;
+    --tok-verbose: #4F46E5;
+    --tok-warn: #9A4200;
+    --tok-err: #B4141F;
+    --tok-net: #0C6478;
+    --tok-key: #6D28D9;
+    --tok-str: #0F664A;
+    --tok-match-bg: #FDE08D;
+    --tok-match-fg: #3B2000;
+    --warn-pill-bg: #FFEED6; --warn-pill-fg: #7D3400;
+    --err-pill-bg: #FFDAD6; --err-pill-fg: #93000A;
+  }
+  .phone[data-ui="material"][data-color="dark"] {
+    --bg: #12131A;
+    --surface: #1B1D27;
+    --surface-sub: #222533;
+    --surface-high: #2A2E3F;
+    --fg: #E5E7F1;
+    --fg-muted: #9BA0B5;
+    --accent: #B5C4FF;
+    --accent-soft: #26356A;
+    --accent-fg: #DCE2FF;
+    --divider: rgba(255, 255, 255, 0.10);
+    --card-radius: 20px;
+    --chip-radius: 10px;
+    --seg-radius: 999px;
+    --gutter: 16px;
+    --console-bg: #181A24;
+    --gutter-bg: #202330;
+    --row-warn-bg: #2E2313;
+    --row-err-bg: #2F1A1D;
+    --row-warn-bar: #F59E0B;
+    --row-err-bar: #F87171;
+    --tok-base: #E6EAF2;
+    --tok-lineno: #98A2B8;
+    --tok-ts: #9BA5BB;
+    --tok-sub: #82B1FF;
+    --tok-info: #6EE7A8;
+    --tok-verbose: #B4A7FF;
+    --tok-warn: #FFC773;
+    --tok-err: #FF9B93;
+    --tok-net: #67E2F0;
+    --tok-key: #D6A8FF;
+    --tok-str: #7CE8B9;
+    --tok-match-bg: #F5C451;
+    --tok-match-fg: #1B1200;
+    --warn-pill-bg: #3A2510; --warn-pill-fg: #FFD699;
+    --err-pill-bg: #42171B; --err-pill-fg: #FFB4AB;
+  }
+  .phone[data-ui="material"][data-color="amoled"] {
+    --bg: #000000;
+    --surface: #12141C;
+    --surface-sub: #181B25;
+    --surface-high: #202432;
+    --fg: #E8EAF4;
+    --fg-muted: #969CB0;
+    --accent: #B5C4FF;
+    --accent-soft: #202D5C;
+    --accent-fg: #DCE2FF;
+    --divider: rgba(255, 255, 255, 0.10);
+    --card-radius: 20px;
+    --chip-radius: 10px;
+    --seg-radius: 999px;
+    --gutter: 16px;
+    --console-bg: #11131A;
+    --gutter-bg: #181B24;
+    --row-warn-bg: #241B0E;
+    --row-err-bg: #261316;
+    --row-warn-bar: #F59E0B;
+    --row-err-bar: #F87171;
+    --tok-base: #EDF0F7;
+    --tok-lineno: #949EB5;
+    --tok-ts: #96A0B8;
+    --tok-sub: #82B1FF;
+    --tok-info: #6EE7A8;
+    --tok-verbose: #B4A7FF;
+    --tok-warn: #FFC773;
+    --tok-err: #FF9B93;
+    --tok-net: #67E2F0;
+    --tok-key: #D6A8FF;
+    --tok-str: #7CE8B9;
+    --tok-match-bg: #F5C451;
+    --tok-match-fg: #1B1200;
+    --warn-pill-bg: #35210D; --warn-pill-fg: #FFD699;
+    --err-pill-bg: #3B1317; --err-pill-fg: #FFB4AB;
+  }
+
+  /* Status bar */
+  .statusbar {
+    height: 30px;
+    padding: 8px 20px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg);
+    opacity: 0.85;
+    flex-shrink: 0;
+  }
+
+  /* Top App Bar */
+  .topbar {
+    height: 54px;
+    padding: 0 var(--gutter);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    position: relative;
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 0.14s ease;
+  }
+  .phone[data-ui="miuix"] .icon-btn.glass {
+    background: var(--surface);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  }
+  .icon-btn:hover { background: var(--surface-high); }
+  .topbar-title {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  /* Overflow Menu */
+  .menu-popup {
+    position: absolute;
+    top: 48px;
+    right: var(--gutter);
+    min-width: 172px;
+    background: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: 16px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    padding: 6px;
+    z-index: 30;
+    display: none;
+  }
+  .menu-popup.open { display: block; }
+  .menu-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--fg);
+    padding: 10px 12px;
+    border-radius: 11px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+  }
+  .menu-item:hover { background: var(--surface-high); }
+
+  /* Body */
+  .screen-body {
+    flex: 1;
+    min-height: 0;
+    padding: 4px var(--gutter) 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* Segments */
+  .segments {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: var(--surface-high);
+    padding: 4px;
+    border-radius: var(--seg-radius);
+    flex-shrink: 0;
+  }
+  .phone[data-ui="material"] .segments {
+    background: transparent;
+    padding: 0;
+    gap: 3px;
+  }
+  .seg-btn {
+    height: 36px;
+    border: none;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .phone[data-ui="miuix"] .seg-btn.active {
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  }
+  .phone[data-ui="material"] .seg-btn {
+    background: var(--surface);
+    color: var(--fg);
+    height: 38px;
+  }
+  .phone[data-ui="material"] .seg-btn:first-child { border-radius: 999px 6px 6px 999px; }
+  .phone[data-ui="material"] .seg-btn:last-child { border-radius: 6px 999px 999px 6px; }
+  .phone[data-ui="material"] .seg-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+    border-radius: 999px;
+  }
+
+  /* Native SearchBar */
+  .searchbar {
+    height: 44px;
+    background: var(--surface);
+    border-radius: 999px;
+    padding: 0 12px 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    border: 1px solid var(--divider);
+  }
+  .phone[data-ui="material"] .searchbar {
+    background: var(--surface);
+    border: none;
+  }
+  .searchbar input {
+    flex: 1;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--fg);
+    font-size: 13.5px;
+    font-family: var(--font-sans);
+  }
+  .searchbar input::placeholder { color: var(--fg-muted); }
+  .clear-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: none;
+    background: var(--surface-high);
+    color: var(--fg-muted);
+    font-size: 12px;
+    cursor: pointer;
+    display: none;
+    place-items: center;
+  }
+  .clear-btn.show { display: grid; }
+
+  /* Severity Filter Chips */
+  .filter-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .chip {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--chip-radius);
+    border: 1px solid var(--divider);
+    background: var(--surface);
+    color: var(--fg-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: all 0.14s ease;
+  }
+  .chip .count {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    opacity: 0.9;
+  }
+  .chip.active[data-lvl="all"] {
+    background: var(--accent-soft);
+    border-color: transparent;
+    color: var(--accent-fg);
+  }
+  .chip.active[data-lvl="warn"] {
+    background: var(--warn-pill-bg);
+    border-color: transparent;
+    color: var(--warn-pill-fg);
+  }
+  .chip.active[data-lvl="error"] {
+    background: var(--err-pill-bg);
+    border-color: transparent;
+    color: var(--err-pill-fg);
+  }
+  .chip-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+
+  /* Log Console Card */
+  .console-card {
+    flex: 1;
+    min-height: 0;
+    background: var(--console-bg);
+    border-radius: var(--card-radius);
+    border: 1px solid var(--divider);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .console-bar {
+    height: 38px;
+    padding: 0 10px 0 12px;
+    background: var(--gutter-bg);
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    gap: 8px;
+  }
+  .console-meta {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .console-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .mini-btn {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .mini-btn:hover { background: var(--surface-high); color: var(--fg); }
+  .mini-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+  }
+
+  /* Virtualized Log Body */
+  .console-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    position: relative;
+  }
+  .console-rows {
+    display: flex;
+    min-height: 100%;
+  }
+  /* Two synchronized columns when no-wrap, or per-row flex when wrapped */
+  .console-scroll.wrapped .log-list {
+    width: 100%;
+  }
+  .log-row {
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid transparent;
+    cursor: pointer;
+    position: relative;
+    transition: background 0.1s ease;
+  }
+  .log-row:hover { background: var(--surface-sub); }
+  .log-row.lvl-warn { background: var(--row-warn-bg); }
+  .log-row.lvl-error { background: var(--row-err-bg); }
+  .log-row.lvl-warn::before,
+  .log-row.lvl-error::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2.5px;
+  }
+  .log-row.lvl-warn::before { background: var(--row-warn-bar); }
+  .log-row.lvl-error::before { background: var(--row-err-bar); }
+
+  .gutter-cell {
+    width: 38px;
+    flex-shrink: 0;
+    padding: 5px 8px 5px 6px;
+    background: var(--gutter-bg);
+    border-right: 1px solid var(--divider);
+    text-align: right;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--tok-lineno);
+    user-select: none;
+  }
+  .log-row.lvl-warn .gutter-cell { color: var(--tok-warn); font-weight: 600; }
+  .log-row.lvl-error .gutter-cell { color: var(--tok-err); font-weight: 700; }
+
+  .code-cell {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 10px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--tok-base);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* Pinned-gutter horizontal scroll layout for no-wrap mode */
+  .nowrap-grid {
+    display: flex;
+    width: 100%;
+    min-height: 100%;
+  }
+  .nowrap-gutter-col {
+    flex-shrink: 0;
+    width: 38px;
+    background: var(--gutter-bg);
+    border-right: 1px solid var(--divider);
+    z-index: 2;
+  }
+  .nowrap-code-col {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .nowrap-code-inner {
+    width: max-content;
+    min-width: 100%;
+  }
+  .nowrap-gutter-item,
+  .nowrap-code-item {
+    height: 26px;
+    line-height: 26px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    position: relative;
+    cursor: pointer;
+  }
+  .nowrap-gutter-item {
+    padding: 0 8px 0 6px;
+    text-align: right;
+    font-size: 11px;
+    color: var(--tok-lineno);
+    user-select: none;
+  }
+  .nowrap-gutter-item.lvl-warn { color: var(--tok-warn); font-weight: 600; }
+  .nowrap-gutter-item.lvl-error { color: var(--tok-err); font-weight: 700; }
+  .nowrap-gutter-item.lvl-warn::before,
+  .nowrap-gutter-item.lvl-error::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0; width: 2.5px;
+  }
+  .nowrap-gutter-item.lvl-warn::before { background: var(--row-warn-bar); }
+  .nowrap-gutter-item.lvl-error::before { background: var(--row-err-bar); }
+
+  .nowrap-code-item {
+    padding: 0 12px 0 10px;
+    font-size: 11.5px;
+    color: var(--tok-base);
+    white-space: pre;
+  }
+  .nowrap-code-item.lvl-warn { background: var(--row-warn-bg); }
+  .nowrap-code-item.lvl-error { background: var(--row-err-bg); }
+  .nowrap-code-item:hover { filter: brightness(0.97); }
+
+  /* Syntax Token Spans */
+  .t-ts { color: var(--tok-ts); }
+  .t-sub { color: var(--tok-sub); font-weight: 700; }
+  .t-info { color: var(--tok-info); font-weight: 700; }
+  .t-verb { color: var(--tok-verbose); font-weight: 600; }
+  .t-warn { color: var(--tok-warn); font-weight: 700; }
+  .t-err { color: var(--tok-err); font-weight: 700; }
+  .t-net { color: var(--tok-net); }
+  .t-key { color: var(--tok-key); }
+  .t-str { color: var(--tok-str); }
+  mark.t-match {
+    background: var(--tok-match-bg);
+    color: var(--tok-match-fg);
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+
+  /* Empty State */
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 32px 24px;
+    gap: 10px;
+  }
+  .empty-badge {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+    display: grid;
+    place-items: center;
+    margin-bottom: 4px;
+  }
+  .empty-title { font-size: 15.5px; font-weight: 700; color: var(--fg); }
+  .empty-hint { font-size: 13px; color: var(--fg-muted); line-height: 1.5; max-width: 240px; }
+
+  /* Toast */
+  .toast {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: rgba(24, 28, 36, 0.92);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 9px 16px;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.2s ease;
+    white-space: nowrap;
+    z-index: 40;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* Right Side Spec Notes */
+  .notes {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 16px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .notes h2 { font-size: 16px; color: #f0f6fc; }
+  .notes p, .notes li { font-size: 13px; line-height: 1.65; color: #9da7b3; }
+  .notes ul { padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+  .notes code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    background: #21262d;
+    color: #79c0ff;
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+  .legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #c9d1d9;
+    background: #0d1117;
+    border: 1px solid #262c36;
+    border-radius: 10px;
+    padding: 7px 10px;
+  }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+</style>
+</head>
+<body>
+
+<div class="dock">
+  <div class="dock-group">
+    <span class="dock-label">UI:</span>
+    <button class="dock-btn active" data-set-ui="miuix">Miuix</button>
+    <button class="dock-btn" data-set-ui="material">Material 3</button>
+  </div>
+  <div class="dock-group">
+    <span class="dock-label">Theme:</span>
+    <button class="dock-btn active" data-set-color="light">Light</button>
+    <button class="dock-btn" data-set-color="dark">Dark</button>
+    <button class="dock-btn" data-set-color="amoled">AMOLED</button>
+  </div>
+  <div class="dock-group">
+    <span class="dock-label">Lang:</span>
+    <button class="dock-btn active" data-set-lang="zh">简体中文</button>
+    <button class="dock-btn" data-set-lang="en">English</button>
+  </div>
+  <div class="dock-group">
+    <span class="dock-label">State:</span>
+    <button class="dock-btn active" data-set-empty="false">Populated</button>
+    <button class="dock-btn" data-set-empty="true">Empty</button>
+  </div>
+</div>
+
+<div class="stage">
+  <div class="phone" id="phone" data-ui="miuix" data-color="light">
+    <div class="statusbar">
+      <span>20:28</span>
+      <span>5G  92%</span>
+    </div>
+
+    <div class="topbar">
+      <div class="topbar-left">
+        <button class="icon-btn glass" id="btn-back" aria-label="Back">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="topbar-title" id="t-title">日志</div>
+      </div>
+      <button class="icon-btn glass" id="btn-more" aria-label="More">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+      </button>
+      <div class="menu-popup" id="menu-popup">
+        <button class="menu-item" id="act-copy">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span id="t-copy">复制日志</span>
+        </button>
+        <button class="menu-item" id="act-export">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+          <span id="t-export">导出日志</span>
+        </button>
+        <button class="menu-item" id="act-refresh">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+          <span id="t-refresh">刷新</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="screen-body">
+      <div class="segments">
+        <button class="seg-btn active" data-source="daemon" id="seg-daemon">守护进程</button>
+        <button class="seg-btn" data-source="service" id="seg-service">服务</button>
+      </div>
+
+      <div class="searchbar">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--fg-muted);flex-shrink:0;"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="search-input" type="text" placeholder="筛选日志关键字…" />
+        <button class="clear-btn" id="clear-search" aria-label="Clear">×</button>
+      </div>
+
+      <div class="filter-strip" id="filter-strip"></div>
+
+      <div class="console-card" id="console-card">
+        <div class="console-bar">
+          <div class="console-meta" id="console-meta">22 行</div>
+          <div class="console-actions">
+            <button class="mini-btn active" id="btn-wrap">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><path d="M3 18h7"/></svg>
+              <span id="t-wrap">折行</span>
+            </button>
+            <button class="mini-btn" id="btn-bottom">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14"/><polyline points="19 12 12 19 5 12"/></svg>
+              <span id="t-bottom">底部</span>
+            </button>
+          </div>
+        </div>
+        <div class="console-scroll wrapped" id="console-scroll"></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <div class="notes">
+    <h2>设计要点与交互验证清单</h2>
+    <ul>
+      <li><strong>双源统一日志控制台</strong>：切换顶部 <code>守护进程</code>（真实 <code>tailscaled.log</code> 采样）与 <code>服务</code>（改造后轮转 + 结构化时间戳的 <code>service.log</code>），行号槽与语义高亮规则完全对齐。</li>
+      <li><strong>保留原始行号</strong>：输入关键词筛选（如搜 <code>magicsock</code>、<code>100.88</code>、<code>exit</code>）或点击 <code>警告</code> / <code>错误</code> 筛选芯片后，左侧等宽行号始终保留原始 1-based 行号，方便对照导出文件定位。</li>
+      <li><strong>折行 / 横滑切换且行号常驻</strong>：默认 <code>折行</code> 一屏可读；遇到长 <code>iptables</code> 或 JSON 行可一键切到 <code>不折行</code>，右侧代码区横向滚动而左侧行号槽固定不动。</li>
+      <li><strong>单行点击复制</strong>：点击任意日志行即时复制该行并弹 Toast（顶部更多菜单继续保留全量复制/导出/刷新）。</li>
+      <li><strong>WCAG AA ≥ 4.5:1</strong>：全部语法色在 Light、Dark、AMOLED 与告警/错误行底色上均已校验 ≥ 4.5:1，将同步接入 <code>TaildroidContrastTest</code>。</li>
+    </ul>
+
+    <div class="legend">
+      <div class="legend-item"><span class="swatch" style="background:#525D70"></span>时间戳 (Timestamp)</div>
+      <div class="legend-item"><span class="swatch" style="background:#1D4ED8"></span>子系统 (magicsock / supervise)</div>
+      <div class="legend-item"><span class="swatch" style="background:#0E6B38"></span>[INFO] / 状态正常</div>
+      <div class="legend-item"><span class="swatch" style="background:#4F46E5"></span>[v1] / [v2] 级别标记</div>
+      <div class="legend-item"><span class="swatch" style="background:#9A4200"></span>[WARN] / [RATELIMIT]</div>
+      <div class="legend-item"><span class="swatch" style="background:#B4141F"></span>[ERROR] / exit status</div>
+      <div class="legend-item"><span class="swatch" style="background:#0C6478"></span>IP / CIDR / 端口 / 节点短键</div>
+      <div class="legend-item"><span class="swatch" style="background:#6D28D9"></span>key=value 结构字段</div>
+    </div>
+
+    <p>提示：可在上方控制台实时切换 <strong>Miuix / Material 3</strong>、<strong>Light / Dark / AMOLED</strong>、<strong>中英文</strong> 与 <strong>空态</strong>，并直接在手机框里输入搜索词、点选日志行测试复制反馈。</p>
+  </div>
+</div>
+
+<script>
+const DAEMON_LOGS = [
+  '2026/12/01 12:21:04 dns: using *dns.androidManager',
+  '2026/12/01 12:21:05 dns: IPv6 redirection unavailable: running [/system/bin/ip6tables -t nat -S ts-android-dnspre 1 --wait]: exit status 3: Table does not exist',
+  '2026/12/01 12:21:05 linuxfw: clear iptables: deleting [-j ts-input] in filter/INPUT: exit status 2: Couldn\'t find target \'ts-input\'',
+  '2026/12/01 12:21:06 taildroid: DirectFileMode active dir="/sdcard/Download/Taildrop"',
+  '2026/12/01 12:25:26 control: [v2] controlhttp: waited 1.05 seconds, dialing "controlplane.tailscale.com" @ 2606:b740:49::113',
+  '2026/12/01 12:25:26 [RATELIMIT] format("control: [v2] controlhttp: waited %.2f seconds, dialing %q @ %s")',
+  '2026/12/01 12:25:26 control: [v1] controlhttp: succeeded dialing "controlplane.tailscale.com" @ 192.200.0.101 from dial plan',
+  '2026/12/01 12:25:27 control: [v JSON]1{"controltime":"2026-12-01T12:25:26.58797882Z"}',
+  '2026/12/01 12:25:27 control: netmap: got new dial plan from control',
+  '2026/12/01 12:25:27 netmap: self: [GO4MM] auth=machine-authorized u=kmou424@github [100.88.32.6/32 fd7a:115c:a1e0::1634:233c/128]',
+  '2026/12/01 12:25:27 control: [v1] mapRoutine: netmap received: loggedIn=true inMapPoll=true',
+  '2026/12/01 12:25:27 [v1] magicsock: got updated network map; 19 peers',
+  '2026/12/01 12:25:27 netmap: suggested exit node: pve (n7nAyXjm2m11CNTRL)',
+  '2026/12/01 12:25:27 [v1] wgengine: Reconfig done',
+  '2026/12/01 12:25:27 [v1] authReconfig: ra=true dns=false 0x02: <nil>',
+  '2026/12/01 12:25:33 magicsock: new contact: peer=[mkCtc] usec=267714898 cached=false via=derp',
+  '2026/12/01 12:25:33 wg: [v2] [mkCtc] - Received handshake initiation',
+  '2026/12/01 12:25:33 wg: [v2] [mkCtc] - Sending handshake response',
+  '2026/12/01 12:25:33 [v1] magicsock: derp route for [mkCtc] set to derp-900 (shared home)',
+  '2026/12/01 12:25:33 [v1] Accept: TCP{100.88.32.4:49574 > 100.88.32.6:5555} 64 tcp ok',
+  '2026/12/01 12:25:33 [v1] Accept: TCP{100.88.32.6:5555 > 100.88.32.4:49574} 40 ok out',
+  '2026/12/01 12:26:02 taildroid: received "IMG_20261201.jpg" from sender=macbook-pro -> broadcast ok'
+];
+
+const SERVICE_LOGS = [
+  '2026/12/01 20:20:36 [INFO] supervise: started pid=1412 module=0.1.0(1034) log_rotated=true',
+  '2026/12/01 20:20:36 [INFO] supervise: waiting for sys.boot_completed timeout=180s',
+  '2026/12/01 20:20:41 [INFO] supervise: boot_completed observed elapsed=5.1s',
+  '2026/12/01 20:20:41 [INFO] supervise: module watch attached path="/data/adb/modules/taildroid"',
+  '2026/12/01 20:20:42 [INFO] supervise: auto-start launching tailscaled tun=tailscale0 dns_mode=userspace',
+  '2026/12/01 20:20:42 [INFO] supervise: tailscaled started pid=2845 socket="/data/adb/taildroid/run/tailscaled.sock"',
+  '2026/12/01 20:20:42 [INFO] split_tunnel: synced mode=exclude rules=4 anchor=18600',
+  '2026/12/01 20:24:10 [WARN] supervise: inotify event=IN_CREATE file="disable"; stopping tailscaled',
+  '2026/12/01 20:24:11 [INFO] supervise: tailscaled stopped cleanly exit=0',
+  '2026/12/01 20:24:18 [INFO] supervise: inotify event=IN_DELETE file="disable"; starting tailscaled',
+  '2026/12/01 20:24:19 [INFO] supervise: tailscaled started pid=4912 socket="/data/adb/taildroid/run/tailscaled.sock"',
+  '2026/12/01 20:25:02 [ERROR] split_tunnel: failed to resolve uid for package="com.example.missing" reason="not installed"'
+];
+
+const I18N = {
+  zh: {
+    title: '日志',
+    daemon: '守护进程',
+    service: '服务',
+    filterPlaceholder: '筛选日志关键字…',
+    copy: '复制日志',
+    export: '导出日志',
+    refresh: '刷新',
+    all: '全部',
+    warn: '警告',
+    error: '错误',
+    wrap: '折行',
+    nowrap: '不折行',
+    bottom: '底部',
+    linesTotal: (n) => `${n} 行`,
+    linesMatched: (m, t) => `匹配 ${m} / ${t} 行`,
+    emptyTitle: '暂无日志',
+    emptyHint: '启动守护进程后，日志会显示在这里。',
+    emptyFilterTitle: '没有匹配的日志行',
+    emptyFilterHint: '尝试换一个筛选关键词或切换日志级别。',
+    copiedLine: (n) => `已复制第 ${n} 行`,
+    copiedAll: (n) => `已复制 ${n} 行日志`,
+    exported: '已打开系统分享导出日志',
+    refreshed: '日志已刷新'
+  },
+  en: {
+    title: 'Logs',
+    daemon: 'Daemon',
+    service: 'Service',
+    filterPlaceholder: 'Filter log lines…',
+    copy: 'Copy logs',
+    export: 'Export logs',
+    refresh: 'Refresh',
+    all: 'All',
+    warn: 'Warn',
+    error: 'Error',
+    wrap: 'Wrap',
+    nowrap: 'No wrap',
+    bottom: 'Bottom',
+    linesTotal: (n) => `${n} lines`,
+    linesMatched: (m, t) => `${m} / ${t} matched`,
+    emptyTitle: 'No logs yet',
+    emptyHint: 'Start the daemon to populate runtime logs here.',
+    emptyFilterTitle: 'No matching log lines',
+    emptyFilterHint: 'Try a different keyword or severity filter.',
+    copiedLine: (n) => `Copied line ${n}`,
+    copiedAll: (n) => `Copied ${n} log lines`,
+    exported: 'Opened system share sheet for logs',
+    refreshed: 'Logs refreshed'
+  }
+};
+
+const state = {
+  ui: 'miuix',
+  color: 'light',
+  lang: 'zh',
+  source: 'daemon',
+  level: 'all',
+  query: '',
+  wrap: true,
+  emptyMode: false
+};
+
+function classifyLevel(line) {
+  if (/\[ERROR\]|exit status [1-9]|Couldn't|can't|failed\b|fatal\b|error:/i.test(line)) return 'error';
+  if (/\[WARN\]|\[RATELIMIT\]|\bWarning:|unavailable:/i.test(line)) return 'warn';
+  if (/\[INFO\]/.test(line)) return 'info';
+  return 'normal';
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function applySearchMark(htmlChunk, query) {
+  if (!query) return htmlChunk;
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(escaped, 'gi');
+  return htmlChunk.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => {
+    if (tag) return tag;
+    return text.replace(re, (hit) => `<mark class="t-match">${hit}</mark>`);
+  });
+}
+
+function highlightLine(raw, query) {
+  let out = '';
+  let idx = 0;
+  // Leading timestamp YYYY/MM/DD HH:MM:SS
+  const tsMatch = raw.match(/^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})(\s+)/);
+  if (tsMatch) {
+    out += `<span class="t-ts">${escapeHtml(tsMatch[1])}</span>${tsMatch[2]}`;
+    idx = tsMatch[0].length;
+  }
+  const rest = raw.slice(idx);
+  const tokenRe = /(\[ERROR\]|\[WARN\]|\[INFO\]|\[RATELIMIT\]|\[v\d+\]|\[v JSON\])|(\b(?:control|dns|linuxfw|magicsock|wg|wgengine|netmap|taildroid|supervise|split_tunnel|Accept|controlhttp|mapRoutine|authReconfig):)|(\[[A-Za-z0-9]{4,8}\])|(\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2}|:\d{1,5})?\b|\b[0-9a-fA-F]{1,4}:[0-9a-fA-F:]+(?:\/\d{1,3})?\b)|(\b[a-zA-Z_][a-zA-Z0-9_]*)(=)("[^"]*"|[^\s,;)\]]+)|("[^"]*")|(\bexit status \d+\b|\b(?:failed|Couldn't|can't|unavailable)\b)/g;
+
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(rest)) !== null) {
+    if (m.index > last) out += escapeHtml(rest.slice(last, m.index));
+    if (m[1]) {
+      const t = m[1];
+      let cls = 't-verb';
+      if (t === '[ERROR]') cls = 't-err';
+      else if (t === '[WARN]' || t === '[RATELIMIT]') cls = 't-warn';
+      else if (t === '[INFO]') cls = 't-info';
+      out += `<span class="${cls}">${escapeHtml(t)}</span>`;
+    } else if (m[2]) {
+      out += `<span class="t-sub">${escapeHtml(m[2])}</span>`;
+    } else if (m[3] || m[4]) {
+      out += `<span class="t-net">${escapeHtml(m[3] || m[4])}</span>`;
+    } else if (m[5]) {
+      const valCls = m[7].startsWith('"') ? 't-str' : 't-net';
+      out += `<span class="t-key">${escapeHtml(m[5])}</span>${escapeHtml(m[6])}<span class="${valCls}">${escapeHtml(m[7])}</span>`;
+    } else if (m[8]) {
+      out += `<span class="t-str">${escapeHtml(m[8])}</span>`;
+    } else if (m[9]) {
+      out += `<span class="t-err">${escapeHtml(m[9])}</span>`;
+    }
+    last = tokenRe.lastIndex;
+  }
+  if (last < rest.length) out += escapeHtml(rest.slice(last));
+  return applySearchMark(out, query);
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+}
+
+function getParsedLines() {
+  if (state.emptyMode) return [];
+  const raw = state.source === 'daemon' ? DAEMON_LOGS : SERVICE_LOGS;
+  return raw.map((text, i) => ({ number: i + 1, raw: text, level: classifyLevel(text) }));
+}
+
+function render() {
+  const phone = document.getElementById('phone');
+  phone.dataset.ui = state.ui;
+  phone.dataset.color = state.color;
+
+  const t = I18N[state.lang];
+  document.getElementById('t-title').textContent = t.title;
+  document.getElementById('seg-daemon').textContent = t.daemon;
+  document.getElementById('seg-service').textContent = t.service;
+  document.getElementById('search-input').placeholder = t.filterPlaceholder;
+  document.getElementById('t-copy').textContent = t.copy;
+  document.getElementById('t-export').textContent = t.export;
+  document.getElementById('t-refresh').textContent = t.refresh;
+  document.getElementById('t-wrap').textContent = state.wrap ? t.wrap : t.nowrap;
+  document.getElementById('t-bottom').textContent = t.bottom;
+  document.getElementById('btn-wrap').classList.toggle('active', state.wrap);
+  document.getElementById('clear-search').classList.toggle('show', state.query.length > 0);
+
+  document.querySelectorAll('.seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.source === state.source);
+  });
+
+  const allLines = getParsedLines();
+  const warnCount = allLines.filter((l) => l.level === 'warn').length;
+  const errCount = allLines.filter((l) => l.level === 'error').length;
+
+  const strip = document.getElementById('filter-strip');
+  strip.innerHTML = [
+    { id: 'all', label: t.all, count: allLines.length, dot: null },
+    { id: 'warn', label: t.warn, count: warnCount, dot: 'var(--row-warn-bar)' },
+    { id: 'error', label: t.error, count: errCount, dot: 'var(--row-err-bar)' }
+  ].map((c) => `
+    <button class="chip ${state.level === c.id ? 'active' : ''}" data-lvl="${c.id}">
+      ${c.dot ? `<span class="chip-dot" style="background:${c.dot}"></span>` : ''}
+      <span>${c.label}</span>
+      <span class="count">${c.count}</span>
+    </button>
+  `).join('');
+
+  strip.querySelectorAll('.chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.level = btn.dataset.lvl;
+      render();
+    });
+  });
+
+  const q = state.query.trim().toLowerCase();
+  const filtered = allLines.filter((l) => {
+    if (state.level === 'warn' && l.level !== 'warn') return false;
+    if (state.level === 'error' && l.level !== 'error') return false;
+    if (q && !l.raw.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  const metaEl = document.getElementById('console-meta');
+  if (q || state.level !== 'all') {
+    metaEl.textContent = t.linesMatched(filtered.length, allLines.length);
+  } else {
+    metaEl.textContent = t.linesTotal(allLines.length);
+  }
+
+  const scroll = document.getElementById('console-scroll');
+  scroll.classList.toggle('wrapped', state.wrap);
+
+  if (filtered.length === 0) {
+    const isFilterEmpty = allLines.length > 0;
+    scroll.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-badge">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </div>
+        <div class="empty-title">${isFilterEmpty ? t.emptyFilterTitle : t.emptyTitle}</div>
+        <div class="empty-hint">${isFilterEmpty ? t.emptyFilterHint : t.emptyHint}</div>
+      </div>
+    `;
+    return;
+  }
+
+  if (state.wrap) {
+    scroll.innerHTML = `<div class="log-list">${filtered.map((line) => `
+      <div class="log-row lvl-${line.level}" data-line="${line.number}">
+        <div class="gutter-cell">${line.number}</div>
+        <div class="code-cell">${highlightLine(line.raw, state.query.trim())}</div>
+      </div>
+    `).join('')}</div>`;
+    scroll.querySelectorAll('.log-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        showToast(t.copiedLine(row.dataset.line));
+      });
+    });
+  } else {
+    const gutterHtml = filtered.map((line) =>
+      `<div class="nowrap-gutter-item lvl-${line.level}" data-line="${line.number}">${line.number}</div>`
+    ).join('');
+    const codeHtml = filtered.map((line) =>
+      `<div class="nowrap-code-item lvl-${line.level}" data-line="${line.number}">${highlightLine(line.raw, state.query.trim())}</div>`
+    ).join('');
+    scroll.innerHTML = `
+      <div class="nowrap-grid">
+        <div class="nowrap-gutter-col">${gutterHtml}</div>
+        <div class="nowrap-code-col"><div class="nowrap-code-inner">${codeHtml}</div></div>
+      </div>
+    `;
+    scroll.querySelectorAll('[data-line]').forEach((row) => {
+      row.addEventListener('click', () => {
+        showToast(t.copiedLine(row.dataset.line));
+      });
+    });
+  }
+}
+
+// Dock listeners
+document.querySelectorAll('[data-set-ui]').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('[data-set-ui]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    state.ui = b.dataset.setUi;
+    render();
+  });
+});
+document.querySelectorAll('[data-set-color]').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('[data-set-color]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    state.color = b.dataset.setColor;
+    render();
+  });
+});
+document.querySelectorAll('[data-set-lang]').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('[data-set-lang]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    state.lang = b.dataset.setLang;
+    render();
+  });
+});
+document.querySelectorAll('[data-set-empty]').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('[data-set-empty]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    state.emptyMode = b.dataset.setEmpty === 'true';
+    render();
+  });
+});
+
+// Phone controls
+document.querySelectorAll('.seg-btn').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.source = b.dataset.source;
+    state.level = 'all';
+    render();
+  });
+});
+document.getElementById('search-input').addEventListener('input', (e) => {
+  state.query = e.target.value;
+  render();
+});
+document.getElementById('clear-search').addEventListener('click', () => {
+  state.query = '';
+  document.getElementById('search-input').value = '';
+  render();
+});
+document.getElementById('btn-wrap').addEventListener('click', () => {
+  state.wrap = !state.wrap;
+  render();
+});
+document.getElementById('btn-bottom').addEventListener('click', () => {
+  const s = document.getElementById('console-scroll');
+  s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' });
+});
+
+const menu = document.getElementById('menu-popup');
+document.getElementById('btn-more').addEventListener('click', (e) => {
+  e.stopPropagation();
+  menu.classList.toggle('open');
+});
+document.addEventListener('click', () => menu.classList.remove('open'));
+document.getElementById('act-copy').addEventListener('click', () => {
+  const t = I18N[state.lang];
+  showToast(t.copiedAll(getParsedLines().length));
+});
+document.getElementById('act-export').addEventListener('click', () => {
+  showToast(I18N[state.lang].exported);
+});
+document.getElementById('act-refresh').addEventListener('click', () => {
+  showToast(I18N[state.lang].refreshed);
+});
+
+render();
+</script>
+</body>
+</html>
