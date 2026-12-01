@@ -88,11 +88,47 @@ diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
  	if shouldRunCLI() {
  		beCLI()
  		return
+diff --git a/net/dns/direct_linux_test.go b/net/dns/direct_linux_test.go
+--- a/net/dns/direct_linux_test.go
++++ b/net/dns/direct_linux_test.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+
+-//go:build linux
++//go:build linux && !android
+
+ package dns
+
+diff --git a/net/dns/direct_test.go b/net/dns/direct_test.go
+--- a/net/dns/direct_test.go
++++ b/net/dns/direct_test.go
+@@ -1,6 +1,8 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+
++//go:build !android && !ios
++
+ package dns
+
+ import (
+diff --git a/net/dns/direct_unix_test.go b/net/dns/direct_unix_test.go
+--- a/net/dns/direct_unix_test.go
++++ b/net/dns/direct_unix_test.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+
+-//go:build unix
++//go:build unix && !android && !ios
+
+ package dns
+
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 new file mode 100644
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,300 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package dns
@@ -103,6 +139,7 @@ new file mode 100644
 +	"fmt"
 +	"net"
 +	"net/netip"
++	"os"
 +	"os/exec"
 +	"slices"
 +	"strings"
@@ -271,9 +308,13 @@ new file mode 100644
 +	return addrs
 +}
 +
++func shouldSkipAndroidOSDNS(tun, dnsMode string) bool {
++	return tun == "userspace-networking" || strings.EqualFold(strings.TrimSpace(dnsMode), "userspace")
++}
++
 +func (m *androidManager) SetDNS(cfg OSConfig) error {
-+	if m.tun == "userspace-networking" {
-+		// Without a kernel TUN, Android cannot route DNATed packets to MagicDNS.
++	if shouldSkipAndroidOSDNS(m.tun, os.Getenv("TAILDROID_DNS_MODE")) {
++		// Keep the first setFamily call so it can remove stale chains.
 +		cfg.Nameservers = nil
 +	}
 +	var targets [2]netip.Addr
@@ -388,6 +429,54 @@ new file mode 100644
 +	}
 +	return ipt.Insert(table, "PREROUTING", 1, hook...)
 +}
+diff --git a/net/dns/manager_android_test.go b/net/dns/manager_android_test.go
+new file mode 100644
+--- /dev/null
++++ b/net/dns/manager_android_test.go
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dns
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++)
++
++func TestShouldSkipAndroidOSDNS(t *testing.T) {
++	tests := []struct {
++		name    string
++		tun     string
++		dnsMode string
++		want    bool
++	}{
++		{"userspace networking with default DNS mode", "userspace-networking", "", true},
++		{"userspace networking with kernel DNS mode", "userspace-networking", "kernel", true},
++		{"userspace networking with userspace DNS mode", "userspace-networking", "userspace", true},
++		{"kernel TUN with userspace DNS mode", "tailscale0", "userspace", true},
++		{"kernel TUN with mixed-case and padded DNS mode", "tailscale0", " Userspace ", true},
++		{"kernel TUN with kernel DNS mode", "tailscale0", "kernel", false},
++		{"kernel TUN with default DNS mode", "tailscale0", "", false},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			assert.Equal(t, tt.want, shouldSkipAndroidOSDNS(tt.tun, tt.dnsMode))
++		})
++	}
++}
+diff --git a/net/dns/manager_linux_test.go b/net/dns/manager_linux_test.go
+--- a/net/dns/manager_linux_test.go
++++ b/net/dns/manager_linux_test.go
+@@ -1,6 +1,8 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+
++//go:build linux && !android
++
+ package dns
+
+ import (
 diff --git a/net/dns/network_notandroid.go b/net/dns/network_notandroid.go
 new file mode 100644
 index 0000000..52ca16d
