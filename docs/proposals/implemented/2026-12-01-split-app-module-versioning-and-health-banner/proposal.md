@@ -94,4 +94,4 @@ Implemented on local `main` across `bf8fe86`, `28cd9cd`, `e962b1e`, `239119f`, `
 
 ### Follow-up
 
-- Updating [`docs/adr/0003-single-signed-two-in-one-release-apk.md`](../../../adr/0003-single-signed-two-in-one-release-apk.md) to reflect split App `versionCode` + Manifest `MODULE_VERSION_*` metadata (while preserving the single signed 2-in-1 APK invariant) awaits explicit owner approval per `docs/README.md`.
+- Updated [`docs/adr/0003-single-signed-two-in-one-release-apk.md`](../../../adr/0003-single-signed-two-in-one-release-apk.md) with owner approval to reflect split App `versionCode` + Manifest `MODULE_VERSION_*` metadata while preserving the single signed 2-in-1 APK invariant.
