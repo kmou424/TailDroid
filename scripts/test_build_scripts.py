@@ -410,7 +410,14 @@ class VerifierTests(TempTest):
 
         def catalog(qualifier: str) -> dict[tuple[str, str], int]:
             entries = ElementTree.parse(resources / qualifier / "strings.xml").getroot()
-            keys = {(entry.tag, entry.attrib["name"]): len(entry) for entry in entries}
+            keys: dict[tuple[str, str], int] = {}
+            for entry in entries:
+                if entry.tag == "plurals":
+                    quantities = {item.attrib.get("quantity") for item in entry}
+                    self.assertIn("other", quantities, (qualifier, entry.attrib["name"]))
+                    keys[(entry.tag, entry.attrib["name"])] = 0
+                else:
+                    keys[(entry.tag, entry.attrib["name"])] = len(entry)
             self.assertEqual(len(keys), len(entries), qualifier)
             return keys
 
