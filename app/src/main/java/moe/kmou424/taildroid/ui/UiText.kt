@@ -53,10 +53,19 @@ internal fun trafficSummary(
     )
 }
 
-fun Context.copyText(value: String) {
+fun Context.copyText(value: String) = copyText(value, null)
+
+fun Context.copyText(
+    value: String,
+    label: String?,
+) {
     val clipboard = getSystemService(ClipboardManager::class.java)
-    clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), value))
-    if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
+    clipboard.setPrimaryClip(ClipData.newPlainText(label ?: getString(R.string.app_name), value))
+    if (label.isNullOrBlank()) {
+        Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
+    } else {
+        Toast.makeText(this, getString(R.string.copied_label, label), Toast.LENGTH_SHORT).show()
+    }
 }
 
 fun Context.openWeb(url: String) {
@@ -73,9 +82,11 @@ data class PathStatus(
 
 fun Peer.pathStatus(): PathStatus =
     when {
+        isSelf -> PathStatus(text(R.string.this_device), StatusTone.INFO)
         !online -> PathStatus(text(R.string.offline), StatusTone.NEUTRAL)
-        endpoint.isNotBlank() -> PathStatus(text(R.string.direct), StatusTone.POSITIVE)
-        active && relay.isNotBlank() -> PathStatus(text(R.string.derp_label, relay), StatusTone.INFO)
+        active && endpoint.isNotBlank() -> PathStatus(text(R.string.direct), StatusTone.POSITIVE)
+        active && peerRelay.isNotBlank() -> PathStatus(text(R.string.live_ping_peer_relay), StatusTone.INFO)
+        active && relay.isNotBlank() -> PathStatus(text(R.string.live_ping_derp), StatusTone.INFO)
         else -> PathStatus(text(R.string.idle), StatusTone.NEUTRAL)
     }
 

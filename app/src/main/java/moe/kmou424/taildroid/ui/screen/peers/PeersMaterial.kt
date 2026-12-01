@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,12 +14,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -35,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Peer
@@ -47,7 +48,6 @@ import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
-import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -105,38 +105,46 @@ fun PeersMaterial(
                 leading = { PeerIconMaterial(peer) },
                 supporting = {
                     Column {
-                        peer.target?.let { Text(it, style = TaildroidDesignTokens.Numerals) }
+                        peer.target?.let {
+                            Text(
+                                it,
+                                style = TaildroidDesignTokens.Numerals,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            if (peer.exitNodeOption) CompactPillMaterial(stringResource(R.string.exit_node), StatusTone.POSITIVE)
-                            if (!peer.primaryRoutes.isNullOrEmpty()) CompactPillMaterial(stringResource(R.string.subnets), StatusTone.INFO)
+                            state.badges(peer).forEach { CompactPillMaterial(it.label.resolve(), it.tone, it.monospace) }
                         }
                     }
                 },
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            StatusTagMaterial(path.label.resolve(), path.tone)
-                            state.latencyReadout(peer)?.let { readout ->
-                                val tone = readout.tone
-                                val color =
-                                    if (tone == null) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        Color(TaildroidDesignTokens.colors(tone, LocalTaildroidDarkTheme.current).foreground)
-                                    }
-                                val style = MaterialTheme.typography.labelSmall
-                                Text(
-                                    readout.label.resolve(),
-                                    color = color,
-                                    style = if (tone == null) style else style.merge(TaildroidDesignTokens.Numerals),
-                                    maxLines = 1,
-                                )
+                trailing =
+                    if (peer.isSelf) {
+                        null
+                    } else {
+                        @Composable {
+                            Column(horizontalAlignment = Alignment.End) {
+                                StatusTagMaterial(path.label.resolve(), path.tone)
+                                state.latencyReadout(peer)?.let { readout ->
+                                    val tone = readout.tone
+                                    val color =
+                                        if (tone == null) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            Color(TaildroidDesignTokens.colors(tone, LocalTaildroidDarkTheme.current).foreground)
+                                        }
+                                    val style = MaterialTheme.typography.labelSmall
+                                    Text(
+                                        readout.label.resolve(),
+                                        color = color,
+                                        style = if (tone == null) style else style.merge(TaildroidDesignTokens.Numerals),
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
-                    }
-                },
-            ) { Text(peer.name, style = MaterialTheme.typography.titleSmall) }
+                    },
+            ) { Text(peer.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -145,16 +153,18 @@ fun PeersMaterial(
 internal fun PeerIconMaterial(
     peer: Peer,
     online: Boolean = peer.online,
+    size: Dp = 40.dp,
 ) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.size(40.dp).background(colors.primaryContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).background(colors.primaryContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
         val icon =
             when (peer.device) {
                 PeerDevice.Mobile -> Icons.Rounded.Smartphone
                 PeerDevice.Desktop -> Icons.Rounded.Laptop
                 PeerDevice.Server -> Icons.Rounded.Dns
+                PeerDevice.Television -> Icons.Rounded.Tv
             }
-        Icon(icon, peer.os.takeIf(String::isNotBlank), Modifier.size(22.dp), tint = colors.onPrimaryContainer)
+        Icon(icon, null, Modifier.size(22.dp), tint = colors.onPrimaryContainer)
         Box(
             Modifier
                 .align(Alignment.BottomEnd)

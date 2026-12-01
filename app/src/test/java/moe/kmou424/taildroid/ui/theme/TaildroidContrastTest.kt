@@ -37,6 +37,10 @@ class TaildroidContrastTest {
                 assertAa("$label primaryContainer", colors.onPrimaryContainer, colors.primaryContainer)
                 assertAa("$label active navigation slot", colors.onSecondaryContainer, colors.secondaryContainer)
                 assertAa("$label empty state summary", colors.onSurfaceVariant, colors.surfaceContainer)
+                assertAa("$label PeerDetail spec values", colors.onSurface, colors.surfaceContainer)
+                assertAa("$label PeerDetail address matrix", colors.onSurface, colors.surfaceContainerHighest)
+                assertAa("$label PeerDetail copy icon", colors.onSurfaceVariant, colors.surfaceContainerHighest)
+                assertAa("$label PeerDetail section title", colors.primary, colors.surface)
                 if (mode == ColorMode.Amoled) {
                     assertEquals(Color.Black, colors.background)
                     assertEquals(Color.Black, colors.surface)
@@ -60,6 +64,8 @@ class TaildroidContrastTest {
             assertAa("Miuix $mode disabled secondary", colors.disabledOnSecondaryVariant, colors.disabledSecondaryVariant)
             assertAa("Miuix $mode card", colors.onSurfaceContainer, colors.surfaceContainer)
             assertAa("Miuix $mode empty state summary", colors.onSurfaceVariantSummary, colors.surfaceContainer)
+            assertAa("Miuix $mode PeerDetail address matrix", colors.onSurface, colors.surfaceContainerHigh)
+            assertAa("Miuix $mode PeerDetail copy icon on route rows", colors.onSurface, colors.surfaceContainer)
             assertNotEquals("Miuix $mode card and page", colors.surface, colors.surfaceContainer)
             if (mode == ColorMode.Light) {
                 assertTrue(luminance(colors.surfaceContainer.toArgb()) > luminance(colors.surface.toArgb()))

@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Peer
@@ -44,7 +45,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Phone
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.SearchBar as SuperSearchBar
@@ -105,7 +105,7 @@ fun PeersMiuix(
                     }
                 Column(Modifier.fillMaxWidth().clip(shape).background(MiuixTheme.colorScheme.surfaceContainer)) {
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
-                    PeerRowMiuix(peer, state.latencyReadout(peer)) { actions.open(peer) }
+                    PeerRowMiuix(peer, state.badges(peer), state.latencyReadout(peer)) { actions.open(peer) }
                 }
             }
         }
@@ -115,6 +115,7 @@ fun PeersMiuix(
 @Composable
 private fun PeerRowMiuix(
     peer: Peer,
+    badges: List<PeerBadge>,
     latency: PathLatency?,
     open: () -> Unit,
 ) {
@@ -144,11 +145,10 @@ private fun PeerRowMiuix(
                 )
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (peer.exitNodeOption) CompactPillMiuix(stringResource(R.string.exit_node), StatusTone.POSITIVE)
-                if (!peer.primaryRoutes.isNullOrEmpty()) CompactPillMiuix(stringResource(R.string.subnets), StatusTone.INFO)
+                badges.forEach { CompactPillMiuix(it.label.resolve(), it.tone, it.monospace) }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!peer.isSelf) {
             Column(horizontalAlignment = Alignment.End) {
                 StatusTagMiuix(path.label.resolve(), path.tone)
                 if (latency != null) {
@@ -163,7 +163,6 @@ private fun PeerRowMiuix(
                     )
                 }
             }
-            Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp), tint = color)
         }
     }
 }
@@ -172,16 +171,22 @@ private fun PeerRowMiuix(
 internal fun PeerIconMiuix(
     peer: Peer,
     online: Boolean = peer.online,
+    size: Dp = 40.dp,
 ) {
     val colors = MiuixTheme.colorScheme
-    Box(Modifier.size(40.dp).background(colors.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
+    val accent = TaildroidDesignTokens.colors(StatusTone.INFO, LocalTaildroidDarkTheme.current)
+    val accented = peer.isSelf || size > 40.dp
+    val background = if (accented) Color(accent.background) else colors.surfaceContainerHigh
+    val foreground = if (accented) Color(accent.foreground) else colors.onSurface
+    Box(Modifier.size(size).background(background, CircleShape), contentAlignment = Alignment.Center) {
         val icon =
             when (peer.device) {
                 PeerDevice.Mobile -> MiuixIcons.Phone
                 PeerDevice.Desktop -> MiuixTaildroidIcons.Laptop
                 PeerDevice.Server -> MiuixTaildroidIcons.ServerRack
+                PeerDevice.Television -> MiuixTaildroidIcons.Television
             }
-        Icon(icon, peer.os.takeIf(String::isNotBlank), Modifier.size(22.dp))
+        Icon(icon, null, Modifier.size(22.dp), tint = foreground)
         Box(
             Modifier
                 .align(Alignment.BottomEnd)

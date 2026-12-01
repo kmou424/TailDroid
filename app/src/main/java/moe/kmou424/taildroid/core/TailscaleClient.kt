@@ -4,7 +4,9 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonPrimitive
+import java.net.InetAddress
 import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -19,8 +21,14 @@ data class TailscaleStatus(
     @SerialName("Health") val health: List<String>? = null,
     @SerialName("ExitNodeStatus") val exitNode: ExitNode? = null,
     @SerialName("HaveNodeKey") val haveNodeKey: Boolean = false,
+    @SerialName("Version") val version: String = "",
+    @SerialName("User") val userMap: Map<String, TailscaleUser>? = null,
 ) {
-    val peers: Collection<Peer> get() = peerMap?.values.orEmpty()
+    val peers: Collection<Peer>
+        get() {
+            val selfId = self?.id?.takeIf(String::isNotBlank)
+            return peerMap?.values.orEmpty().filterNot { it.isSelf || it.id == selfId }
+        }
 
     internal val taildropTargets: List<Peer>
         get() =
@@ -28,6 +36,13 @@ data class TailscaleStatus(
                 compareByDescending<Peer> { it.taildropOnlineEligible }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
             )
 }
+
+@Serializable
+data class TailscaleUser(
+    @SerialName("ID") val id: Long = 0,
+    @SerialName("LoginName") val loginName: String = "",
+    @SerialName("DisplayName") val displayName: String = "",
+)
 
 @Serializable
 data class Peer(
@@ -48,10 +63,58 @@ data class Peer(
     @SerialName("TaildropTarget") val taildropTarget: Int = 0,
     @SerialName("UserID") val userId: Long = 0,
     @SerialName("PeerAPIURL") val peerApiUrls: List<String>? = null,
+    @SerialName("AllowedIPs") val allowedIps: List<String>? = null,
+    @SerialName("Tags") val tags: List<String>? = null,
+    @SerialName("PeerRelay") val peerRelay: String = "",
+    @SerialName("ShareeNode") val shareeNode: Boolean = false,
+    @SerialName("Created") val created: String? = null,
+    @SerialName("KeyExpiry") val keyExpiry: String? = null,
+    @SerialName("LastHandshake") val lastHandshake: String? = null,
+    @Transient val isSelf: Boolean = false,
 ) {
     val name: String get() = hostName.ifBlank { dnsName.trimEnd('.').ifBlank { id } }
     val target: String? get() = ips?.firstOrNull()?.takeIf(String::isNotBlank)
 }
+
+data class PeerSubnetRoute(
+    val cidr: String,
+    val primary: Boolean,
+)
+
+fun Peer.subnetRoutes(): List<PeerSubnetRoute> {
+    val routes = linkedMapOf<String, PeerSubnetRoute>()
+
+    fun add(
+        cidr: String,
+        primary: Boolean,
+    ) {
+        val address = cidr.substringBefore('/')
+        val prefix = cidr.substringAfter('/', "")
+        if (prefix == "0") return
+        val ipv6 = ':' in address
+        if (prefix == if (ipv6) "128" else "32") {
+            val ownAddress = ips.orEmpty().any { it == address || ipv6 && sameIpv6(it, address) }
+            if (ownAddress) return
+        }
+        routes.putIfAbsent(cidr, PeerSubnetRoute(cidr, primary))
+    }
+    primaryRoutes.orEmpty().forEach { add(it, true) }
+    allowedIps.orEmpty().forEach { add(it, false) }
+    return routes.values.toList()
+}
+
+private val ipv6Literal = Regex("[0-9a-fA-F:.]+")
+
+private fun sameIpv6(
+    first: String,
+    second: String,
+): Boolean =
+    ':' in first &&
+        ipv6Literal.matches(first) &&
+        ipv6Literal.matches(second) &&
+        runCatching { InetAddress.getByName(first) == InetAddress.getByName(second) }.getOrDefault(false)
+
+internal fun Peer.isSharedWith(selfUserId: Long): Boolean = shareeNode || (selfUserId != 0L && userId != 0L && userId != selfUserId)
 
 private const val TAILDROP_TARGET_AVAILABLE = 1
 private const val TAILDROP_TARGET_OFFLINE = 5

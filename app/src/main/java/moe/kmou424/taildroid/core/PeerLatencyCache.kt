@@ -25,10 +25,10 @@ class PeerLatencyCache(
 
     fun nextExpiryDelayMs(): Long? {
         val now = clock()
-        return entries.values
-            .asSequence()
-            .filter { it.isFresh(now) }
-            .minOfOrNull { (it.probedAtElapsedMs + ttlMs - now).coerceAtLeast(1L) }
+        return (
+            entries.values.asSequence().map { it.probedAtElapsedMs + ttlMs } +
+                failures.values.asSequence().map { it + failureCooldownMs }
+        ).filter { it > now }.minOrNull()?.minus(now)
     }
 
     fun recordSuccess(
@@ -68,8 +68,7 @@ class PeerLatencyCache(
     ): Boolean {
         val target = peer.target ?: return false
         return generation == this.generation &&
-            peer.online &&
-            peer.active &&
+            peer.canAutoProbe &&
             getFresh(peer.id, target) == null &&
             failures[peer.id]?.let { clock() - it < failureCooldownMs } != true
     }
@@ -82,7 +81,7 @@ class PeerLatencyCache(
     }
 
     fun reconcilePeers(peers: Collection<Peer>) {
-        val targets = peers.mapNotNull { peer -> peer.target?.takeIf { peer.online }?.let { peer.id to it } }.toMap()
+        val targets = peers.filter { it.canAutoProbe }.associate { it.id to checkNotNull(it.target) }
         entries.entries.removeAll { (id, latency) -> targets[id] != latency.targetIp }
         failures.keys.removeAll { id -> id !in targets || (id in peerTargets && targets[id] != peerTargets[id]) }
         peerTargets = targets
@@ -91,3 +90,5 @@ class PeerLatencyCache(
     private fun CachedLatency.isFresh(now: Long): Boolean =
         generation == this@PeerLatencyCache.generation && now - probedAtElapsedMs < ttlMs
 }
+
+internal val Peer.canAutoProbe: Boolean get() = !isSelf && online && target != null

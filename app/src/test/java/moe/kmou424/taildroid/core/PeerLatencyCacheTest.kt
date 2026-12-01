@@ -39,9 +39,10 @@ class PeerLatencyCacheTest {
     }
 
     @Test
-    fun onlyAutoProbesOnlineActivePeersWithATarget() {
+    fun onlyAutoProbesOnlineRemotePeersWithATarget() {
         assertTrue(cache.shouldAutoProbe(peer, cache.generation))
-        assertFalse(cache.shouldAutoProbe(peer.copy(active = false), cache.generation))
+        assertTrue(cache.shouldAutoProbe(peer.copy(active = false), cache.generation))
+        assertFalse(cache.shouldAutoProbe(peer.copy(isSelf = true), cache.generation))
         assertFalse(cache.shouldAutoProbe(peer.copy(online = false), cache.generation))
         assertFalse(cache.shouldAutoProbe(peer.copy(ips = null), cache.generation))
     }

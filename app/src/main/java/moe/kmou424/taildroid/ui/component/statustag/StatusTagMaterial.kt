@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.StatusTone
@@ -43,15 +44,17 @@ fun StatusTagMaterial(
 internal fun CompactPillMaterial(
     label: String,
     tone: StatusTone,
+    monospace: Boolean = false,
 ) {
     val pair = TaildroidDesignTokens.colors(tone, LocalTaildroidDarkTheme.current)
     Text(
         label,
         modifier = Modifier.background(Color(pair.background), CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
         color = Color(pair.foreground),
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.labelSmall.let { if (monospace) it.merge(TaildroidDesignTokens.Numerals) else it },
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         softWrap = false,
+        overflow = TextOverflow.Ellipsis,
     )
 }

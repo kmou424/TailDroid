@@ -16,13 +16,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.yield
 
 internal class PeerPingController(
     private val scope: CoroutineScope,
     private val tailscale: TailscaleClient,
     private val commandFailed: () -> String,
     private val cache: PeerLatencyCache = PeerLatencyCache(),
+    private val onLivePingSyncNeeded: () -> Unit = {},
 ) {
     private data class Probe(
         val target: String,
@@ -39,11 +39,12 @@ internal class PeerPingController(
     // The ViewModel scope owns scheduler state; process readers only send samples into a channel.
     private var peers = emptyMap<String, Peer>()
     private var visibleIds = emptySet<String>()
-    private val probePermits = Semaphore(2)
     private val probeJobs = mutableMapOf<String, Probe>()
+    private var staggerJob: Job? = null
     private val livePermit = Semaphore(1)
     private val liveJobs = mutableMapOf<Job, String>()
     private var liveJob: Job? = null
+    private var nextSessionId = 0L
     private var expiryJob: Job? = null
 
     fun updatePeers(peers: Collection<Peer>) {
@@ -59,7 +60,7 @@ internal class PeerPingController(
         cache.invalidateAll()
         publishLatencies()
         probeJobs.values.toList().forEach { it.job.cancel() }
-        stopLivePing()
+        stopLivePing(sync = false)
     }
 
     fun syncVisiblePeersForProbing(visiblePeerIds: List<String>) {
@@ -75,11 +76,12 @@ internal class PeerPingController(
     }
 
     fun startLivePing(peer: Peer) {
+        if (peer.isSelf) return
         stopLivePing()
         val target = peer.target ?: return
         val previousProbe = probeJobs[peer.id]?.job
         val generation = cache.generation
-        live.value = LivePingSession(peer.id, peer.name, target)
+        live.value = LivePingSession(peer.id, peer.name, target, sessionId = ++nextSessionId)
         val job =
             scope.launch(start = CoroutineStart.LAZY) {
                 livePermit.withPermit {
@@ -100,32 +102,34 @@ internal class PeerPingController(
         job.start()
     }
 
-    fun stopLivePing() {
+    fun stopLivePing() = stopLivePing(sync = true)
+
+    private fun stopLivePing(sync: Boolean) {
         liveJob?.cancel()
-        live.update { session ->
-            if (session?.status == LivePingStatus.Running) session.copy(status = LivePingStatus.Stopped) else session
+        val session = live.value
+        if (session?.status == LivePingStatus.Running) {
+            live.value = session.copy(status = LivePingStatus.Stopped)
+            if (sync && session.samples.isNotEmpty()) onLivePingSyncNeeded()
         }
     }
 
     fun closeLivePing(peerId: String? = null) {
-        if (peerId != null && live.value?.peerId != peerId) return
-        stopLivePing()
+        val session = live.value ?: return
+        if (peerId != null && session.peerId != peerId) return
+        stopLivePing(sync = false)
         live.value = null
+        if (session.samples.isNotEmpty()) onLivePingSyncNeeded()
     }
 
     private fun scheduleProbes() {
+        if (probeJobs.size >= 2 || staggerJob != null) return
         val generation = cache.generation
         for (id in visibleIds) {
-            if (probeJobs.size >= 2) return
             if (id in probeJobs || id in liveJobs.values) continue
             val peer = peers[id] ?: continue
             val target = peer.target ?: continue
             if (!cache.shouldAutoProbe(peer, generation)) continue
-            val job =
-                scope.launch(start = CoroutineStart.LAZY) {
-                    yield()
-                    probePermits.withPermit { probePeer(id, target, generation) }
-                }
+            val job = scope.launch(start = CoroutineStart.LAZY) { probePeer(id, target, generation) }
             probeJobs[id] = Probe(target, job)
             job.invokeOnCompletion {
                 scope.launch {
@@ -134,14 +138,21 @@ internal class PeerPingController(
                     scheduleProbes()
                 }
             }
+            staggerJob =
+                scope.launch {
+                    delay(350L)
+                    staggerJob = null
+                    scheduleProbes()
+                }
             job.start()
+            return
         }
     }
 
     private fun cancelIneligibleProbes() {
         probeJobs.toMap().forEach { (id, probe) ->
             val peer = peers[id]
-            if (id !in visibleIds || peer?.online != true || !peer.active || peer.target != probe.target) probe.job.cancel()
+            if (id !in visibleIds || peer?.canAutoProbe != true || peer.target != probe.target) probe.job.cancel()
         }
     }
 
@@ -160,7 +171,7 @@ internal class PeerPingController(
                 null
             }
         currentCoroutineContext().ensureActive()
-        if (peers[id]?.takeIf { it.online && it.active }?.target != target) return
+        if (peers[id]?.takeIf { it.canAutoProbe }?.target != target) return
         if (sample?.latencyMs != null && !sample.timedOut) {
             cache.recordSuccess(id, sample, target, generation)
         } else {
@@ -189,9 +200,10 @@ internal class PeerPingController(
                     for (sample in samples) {
                         ensureActive()
                         live.update { it?.copy(samples = it.samples + sample) }
-                        if (peers[peer.id]?.takeIf { it.online }?.target == target) {
+                        if (!sample.timedOut && sample.latencyMs != null && peers[peer.id]?.takeIf { it.canAutoProbe }?.target == target) {
                             cache.recordSuccess(peer.id, sample, target, generation)
                             publishLatencies()
+                            onLivePingSyncNeeded()
                         }
                     }
                     command.await()
@@ -211,11 +223,13 @@ internal class PeerPingController(
             live.update {
                 it?.copy(status = if (error == null) LivePingStatus.Completed else LivePingStatus.Error, errorMessage = error)
             }
+            if (collected.isNotEmpty()) onLivePingSyncNeeded()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             live.update { it?.copy(status = LivePingStatus.Error, errorMessage = commandFailed()) }
+            if (!live.value?.samples.isNullOrEmpty()) onLivePingSyncNeeded()
         }
     }
 
@@ -230,6 +244,7 @@ internal class PeerPingController(
                     delay(it)
                     expiryJob = null
                     publishLatencies()
+                    scheduleProbes()
                 }
             }
     }

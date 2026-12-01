@@ -4,6 +4,7 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.CachedLatency
 import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.core.PingPath
+import moe.kmou424.taildroid.core.TailscaleUser
 import moe.kmou424.taildroid.ui.text
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import org.junit.Assert.assertEquals
@@ -31,15 +32,38 @@ class PeersUiStateTest {
     }
 
     @Test
-    fun probingOnlyAppearsForAnActiveOnlinePeerWithoutAMatchingCacheEntry() {
+    fun probingAppearsForIdleOnlinePeersButSelfNeverShowsLatency() {
         val probing = PathLatency(text(R.string.peer_latency_probing))
         assertEquals(probing, state.latencyReadout(peer))
         assertEquals(probing, withCache(18.0, target = "100.64.0.2").latencyReadout(peer))
         assertNull(state.copy(probingPeers = emptySet()).latencyReadout(peer))
         assertNull(state.latencyReadout(peer.copy(ips = null)))
-        assertNull(state.latencyReadout(peer.copy(active = false)))
+        assertEquals(probing, state.latencyReadout(peer.copy(active = false)))
+        assertNull(state.latencyReadout(peer.copy(isSelf = true)))
+        assertNull(withCache(18.0).latencyReadout(peer.copy(isSelf = true)))
         assertNull(withCache(18.0).latencyReadout(peer.copy(online = false)))
         assertEquals(PathLatency(text("18 ms"), StatusTone.POSITIVE), withCache(18.0).latencyReadout(peer.copy(active = false)))
+    }
+
+    @Test
+    fun pinsSelfAndSearchesOwnerTagsAndStandbyCidrs() {
+        val self = peer.copy(id = "self", hostName = "Zulu", isSelf = true, userId = 1, allowedIps = listOf("10.0.0.0/8"))
+        val router = peer.copy(hostName = "Alpha", userId = 2, tags = listOf("tag:lab"), allowedIps = listOf("192.168.0.0/16"))
+        val state =
+            PeersUiState(
+                listOf(router, peer.copy(id = "offline", online = false)),
+                refreshing = false,
+                selfPeer = self,
+                users = mapOf(2L to TailscaleUser(2, "sample@example.com", "Test Owner")),
+            )
+        assertEquals(self, state.shown.first())
+        assertEquals(listOf(self, router), state.copy(filter = PeerFilter.Online).shown)
+        assertEquals(listOf(self, router), state.copy(filter = PeerFilter.Subnets).shown)
+        assertEquals(listOf(router), state.copy(filter = PeerFilter.Subnets, query = " 192.168. ").shown)
+        assertEquals(listOf(router), state.copy(query = "TAG:lab").shown)
+        assertEquals(listOf(router), state.copy(query = "test owner").shown)
+        assertEquals(listOf(router), state.copy(query = "example.com").shown)
+        assertEquals(listOf(self), state.copy(query = "zulu").shown)
     }
 
     private fun withCache(

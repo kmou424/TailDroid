@@ -43,16 +43,19 @@ import moe.kmou424.taildroid.core.PendingLoginState
 import moe.kmou424.taildroid.core.PendingRebootStore
 import moe.kmou424.taildroid.core.RootModuleSnapshot
 import moe.kmou424.taildroid.core.RootUnavailable
+import moe.kmou424.taildroid.core.SelfSystemInfo
 import moe.kmou424.taildroid.core.TaildroidCtlClient
 import moe.kmou424.taildroid.core.TailscaleClient
 import moe.kmou424.taildroid.core.TailscaleOptions
 import moe.kmou424.taildroid.core.TailscalePreferences
 import moe.kmou424.taildroid.core.TailscaleStatus
 import moe.kmou424.taildroid.core.TailscaleStatusParser
+import moe.kmou424.taildroid.core.TailscaleUser
 import moe.kmou424.taildroid.core.discardPendingLogin
 import moe.kmou424.taildroid.core.displayName
 import moe.kmou424.taildroid.core.hasNotificationPermission
 import moe.kmou424.taildroid.core.listAndroidPackages
+import moe.kmou424.taildroid.core.readSelfSystemInfo
 import moe.kmou424.taildroid.core.reconcilePendingLogin
 import moe.kmou424.taildroid.core.resolveModuleHealth
 import moe.kmou424.taildroid.core.restorableAccount
@@ -95,6 +98,7 @@ data class RuntimeState(
     val pendingLogin: PendingLoginState? = null,
     val moduleProbe: RootModuleSnapshot? = null,
     val notificationsEnabled: Boolean = true,
+    val selfSystemInfo: SelfSystemInfo = SelfSystemInfo("", 0, "", ""),
 ) {
     val previousAccountName: String?
         get() {
@@ -113,6 +117,18 @@ data class RuntimeState(
             tailscale?.peers.orEmpty().sortedWith(
                 compareByDescending<Peer> { it.online }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
             )
+    val selfPeer: Peer? get() = tailscale?.self?.copy(isSelf = true)
+    val users: Map<Long, TailscaleUser>
+        get() =
+            tailscale
+                ?.userMap
+                .orEmpty()
+                .mapNotNull { (key, user) -> key.toLongOrNull()?.let { it to user } }
+                .toMap()
+    val tailscaleVersion: String get() = tailscale?.version.orEmpty()
+
+    fun peerById(id: String): Peer? = selfPeer?.takeIf { it.id == id } ?: peers.firstOrNull { it.id == id }
+
     val taildropDir: String get() = module?.config?.taildropDir ?: DEFAULT_TAILDROP_DIR
     val autoReceiveSupported: Boolean get() = module?.config?.taildropAutoReceive != null
     val taildropAutoReceive: Boolean get() = module?.config?.taildropAutoReceive == ConfigSwitch.On
@@ -184,14 +200,22 @@ class TaildroidViewModel(
     private val receivedFiles = ReceivedFiles(app, runner)
     private val store = ThemeSettingsStore(app)
     private val mutex = Mutex()
-    private val updates = MutableStateFlow(RuntimeState(notificationsEnabled = app.hasNotificationPermission()))
+    private val updates =
+        MutableStateFlow(RuntimeState(notificationsEnabled = app.hasNotificationPermission(), selfSystemInfo = readSelfSystemInfo()))
     private val messages = Channel<String>(Channel.BUFFERED)
     private val authLinks = AuthLinkEvents()
     private var loginJob: Job? = null
     private var cancelLoginJob: Job? = null
     private var loginAttempt: PendingLoginState.StartingAttempt? = null
     private var loginStarting = false
-    private val pingController = PeerPingController(viewModelScope, tailscale, { localString(R.string.command_failed) })
+    private val pingStatusRequests = Channel<Unit>(Channel.CONFLATED)
+    private val pingController =
+        PeerPingController(
+            viewModelScope,
+            tailscale,
+            { localString(R.string.command_failed) },
+            onLivePingSyncNeeded = { pingStatusRequests.trySend(Unit) },
+        )
     val runtime = updates.asStateFlow()
     val notices = messages.receiveAsFlow()
     val authUrls = authLinks.urls
@@ -199,6 +223,23 @@ class TaildroidViewModel(
     val peerLatencies = pingController.peerLatencies
     val probingPeers = pingController.probingPeers
     val livePing = pingController.livePing
+
+    init {
+        viewModelScope.launch {
+            for (request in pingStatusRequests) {
+                mutex.withLock {
+                    val current = updates.value
+                    if (current.module?.socketReady != true) return@withLock
+                    val status = recover { tailscale.status() } ?: return@withLock
+                    if (status.snapshotIdentity() == current.tailscale.snapshotIdentity()) {
+                        publishSnapshot(updates.value.copy(tailscale = status))
+                    } else {
+                        refreshSnapshot()
+                    }
+                }
+            }
+        }
+    }
 
     fun setUiMode(mode: UiMode) = action { store.setUiMode(mode) }
 
@@ -320,7 +361,7 @@ class TaildroidViewModel(
                         next.preferences?.controlUrl.orEmpty(),
                     ),
             )
-        pingController.updatePeers(if (running) next.tailscale.peers else emptyList())
+        pingController.updatePeers(if (running) next.peers else emptyList())
     }
 
     fun power() =

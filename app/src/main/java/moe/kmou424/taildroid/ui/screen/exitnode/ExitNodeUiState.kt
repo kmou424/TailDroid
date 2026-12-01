@@ -15,14 +15,21 @@ data class ExitNodeUiState(
     val preferences: TailscalePreferences?,
     val busy: Boolean,
 ) {
-    private val candidates = peers.filter { it.exitNodeOption && it.target != null }
+    private val candidates = peers.filter { !it.isSelf && it.exitNodeOption && it.target != null }
     internal val hasCandidates get() = candidates.isNotEmpty()
 
     fun sections(actions: ExitNodeActions): List<SettingSection> {
-        val labels = listOf(text(R.string.none), text(R.string.suggested)) + candidates.map { text(it.name) }
+        val automatic = preferences?.autoExitNode?.isNotBlank() == true
+        val missing = active?.takeUnless { automatic || it.id == "auto:any" || candidates.any { peer -> peer.id == it.id } }
+        val missingName = missing?.let { node -> peers.firstOrNull { it.id == node.id }?.name ?: node.ips?.firstOrNull() ?: node.id }
+        val labels =
+            listOf(text(R.string.none), text(R.string.suggested)) +
+                candidates.map { exitNodeLabel(it.name, it.online) } +
+                listOfNotNull(missingName?.let { exitNodeLabel(it, online = false) })
         val index =
             when {
-                preferences?.autoExitNode?.isNotBlank() == true -> 1
+                automatic || active?.id == "auto:any" -> 1
+                missing != null -> labels.lastIndex
                 active != null -> candidates.indexOfFirst { it.id == active.id }.takeIf { it >= 0 }?.plus(2) ?: 0
                 else -> 0
             }
@@ -35,9 +42,9 @@ data class ExitNodeUiState(
                                 when (selected) {
                                     0 -> ""
                                     1 -> "auto:any"
-                                    else -> candidates[selected - 2].target.orEmpty()
+                                    else -> candidates.getOrNull(selected - 2)?.target
                                 }
-                            actions.set(TailscaleOptions(exitNode = node))
+                            if (node != null) actions.set(TailscaleOptions(exitNode = node))
                         }
                     },
                 )
@@ -54,6 +61,11 @@ data class ExitNodeUiState(
         return listOf(SettingSection(null, rows))
     }
 }
+
+private fun exitNodeLabel(
+    name: String,
+    online: Boolean,
+) = if (online) text(name) else text(R.string.exit_node_offline, name)
 
 data class ExitNodeActions(
     val back: () -> Unit,

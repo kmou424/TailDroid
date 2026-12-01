@@ -92,7 +92,7 @@ class LivePingUiModelTest {
     @Test
     fun peerDetailCanPingWithATargetEvenWhileASeparateActionIsBusy() {
         var started: Peer? = null
-        val actions = PeerDetailActions({}, {}, { started = it }, {}, {}, {}, {})
+        val actions = PeerDetailActions({}, { _, _ -> }, { started = it }, {}, {}, {}, {})
         val peer = Peer(id = "peer", ips = listOf(session.targetIp))
         val state = PeerDetailUiState(peer, activeExitNode = false, busy = true, cachedLatency = null, livePing = null)
         val ping = state.quickActions(actions).single { it.kind == PeerActionKind.Ping }
@@ -101,6 +101,22 @@ class LivePingUiModelTest {
         assertEquals(peer, started)
         val missingTarget = state.copy(peer = peer.copy(ips = null))
         assertFalse(missingTarget.quickActions(actions).single { it.kind == PeerActionKind.Ping }.enabled)
+    }
+
+    @Test
+    fun hidesSelfActionsAndExplainsUnavailableSharedTaildrop() {
+        val actions = PeerDetailActions({}, { _, _ -> }, {}, {}, {}, {}, {})
+        val shared = Peer(id = "peer", ips = listOf(session.targetIp), userId = 2, online = true)
+        val state = PeerDetailUiState(shared, activeExitNode = false, busy = false, cachedLatency = null, livePing = null, selfUserId = 1)
+
+        fun taildropAction(state: PeerDetailUiState) = state.quickActions(actions).single { it.kind == PeerActionKind.Taildrop }
+
+        assertFalse(taildropAction(state).enabled)
+        assertEquals(R.string.peer_taildrop_shared_blocked, taildropAction(state).subtitle)
+        val allowed = state.copy(peer = shared.copy(taildropTarget = 1))
+        assertTrue(taildropAction(allowed).enabled)
+        assertNull(taildropAction(allowed).subtitle)
+        assertTrue(state.copy(peer = shared.copy(isSelf = true)).quickActions(actions).isEmpty())
     }
 
     private fun final(

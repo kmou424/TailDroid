@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +46,6 @@ import moe.kmou424.taildroid.core.PingPath
 import moe.kmou424.taildroid.core.PingSample
 import moe.kmou424.taildroid.ui.formatLatencyMs
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal data class PingChartColors(
@@ -68,19 +69,23 @@ internal fun PingLatencyChart(
     samples: List<PingSample>,
     totalProbes: Int,
     colors: PingChartColors,
+    sessionId: Long,
 ) {
     val slots = maxOf(1, totalProbes, samples.size)
-    val highest = samples.filterNot(PingSample::timedOut).maxOfOrNull { it.latencyMs ?: 0.0 } ?: 0.0
-    val ceiling = maxOf(20.0, ceil(highest / 20.0) * 20.0)
+    val valid = remember(samples) { samples.filterNot(PingSample::timedOut).mapNotNull { it.latencyMs?.coerceAtLeast(0.0) } }
+    var peakCeiling by remember(sessionId) { mutableDoubleStateOf(pingCeiling(0.0)) }
+    val ceiling = sessionPingCeiling(peakCeiling, if (samples.isEmpty()) null else valid.maxOrNull() ?: 0.0)
+    SideEffect { peakCeiling = ceiling }
+    val average = valid.takeIf { it.isNotEmpty() }?.average()
+    val averageLabel = average?.let { stringResource(R.string.live_ping_chart_average, it) }
     val measurer = rememberTextMeasurer()
     val axisStyle = TaildroidDesignTokens.Numerals.copy(color = colors.label, fontSize = 10.sp)
     val legendStyle = TextStyle(color = colors.label, fontSize = 11.sp)
     val waiting = stringResource(R.string.live_ping_waiting)
     val timeout = stringResource(R.string.live_ping_timeout)
-    var inspectedSeq by remember { mutableIntStateOf(0) }
-    LaunchedEffect(samples.isEmpty()) {
-        if (samples.isEmpty()) inspectedSeq = 0
-    }
+    var inspectedSeq by remember(sessionId) { mutableIntStateOf(0) }
+    SideEffect { if (samples.isEmpty()) inspectedSeq = 0 }
+    val inspectable by rememberUpdatedState(samples)
     val inspected = samples.firstOrNull { it.seq == inspectedSeq }
     val inspection =
         inspected?.let {
@@ -102,7 +107,7 @@ internal fun PingLatencyChart(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChartLegendItem(R.string.direct, ChartMarker.Direct, colors, legendStyle)
-            ChartLegendItem(R.string.live_ping_derp, ChartMarker.Relay, colors, legendStyle)
+            ChartLegendItem(R.string.live_ping_chart_relay, ChartMarker.Relay, colors, legendStyle)
             ChartLegendItem(R.string.live_ping_timeout, ChartMarker.Timeout, colors, legendStyle)
             BasicText("ms", Modifier.weight(1f), axisStyle.copy(textAlign = TextAlign.End))
         }
@@ -111,12 +116,12 @@ internal fun PingLatencyChart(
                 .fillMaxWidth()
                 .weight(1f)
                 .semantics { contentDescription = description }
-                .pointerInput(slots) {
+                .pointerInput(slots, sessionId) {
                     detectTapGestures { tap ->
                         val plotWidth = (size.width - axisLeft.toPx() - axisRight.toPx()).coerceAtLeast(1f)
                         val fraction = ((tap.x - axisLeft.toPx()) / plotWidth).coerceIn(0f, 1f)
                         val seq = 1 + (fraction * (slots - 1)).roundToInt()
-                        inspectedSeq = if (seq == inspectedSeq) 0 else seq
+                        inspectedSeq = if (seq == inspectedSeq || inspectable.none { it.seq == seq }) 0 else seq
                     }
                 },
         ) {
@@ -125,7 +130,9 @@ internal fun PingLatencyChart(
             val top = 9.dp.toPx()
             val bottom = (size.height - 19.dp.toPx()).coerceAtLeast(top)
 
-            fun x(seq: Int) = left + (right - left) * (seq - 1) / (slots - 1).coerceAtLeast(1)
+            fun xPosition(seq: Double) = left + (right - left) * (seq - 1).toFloat() / (slots - 1).coerceAtLeast(1)
+
+            fun x(seq: Int) = xPosition(seq.toDouble())
 
             fun y(ms: Double) = bottom - (bottom - top) * (ms / ceiling).coerceIn(0.0, 1.0).toFloat()
 
@@ -142,17 +149,28 @@ internal fun PingLatencyChart(
             drawText(first, topLeft = Offset(left, labelTop))
             if (slots > 1) drawText(last, topLeft = Offset(right - last.size.width, labelTop))
 
-            val segment = mutableListOf<Offset>()
+            if (average != null) {
+                val position = y(average)
+                val averageDash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                drawLine(
+                    colors.label.copy(alpha = 0.4f),
+                    Offset(left, position),
+                    Offset(right, position),
+                    1.dp.toPx(),
+                    pathEffect = averageDash,
+                )
+            }
+            val segment = mutableListOf<PingChartPoint>()
             for (sample in samples) {
                 val latency = sample.latencyMs
                 if (sample.timedOut || latency == null) {
-                    drawLatencySegment(segment, bottom, colors)
+                    drawLatencySegment(segment, bottom, colors, ::xPosition, ::y)
                     segment.clear()
                 } else {
-                    segment += Offset(x(sample.seq), y(latency))
+                    segment += PingChartPoint(sample.seq.toDouble(), latency.coerceAtLeast(0.0))
                 }
             }
-            drawLatencySegment(segment, bottom, colors)
+            drawLatencySegment(segment, bottom, colors, ::xPosition, ::y)
 
             for (sample in samples) {
                 val position =
@@ -164,7 +182,13 @@ internal fun PingLatencyChart(
                 if (inspected?.seq == sample.seq) {
                     drawCircle(colors.label, radius = 7.dp.toPx(), center = position, style = Stroke(1.dp.toPx()))
                 }
-                drawMarker(sample.marker(), position, colors)
+                val highlighted = inspected?.seq == sample.seq || samples.last().seq == sample.seq
+                drawMarker(sample.marker(), position, colors, if (highlighted) 4.5.dp.toPx() else 2.8.dp.toPx())
+            }
+            if (average != null && averageLabel != null) {
+                val label = measurer.measure(averageLabel, axisStyle)
+                val labelY = (y(average) - label.size.height - 2.dp.toPx()).coerceAtLeast(0f)
+                drawText(label, topLeft = Offset(right - label.size.width, labelY))
             }
             if (samples.isEmpty() || inspection != null) {
                 val caption = measurer.measure(inspection ?: waiting, if (inspection == null) legendStyle else axisStyle)
@@ -184,28 +208,34 @@ private fun ChartLegendItem(
     style: TextStyle,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Canvas(Modifier.size(10.dp)) { drawMarker(marker, center, colors) }
+        Canvas(Modifier.size(10.dp)) { drawMarker(marker, center, colors, 3.5.dp.toPx()) }
         BasicText(stringResource(label), style = style, maxLines = 1)
     }
 }
 
 private fun DrawScope.drawLatencySegment(
-    points: List<Offset>,
+    points: List<PingChartPoint>,
     baseline: Float,
     colors: PingChartColors,
+    x: (Double) -> Float,
+    y: (Double) -> Float,
 ) {
     if (points.size < 2) return
+    val firstX = x(points.first().x)
+    val lastX = x(points.last().x)
     val line =
         Path().apply {
-            moveTo(points.first().x, points.first().y)
-            for (next in points.drop(1)) lineTo(next.x, next.y)
+            moveTo(firstX, y(points.first().y))
+            for (curve in monotonePingCurves(points)) {
+                cubicTo(x(curve.control1.x), y(curve.control1.y), x(curve.control2.x), y(curve.control2.y), x(curve.end.x), y(curve.end.y))
+            }
         }
     if (baseline > 0f) {
         val area =
             Path().apply {
-                moveTo(points.first().x, baseline)
-                for (point in points) lineTo(point.x, point.y)
-                lineTo(points.last().x, baseline)
+                addPath(line)
+                lineTo(lastX, baseline)
+                lineTo(firstX, baseline)
                 close()
             }
         drawPath(area, Brush.verticalGradient(listOf(colors.lineColor.copy(alpha = colors.areaAlpha), Color.Transparent), endY = baseline))
@@ -225,8 +255,8 @@ private fun DrawScope.drawMarker(
     marker: ChartMarker,
     point: Offset,
     colors: PingChartColors,
+    radius: Float,
 ) {
-    val radius = 4.dp.toPx()
     val outline = Stroke(1.dp.toPx())
     when (marker) {
         ChartMarker.Direct -> {
@@ -246,7 +276,7 @@ private fun DrawScope.drawMarker(
             drawPath(diamond, colors.surface, style = outline)
         }
         ChartMarker.Timeout -> {
-            val half = 3.dp.toPx()
+            val half = radius * 0.8f
             val stroke = 1.7.dp.toPx()
             drawLine(colors.timeoutRed, point - Offset(half, half), point + Offset(half, half), stroke, StrokeCap.Round)
             drawLine(colors.timeoutRed, point - Offset(-half, half), point + Offset(-half, half), stroke, StrokeCap.Round)

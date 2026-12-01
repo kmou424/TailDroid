@@ -23,10 +23,15 @@ class ExitNodeUiStateTest {
     }
 
     @Test
-    fun manualAndUnsetPreferencesNeverSelectSuggested() {
-        assertEquals(text(peer.name), selected(state))
+    fun offlineCandidatesAndVanishedActiveNodeRemainSelected() {
+        assertEquals(text(R.string.exit_node_offline, peer.name), selected(state))
+        assertEquals(text(peer.name), selected(state.copy(peers = listOf(peer.copy(online = true)))))
         assertEquals(text(R.string.none), selected(state.copy(active = null)))
-        assertEquals(text(R.string.none), selected(state.copy(active = ExitNode("unlisted"))))
+        assertEquals(text(R.string.exit_node_offline, "unlisted"), selected(state.copy(active = ExitNode("unlisted"))))
+        assertEquals(
+            text(R.string.exit_node_offline, "100.64.0.2"),
+            selected(state.copy(active = ExitNode("unlisted", ips = listOf("100.64.0.2")))),
+        )
     }
 
     private fun selected(state: ExitNodeUiState): UiText {

@@ -81,7 +81,7 @@ internal fun LivePingContent(
             headerActions()
         }
 
-        PingLatencyChart(model.session.samples, model.session.totalProbes, chartColors)
+        PingLatencyChart(model.session.samples, model.session.totalProbes, chartColors, model.session.sessionId)
 
         val latest = model.stats.latest?.let(::formatLatencyMs) ?: "--"
         val average = model.stats.average?.let(::formatLatencyMs) ?: "--"

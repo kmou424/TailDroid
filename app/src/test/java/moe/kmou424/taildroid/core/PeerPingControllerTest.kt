@@ -19,28 +19,28 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PeerPingControllerTest {
     @Test
-    fun probesOnlyVisibleActiveOnlinePeersAndKeepsAtMostTwoJobs() =
+    fun probesVisibleIdleAndActivePeersWithStaggerAndAtMostTwoJobs() =
         runTest {
             val peers =
                 listOf(
-                    peer(1),
+                    peer(1).copy(active = false),
                     peer(2),
                     peer(3),
-                    peer(4).copy(active = false),
+                    peer(4).copy(isSelf = true),
                     peer(5).copy(online = false),
                     peer(6),
                 )
             var active = 0
             var maxActive = 0
-            val started = mutableListOf<String>()
+            val started = mutableListOf<Pair<String, Long>>()
             val runner =
                 CommandRunner { command ->
                     val target = command.substringAfterLast(" ").trim('\'')
-                    started += target
+                    started += target to currentTime
                     active++
                     maxActive = maxOf(maxActive, active)
                     try {
-                        if (target == peers[0].target) delay(50) else awaitCancellation()
+                        if (target == peers[0].target) delay(400) else awaitCancellation()
                         CommandResult("pong from peer ($target) via DERP(hkg) in 1ms", "", 0)
                     } finally {
                         active--
@@ -52,11 +52,17 @@ class PeerPingControllerTest {
             controller.syncVisiblePeersForProbing(visible)
             controller.syncVisiblePeersForProbing(visible)
             runCurrent()
+            assertEquals(setOf("1"), controller.probingPeers.value)
+            advanceTimeBy(350)
+            runCurrent()
             assertEquals(setOf("1", "2"), controller.probingPeers.value)
             advanceTimeBy(50)
             runCurrent()
+            assertEquals(setOf("2"), controller.probingPeers.value)
+            advanceTimeBy(300)
+            runCurrent()
             assertEquals(setOf("2", "3"), controller.probingPeers.value)
-            assertEquals(listOf(peers[0].target, peers[1].target, peers[2].target), started)
+            assertEquals(listOf(peers[0].target to 0L, peers[1].target to 350L, peers[2].target to 700L), started)
             assertEquals(2, maxActive)
             controller.stopPeerListProbing()
             runCurrent()
@@ -64,6 +70,75 @@ class PeerPingControllerTest {
             assertEquals(0, active)
             val cached = controller.peerLatencies.value.getValue("1")
             assertEquals(1.0, cached.ms, 0.0)
+        }
+
+    @Test
+    fun visibleIdlePeerIsReprobedAfterSuccessAndFailureDeadlines() =
+        runTest {
+            val selected = peer(1).copy(active = false)
+            val probeTimes = mutableListOf<Long>()
+            val runner =
+                CommandRunner {
+                    probeTimes += currentTime
+                    when (probeTimes.size) {
+                        1 -> CommandResult("pong from peer (${selected.target}) via DERP(hkg) in 52ms", "", 0)
+                        2 -> CommandResult("", "no reply", 1)
+                        else -> CommandResult("pong from peer (${selected.target}) via 192.0.2.1:41641 in 12ms", "", 0)
+                    }
+                }
+            val controller = controller(TailscaleClient(runner, runner), backgroundScope) { currentTime }
+            controller.updatePeers(listOf(selected))
+            controller.syncVisiblePeersForProbing(listOf(selected.id))
+            runCurrent()
+            assertEquals(PingPath.Derp, controller.peerLatencies.value[selected.id]?.path)
+            advanceTimeBy(60_000)
+            assertEquals(listOf(0L), probeTimes)
+            runCurrent()
+            assertEquals(listOf(0L, 60_000L), probeTimes)
+            assertTrue(controller.peerLatencies.value.isEmpty())
+            advanceTimeBy(60_000)
+            assertEquals(2, probeTimes.size)
+            runCurrent()
+            assertEquals(listOf(0L, 60_000L, 120_000L), probeTimes)
+            assertEquals(PingPath.Direct, controller.peerLatencies.value[selected.id]?.path)
+        }
+
+    @Test
+    fun syncsStatusOnLiveSampleCompletionAndCloseForAnIdleOnlinePeer() =
+        runTest {
+            val selected = peer(1).copy(active = false)
+            val syncStates = mutableListOf<LivePingStatus?>()
+            val runner =
+                object : StreamingStub() {
+                    override suspend fun streamLines(
+                        command: String,
+                        onLine: (OutputStream, String) -> Unit,
+                    ): CommandResult {
+                        onLine(OutputStream.Stdout, "pong from peer (${selected.target}) via 192.0.2.1:41641 in 8ms")
+                        return CommandResult("", "", 0)
+                    }
+                }
+            lateinit var controller: PeerPingController
+            controller =
+                PeerPingController(
+                    backgroundScope,
+                    TailscaleClient(runner, runner),
+                    { "Command failed" },
+                    PeerLatencyCache(clock = { currentTime }),
+                    onLivePingSyncNeeded = { syncStates += controller.livePing.value?.status },
+                )
+            controller.updatePeers(listOf(selected))
+            controller.startLivePing(selected)
+            runCurrent()
+            assertEquals(listOf(LivePingStatus.Running, LivePingStatus.Completed), syncStates)
+            assertEquals(
+                PingPath.Direct,
+                controller.peerLatencies.value
+                    .getValue(selected.id)
+                    .path,
+            )
+            controller.closeLivePing(selected.id)
+            assertEquals(listOf(LivePingStatus.Running, LivePingStatus.Completed, null), syncStates)
         }
 
     @Test

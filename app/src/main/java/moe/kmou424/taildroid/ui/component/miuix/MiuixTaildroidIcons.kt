@@ -39,6 +39,7 @@ internal object MiuixTaildroidIcons {
     val UploadArrow by icon("UploadArrow", "M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 20h16")
     val DownloadArrow by icon("DownloadArrow", "M12 4v12m0 0-4.5-4.5M12 16l4.5-4.5M4 20h16")
     val Laptop by icon("Laptop", roundedRect(4f, 5f, 16f, 11f, 2f) + "M2 19h20")
+    val Television by icon("Television", roundedRect(3f, 4f, 18f, 13f, 2f) + "M8 21h8M12 17v4")
     val ServerRack by icon("ServerRack", roundedRect(4f, 4f, 16f, 6f, 1.8f) + roundedRect(4f, 14f, 16f, 6f, 1.8f))
     val AccountCircle by icon("AccountCircle", circle(12f, 12f, 9f) + circle(12f, 9f, 2.7f) + "M5.7 18.4a7 7 0 0 1 12.6 0")
     val Traffic by icon("Traffic", "M7 17V5m0 0-3 3m3-3 3 3M17 7v12m0 0-3-3m3 3 3-3")

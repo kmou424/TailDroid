@@ -178,7 +178,14 @@ internal fun TaildroidApp(
                 )
             Tab.Peers ->
                 PeersScreen(
-                    PeersUiState(state.peers, state.refreshing, latencies = peerLatencies, probingPeers = probingPeers),
+                    PeersUiState(
+                        state.peers,
+                        state.refreshing,
+                        latencies = peerLatencies,
+                        probingPeers = probingPeers,
+                        selfPeer = state.selfPeer,
+                        users = state.users,
+                    ),
                     PeersActions(
                         refresh = model::refresh,
                         open = { push(Route.detail(it.id)) },
@@ -241,7 +248,7 @@ internal fun TaildroidApp(
         when (route.kind) {
             Route.Kind.Home -> Unit
             Route.Kind.Detail -> {
-                val peer = state.peers.firstOrNull { it.id == route.value }
+                val peer = state.peerById(route.value)
                 PeerDetailScreen(
                     PeerDetailUiState(
                         peer = peer,
@@ -250,6 +257,14 @@ internal fun TaildroidApp(
                         cachedLatency = peerLatencies[route.value],
                         livePing = livePing,
                         selfUserId = state.tailscale?.self?.userId ?: 0L,
+                        owner = peer?.let { state.users[it.userId] },
+                        selfSystemInfo = state.selfSystemInfo,
+                        tailscaleVersion = state.tailscaleVersion,
+                        tailnet =
+                            state.tailscale
+                                ?.tailnet
+                                ?.name
+                                .orEmpty(),
                     ),
                     PeerDetailActions(
                         back = back,

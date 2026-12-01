@@ -1,35 +1,41 @@
 package moe.kmou424.taildroid.ui.screen.peerdetail
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.ui.component.miuix.MiuixEmptyState
-import moe.kmou424.taildroid.ui.component.miuix.MiuixLink
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSettingGroup
 import moe.kmou424.taildroid.ui.component.miuix.MiuixSheet
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
-import moe.kmou424.taildroid.ui.component.statustag.StatusTag
+import moe.kmou424.taildroid.ui.component.statustag.CompactPillMiuix
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.screen.peers.PeerIconMiuix
 import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -58,23 +64,54 @@ fun PeerDetailMiuix(
             return@MiuixPageScaffold
         }
         item {
-            SmallTitle(stringResource(R.string.identity))
-            MiuixSettingGroup {
-                if (peer.dnsName.isNotBlank()) MiuixLink(peer.dnsName, peer.os) { actions.copy(peer.dnsName) }
-                peer.ips.orEmpty().forEach { ip -> MiuixLink(ip) { actions.copy(ip) } }
+            val path = peer.pathStatus()
+            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                PeerIdentity(
+                    peer,
+                    state,
+                    actions,
+                    peerDetailMiuixStyles(),
+                    MiuixTheme.colorScheme.surfaceContainerHigh,
+                    medallion = { PeerIconMiuix(peer, size = 48.dp) },
+                    livePath = { StatusTagMiuix(path.label.resolve(), path.tone) },
+                    pill = { CompactPillMiuix(it.label.resolve(), it.tone, it.monospace) },
+                    divider = { HorizontalDivider(Modifier.padding(horizontal = 12.dp)) },
+                    copyIcon = { PeerCopyIconMiuix() },
+                )
+            }
+        }
+        if (state.subnets.isNotEmpty()) {
+            item {
+                SmallTitle(stringResource(R.string.subnet_routes))
+                MiuixSettingGroup {
+                    val style = peerDetailMiuixStyles().address
+                    val label = stringResource(R.string.peer_cidr)
+                    state.subnets.forEachIndexed { index, route ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+                        PeerCopyRow(
+                            route.cidr,
+                            label,
+                            style,
+                            actions.copy,
+                            badge = {
+                                CompactPillMiuix(
+                                    stringResource(if (route.primary) R.string.peer_route_primary else R.string.peer_route_standby),
+                                    if (route.primary) StatusTone.INFO else StatusTone.NEUTRAL,
+                                )
+                            },
+                            copyIcon = { PeerCopyIconMiuix() },
+                        )
+                    }
+                }
             }
         }
         item {
-            val path = peer.pathStatus()
-            SmallTitle(stringResource(R.string.reachability))
+            SmallTitle(stringResource(if (peer.isSelf) R.string.peer_local_system else R.string.peer_device_connection))
             Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                StatusTag(path.label.resolve(), path.tone)
-                listOf(peer.endpoint, peer.relay, peer.trafficSummary()).filter(String::isNotBlank).forEach {
-                    Text(it, style = TaildroidDesignTokens.Numerals)
-                }
-                peer.lastSeen?.takeUnless { it.startsWith("0001") }?.let { Text(stringResource(R.string.last_seen, it)) }
+                PeerSpecGrid(state.specs(if (peer.isSelf) "" else peer.trafficSummary()), peerDetailMiuixStyles())
             }
         }
+        if (peer.isSelf) return@MiuixPageScaffold
         item {
             SmallTitle(stringResource(R.string.peer_actions))
             MiuixSettingGroup {
@@ -85,17 +122,49 @@ fun PeerDetailMiuix(
                             PeerActionKind.ExitNode -> MiuixTaildroidIcons.Globe
                             PeerActionKind.Taildrop -> MiuixIcons.Send
                         }
-                    ArrowPreference(
-                        stringResource(entry.label),
-                        summary = if (entry.kind == PeerActionKind.Ping) state.pingSummary() else null,
-                        startAction = { Icon(icon, null) },
-                        enabled = entry.enabled,
-                        onClick = entry.run,
-                    )
+                    val summary = entry.summary(state)
+                    if (entry.enabled) {
+                        ArrowPreference(
+                            stringResource(entry.label),
+                            summary = summary,
+                            startAction = { Icon(icon, null) },
+                            onClick = entry.run,
+                        )
+                    } else {
+                        val ink = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        Row(
+                            Modifier.fillMaxWidth().semantics { disabled() }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, null, tint = ink)
+                            Column {
+                                Text(stringResource(entry.label), color = ink, style = MiuixTheme.textStyles.body1)
+                                if (summary != null) Text(summary, color = ink, style = MiuixTheme.textStyles.footnote1)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun peerDetailMiuixStyles(): PeerDetailStyles {
+    val colors = MiuixTheme.colorScheme
+    val type = MiuixTheme.textStyles
+    return PeerDetailStyles(
+        type.title3.copy(color = colors.onSurfaceContainer),
+        type.footnote1.copy(color = colors.onSurfaceVariantSummary),
+        type.body2.copy(color = colors.onSurfaceContainer),
+        type.footnote1.copy(color = colors.onSurface),
+    )
+}
+
+@Composable
+private fun PeerCopyIconMiuix() {
+    Icon(MiuixTaildroidIcons.Copy, null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.onSurface)
 }
 
 @Composable

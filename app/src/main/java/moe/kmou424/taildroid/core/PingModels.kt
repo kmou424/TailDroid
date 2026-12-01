@@ -33,6 +33,7 @@ data class LivePingSession(
     val samples: List<PingSample> = emptyList(),
     val status: LivePingStatus = LivePingStatus.Running,
     val errorMessage: String? = null,
+    val sessionId: Long = 0,
 )
 
 object PingOutputParser {
