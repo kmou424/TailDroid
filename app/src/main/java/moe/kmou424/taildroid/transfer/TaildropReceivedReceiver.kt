@@ -100,7 +100,7 @@ class TaildropReceivedReceiver : BroadcastReceiver() {
                 .setStyle(Notification.BigTextStyle().bigText(directory))
                 .setContentIntent(open)
                 .setCategory(Notification.CATEGORY_MESSAGE)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .build()
         manager.notify(file.path, 0, notification)

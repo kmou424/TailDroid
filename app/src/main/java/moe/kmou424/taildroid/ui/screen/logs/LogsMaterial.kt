@@ -127,12 +127,12 @@ fun LogsMaterial(
         }
         if (state.filteredLines.isNotEmpty()) {
             item {
-                val lastConsoleItemIndex = 2 + state.filteredLines.lastIndex
+                val bottomAnchorIndex = 2 + state.filteredLines.size
                 LogConsoleHeader(state.consoleCountLabel(), palette, radius) {
                     TextButton(onClick = actions.toggleWrap) {
                         Text(stringResource(if (state.wrapLines) R.string.log_wrap else R.string.log_no_wrap), color = palette.base)
                     }
-                    TextButton(onClick = { scope.launch { listState.animateScrollToItem(lastConsoleItemIndex) } }) {
+                    TextButton(onClick = { scope.launch { listState.animateScrollToItem(bottomAnchorIndex) } }) {
                         Text(stringResource(R.string.log_jump_bottom), color = palette.base)
                     }
                 }
@@ -148,6 +148,7 @@ fun LogsMaterial(
                     horizontalScroll,
                 ) { actions.copyLine(line.number, line.raw) }
             }
+            item(key = "console-bottom") {}
         } else {
             item {
                 if (state.busy && state.allLines.isEmpty()) {

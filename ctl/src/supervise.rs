@@ -12,14 +12,21 @@ use std::{
 pub(crate) fn rotate_service_log(run_dir: &Path) -> io::Result<(File, bool)> {
     fs::create_dir_all(run_dir)?;
     let path = run_dir.join("service.log");
-    let rotated = path.is_file();
-    if rotated {
-        fs::rename(&path, run_dir.join("service.log.bak"))?;
-    }
+    let rotated = match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_file() => {
+            fs::rename(&path, run_dir.join("service.log.bak"))?;
+            true
+        }
+        Ok(_) => {
+            fs::remove_file(&path)?;
+            false
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
     let file = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(path)?;
     Ok((file, rotated))

@@ -134,7 +134,7 @@ fun LogsMiuix(
         }
         if (state.filteredLines.isNotEmpty()) {
             item {
-                val lastConsoleItemIndex = 2 + state.filteredLines.lastIndex
+                val bottomAnchorIndex = 2 + state.filteredLines.size
                 LogConsoleHeader(state.consoleCountLabel(), palette, radius) {
                     ConsoleButtonMiuix(
                         stringResource(if (state.wrapLines) R.string.log_wrap else R.string.log_no_wrap),
@@ -142,7 +142,7 @@ fun LogsMiuix(
                         actions.toggleWrap,
                     )
                     ConsoleButtonMiuix(stringResource(R.string.log_jump_bottom), palette.base) {
-                        scope.launch { listState.animateScrollToItem(lastConsoleItemIndex) }
+                        scope.launch { listState.animateScrollToItem(bottomAnchorIndex) }
                     }
                 }
             }
@@ -157,6 +157,7 @@ fun LogsMiuix(
                     horizontalScroll,
                 ) { actions.copyLine(line.number, line.raw) }
             }
+            item(key = "console-bottom") {}
         } else {
             item {
                 if (state.busy && state.allLines.isEmpty()) {

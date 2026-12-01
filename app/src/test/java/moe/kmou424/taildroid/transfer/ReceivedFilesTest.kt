@@ -54,11 +54,18 @@ class ReceivedFilesTest {
         val parentLink = Files.createSymbolicLink(File(storage, "redirect").toPath(), outside.toPath())
         val directory = File(storage, "directory").apply { check(mkdir()) }
 
-        fun runDelete(relative: String): Int {
+        fun runDelete(
+            relative: String,
+            modified: Long = 0,
+            sizeBytes: Long = 0,
+        ): Int {
             val path = "$SHARED_STORAGE_ROOT/$relative"
-            val command = requireNotNull(ReceivedFile(path, 0, 0).deleteCommand())
+            val command = requireNotNull(ReceivedFile(path, modified, sizeBytes).deleteCommand())
+            val macOs = System.getProperty("os.name").orEmpty().startsWith("Mac", ignoreCase = true)
+            val statFlag = if (macOs) "-f \"%m %z\"" else "-c \"%Y %s\""
             val sandboxCommand =
                 command
+                    .replace("/system/bin/stat -c \"%Y %s\"", "stat $statFlag")
                     .replace("/system/bin/", "")
                     .replace(ShellEscaper.quote(path), ShellEscaper.quote(File(storage, relative).path))
             return ProcessBuilder("sh", "-c", sandboxCommand).start().waitFor()
@@ -71,7 +78,10 @@ class ReceivedFilesTest {
         assertTrue(directory.isDirectory)
         assertEquals("outside", outsideFile.readText())
         assertTrue(local.isFile)
-        assertEquals(0, runDelete(local.name))
+        val expectedModified = local.lastModified() / 1000L
+        assertNotEquals("mismatched identity", 0, runDelete(local.name, expectedModified, local.length() + 1))
+        assertTrue(local.isFile)
+        assertEquals(0, runDelete(local.name, expectedModified, local.length()))
         assertFalse(local.exists())
     }
 }

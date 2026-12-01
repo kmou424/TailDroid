@@ -44,7 +44,7 @@ internal fun ReceivedFile.parentDocumentId(): String? = path.relativeSharedPath(
 internal fun ReceivedFile.deleteCommand(): String? {
     if (!path.startsWith("$SHARED_STORAGE_ROOT/") || '\u0000' in path) return null
     if (path.removePrefix("$SHARED_STORAGE_ROOT/").split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
-    return ShellEscaper.command("/system/bin/sh", "-c", DELETE_FILE, "taildrop", path)
+    return ShellEscaper.command("/system/bin/sh", "-c", DELETE_FILE, "taildrop", path, "$modified $sizeBytes")
 }
 
 // Root commands must recheck the canonical path before acting on an indexed file.
@@ -60,6 +60,7 @@ private const val EXPORT_FILE =
     """
 private const val DELETE_FILE =
     REQUIRE_CANONICAL_FILE + """
+    [ "${'$'}(/system/bin/stat -c "%Y %s" "${'$'}1")" = "${'$'}2" ] || exit 1
     /system/bin/rm -- "${'$'}1"
     """
 
