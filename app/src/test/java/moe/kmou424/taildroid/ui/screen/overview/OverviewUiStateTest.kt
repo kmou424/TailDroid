@@ -4,9 +4,11 @@ import moe.kmou424.taildroid.BusyAction
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
+import moe.kmou424.taildroid.core.Account
 import moe.kmou424.taildroid.core.ModuleConfig
 import moe.kmou424.taildroid.core.ModuleStatus
 import moe.kmou424.taildroid.core.Peer
+import moe.kmou424.taildroid.core.PendingLoginState
 import moe.kmou424.taildroid.core.Tailnet
 import moe.kmou424.taildroid.core.TailscaleStatus
 import moe.kmou424.taildroid.ui.theme.HeroKind
@@ -72,9 +74,10 @@ class OverviewUiStateTest {
             assertEquals(R.string.connect, power.heroActionLabel)
 
             val signIn = OverviewUiState(running("NeedsLogin").copy(busy = true, busyAction = action))
-            assertEquals(action == BusyAction.SignIn, signIn.heroActionBusy)
+            val signingIn = action == BusyAction.SignIn || action == BusyAction.AddAccount
+            assertEquals(signingIn, signIn.heroActionBusy)
             assertFalse(signIn.heroActionEnabled)
-            assertEquals(if (action == BusyAction.SignIn) R.string.signing_in else R.string.sign_in, signIn.heroActionLabel)
+            assertEquals(if (signingIn) R.string.signing_in else R.string.sign_in, signIn.heroActionLabel)
         }
 
         val runtime = OverviewUiState(RuntimeState(busy = true))
@@ -97,11 +100,63 @@ class OverviewUiStateTest {
 
     @Test
     fun machineApprovalDoesNotOpenAnOldLoginLink() {
-        val state = OverviewUiState(running("NeedsMachineAuth", "https://login.example/a/old"))
+        val state =
+            OverviewUiState(
+                running("NeedsMachineAuth", "https://login.example/a/old").copy(
+                    pendingLogin = PendingLoginState.PendingNew("https://login.example/a/pending", null),
+                ),
+            )
         assertEquals(ConnectionState.NeedsLogin, state.connection)
         assertEquals(R.string.needs_machine_auth, state.title)
         assertEquals(HeroAction.SignIn, state.heroAction)
         assertNull(state.authUrl)
+        assertFalse(state.canCancelPendingLogin)
+    }
+
+    @Test
+    fun startingAttemptOverridesRunningAndRemainsCancellableWhileAddingAccount() {
+        val pending = PendingLoginState.StartingAttempt("old")
+        val starting =
+            running("Running").copy(
+                accounts = listOf(Account("old", "Old account", active = true)),
+                pendingLogin = pending,
+                busyAction = BusyAction.AddAccount,
+                busy = true,
+            )
+        val state = OverviewUiState(starting)
+        assertEquals(ConnectionState.NeedsLogin, state.connection)
+        assertEquals(pending, state.pendingLogin)
+        assertTrue(state.canCancelPendingLogin)
+        assertEquals("Old account", state.previousAccountName)
+        assertEquals(HeroAction.SignIn, state.heroAction)
+        assertTrue(state.heroActionBusy)
+        assertFalse(state.heroActionEnabled)
+        assertNull(state.authUrl)
+    }
+
+    @Test
+    fun pendingNewAndReauthPreferReconciledLinkOverBackendAndCanBeCancelled() {
+        val url = "https://login.example/a/pending"
+        val backend = running("NeedsLogin", "https://login.example/a/old")
+        val account = Account("saved", "Saved")
+        val new = OverviewUiState(backend.copy(accounts = listOf(account), pendingLogin = PendingLoginState.PendingNew(url, account.id)))
+        val reauth =
+            OverviewUiState(
+                backend.copy(
+                    accounts = listOf(account.copy(active = true)),
+                    pendingLogin = PendingLoginState.PendingReauth(account.id, url),
+                ),
+            )
+        for (state in listOf(new, reauth)) {
+            assertTrue(state.canCancelPendingLogin)
+            assertEquals(ConnectionState.NeedsLogin, state.connection)
+            assertEquals(url, state.authUrl)
+            assertEquals(R.string.open_auth, state.heroActionLabel)
+        }
+        assertEquals("Saved", new.previousAccountName)
+        assertNull(reauth.previousAccountName)
+        assertFalse(OverviewUiState(backend).canCancelPendingLogin)
+        assertEquals(backend.tailscale?.authUrl, OverviewUiState(backend).authUrl)
     }
 
     @Test
@@ -147,6 +202,7 @@ class OverviewUiStateTest {
                 exitNode = {},
                 copy = {},
                 open = { events.add(it) },
+                cancelLogin = {},
             )
         OverviewUiState(running("Running")).performHeroAction(actions)
         OverviewUiState(running("NeedsLogin")).performHeroAction(actions)

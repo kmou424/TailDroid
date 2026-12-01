@@ -103,6 +103,28 @@ class TaildroidContrastTest {
         }
     }
 
+    @Test
+    fun latencyReadoutsAndChartLabelsMeetWcagAaOnTheirActualSurfaces() {
+        val tones = listOf(StatusTone.POSITIVE, StatusTone.INFO, StatusTone.WARNING, StatusTone.ERROR, StatusTone.NEUTRAL)
+        for (mode in explicitModes) {
+            val dark = mode != ColorMode.Light
+            val miuix = miuixColorScheme(mode, dark = dark)
+            val hero = TaildroidDesignTokens.hero(HeroKind.Authentication, mode, UiMode.Miuix)
+            val cancel = TaildroidDesignTokens.colors(StatusTone.ERROR, dark)
+            assertAa("Miuix $mode cancel login", Color(cancel.foreground), hero.badge)
+            for (tone in tones) {
+                val foreground = Color(TaildroidDesignTokens.colors(tone, dark).foreground)
+                assertAa("Miuix $mode $tone latency", foreground, miuix.surfaceContainer)
+                for (seed in AppThemeSettings.seeds) {
+                    val material = materialSeedColorScheme(seed, dark = dark, amoled = mode == ColorMode.Amoled)
+                    assertAa("Material $seed $mode $tone latency", foreground, material.surfaceContainer)
+                    assertAa("Material $seed $mode $tone chart", foreground, material.surfaceContainerHighest)
+                    assertAa("Material $seed $mode chart labels", material.onSurfaceVariant, material.surfaceContainerHighest)
+                }
+            }
+        }
+    }
+
     private val explicitModes = listOf(ColorMode.Light, ColorMode.Dark, ColorMode.Amoled)
 
     private fun assertAa(

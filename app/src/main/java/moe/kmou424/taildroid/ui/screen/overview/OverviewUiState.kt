@@ -21,12 +21,17 @@ internal enum class HeroAction { Power, SignIn, Runtime }
 
 data class OverviewUiState(
     val runtime: RuntimeState,
+    val cancelConfirmOpen: Boolean = false,
 ) {
     val backend = runtime.tailscale?.backendState
+    val pendingLogin = runtime.pendingLogin.takeUnless { backend == "NeedsMachineAuth" }
+    val canCancelPendingLogin = pendingLogin != null
+    val previousAccountName = runtime.previousAccountName.takeIf { canCancelPendingLogin }
     val self = runtime.tailscale?.self
     val module = runtime.module
     private val unauthenticated =
-        backend == "NeedsLogin" ||
+        canCancelPendingLogin ||
+            backend == "NeedsLogin" ||
             backend == "NeedsMachineAuth" ||
             (
                 module?.daemonRunning == true &&
@@ -37,8 +42,7 @@ data class OverviewUiState(
                     self?.ips.isNullOrEmpty()
             )
     val authUrl =
-        runtime.tailscale
-            ?.authUrl
+        (pendingLogin?.authUrl ?: runtime.tailscale?.authUrl)
             .orEmpty()
             .takeIf { unauthenticated && backend != "NeedsMachineAuth" && it.isNotBlank() }
     private val powerAvailable = module?.socketReady == true || module?.daemonRunning == false
@@ -51,6 +55,7 @@ data class OverviewUiState(
         }
     internal val connection =
         when {
+            canCancelPendingLogin || backend == "NeedsMachineAuth" -> ConnectionState.NeedsLogin
             runtime.health == ModuleHealth.Loading -> ConnectionState.Unknown
             module?.daemonRunning != true -> ConnectionState.DaemonDown
             backend == "Running" -> ConnectionState.Running
@@ -81,8 +86,11 @@ data class OverviewUiState(
             else -> HeroAction.Power
         }
     internal val heroActionBusy =
-        (heroAction == HeroAction.SignIn && runtime.busyAction == BusyAction.SignIn) ||
-            (heroAction == HeroAction.Power && runtime.busyAction == BusyAction.Power)
+        when (heroAction) {
+            HeroAction.SignIn -> runtime.busyAction == BusyAction.SignIn || runtime.busyAction == BusyAction.AddAccount
+            HeroAction.Power -> runtime.busyAction == BusyAction.Power
+            HeroAction.Runtime -> false
+        }
     internal val heroActionLabel =
         when (heroAction) {
             HeroAction.SignIn ->
@@ -178,4 +186,7 @@ data class OverviewActions(
     val exitNode: () -> Unit,
     val copy: (String) -> Unit,
     val open: (String) -> Unit,
+    val cancelLogin: () -> Unit,
+    val confirmCancelLogin: () -> Unit = {},
+    val dismissCancelLogin: () -> Unit = {},
 )

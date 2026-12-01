@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import moe.kmou424.taildroid.ui.component.statustag.CompactPillMiuix
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -51,10 +53,19 @@ import top.yukonga.miuix.kmp.basic.SearchBar as SuperSearchBar
 fun PeersMiuix(
     state: PeersUiState,
     actions: PeersActions,
+    active: Boolean,
 ) {
     val peers = state.shown
+    val listState = rememberLazyListState()
+    ProbeVisiblePeers(listState, active, actions)
     val sectionGap = TaildroidDesignTokens.MiuixGutter
-    MiuixPageScaffold(stringResource(R.string.peers), refreshing = state.refreshing, refresh = actions.refresh, itemSpacing = 0.dp) {
+    MiuixPageScaffold(
+        stringResource(R.string.peers),
+        refreshing = state.refreshing,
+        refresh = actions.refresh,
+        itemSpacing = 0.dp,
+        listState = listState,
+    ) {
         item {
             val focus = LocalFocusManager.current
             SuperSearchBar(
@@ -94,7 +105,7 @@ fun PeersMiuix(
                     }
                 Column(Modifier.fillMaxWidth().clip(shape).background(MiuixTheme.colorScheme.surfaceContainer)) {
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
-                    PeerRowMiuix(peer) { actions.open(peer) }
+                    PeerRowMiuix(peer, state.latencyReadout(peer)) { actions.open(peer) }
                 }
             }
         }
@@ -104,6 +115,7 @@ fun PeersMiuix(
 @Composable
 private fun PeerRowMiuix(
     peer: Peer,
+    latency: PathLatency?,
     open: () -> Unit,
 ) {
     val path = peer.pathStatus()
@@ -137,7 +149,20 @@ private fun PeerRowMiuix(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatusTagMiuix(path.label.resolve(), path.tone)
+            Column(horizontalAlignment = Alignment.End) {
+                StatusTagMiuix(path.label.resolve(), path.tone)
+                if (latency != null) {
+                    val tone = latency.tone
+                    val style = MiuixTheme.textStyles.footnote1
+                    val ink = tone?.let { Color(TaildroidDesignTokens.colors(it, LocalTaildroidDarkTheme.current).foreground) } ?: color
+                    Text(
+                        latency.label.resolve(),
+                        color = ink,
+                        style = if (tone == null) style else style.merge(TaildroidDesignTokens.Numerals),
+                        maxLines = 1,
+                    )
+                }
+            }
             Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp), tint = color)
         }
     }

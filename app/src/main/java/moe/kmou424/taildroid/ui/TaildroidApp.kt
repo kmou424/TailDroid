@@ -111,6 +111,9 @@ internal fun TaildroidApp(
     val resetRequest = homeRequest?.takeUnless { it.id == appliedHomeReset }
     val context = LocalContext.current
     val state by model.runtime.collectAsStateWithLifecycle()
+    val peerLatencies by model.peerLatencies.collectAsStateWithLifecycle()
+    val probingPeers by model.probingPeers.collectAsStateWithLifecycle()
+    val livePing by model.livePing.collectAsStateWithLifecycle()
     var chosenFiles by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var directTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var askNotifications by rememberSaveable { mutableStateOf(true) }
@@ -154,12 +157,19 @@ internal fun TaildroidApp(
                         { page(SettingsPage.ExitNode) },
                         context::copyText,
                         context::openWeb,
+                        cancelLogin = model::cancelPendingLogin,
                     ),
                 )
             Tab.Peers ->
                 PeersScreen(
-                    PeersUiState(state.peers, state.refreshing),
-                    PeersActions(model::refresh, { push(Route.detail(it.id)) }),
+                    PeersUiState(state.peers, state.refreshing, latencies = peerLatencies, probingPeers = probingPeers),
+                    PeersActions(
+                        refresh = model::refresh,
+                        open = { push(Route.detail(it.id)) },
+                        onVisiblePeersChanged = model::syncVisiblePeersForProbing,
+                        onStopProbing = model::stopPeerListProbing,
+                    ),
+                    active = active,
                 )
             Tab.Taildrop -> {
                 val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -211,13 +221,23 @@ internal fun TaildroidApp(
             Route.Kind.Detail -> {
                 val peer = state.peers.firstOrNull { it.id == route.value }
                 PeerDetailScreen(
-                    PeerDetailUiState(peer, state.tailscale?.exitNode?.id == route.value, state.ping[route.value], state.busy),
+                    PeerDetailUiState(
+                        peer = peer,
+                        activeExitNode = state.tailscale?.exitNode?.id == route.value,
+                        busy = state.busy,
+                        cachedLatency = peerLatencies[route.value],
+                        livePing = livePing,
+                    ),
                     PeerDetailActions(
-                        back,
-                        context::copyText,
-                        model::ping,
-                        { model.setOptions(TailscaleOptions(exitNode = it)) },
-                    ) { pick(it) },
+                        back = back,
+                        copy = context::copyText,
+                        startLivePing = model::startLivePing,
+                        stopLivePing = model::stopLivePing,
+                        closeLivePing = model::closeLivePing,
+                        exitNode = { model.setOptions(TailscaleOptions(exitNode = it)) },
+                        send = { pick(it) },
+                    ),
+                    active = active,
                 )
             }
             Route.Kind.Settings ->
@@ -310,8 +330,18 @@ private fun SettingsDestination(
                     busy = state.busy,
                     controlUrl = state.preferences?.controlUrl,
                     busyAction = state.busyAction,
+                    pendingLogin = state.pendingLogin,
+                    previousAccountName = state.previousAccountName,
                 ),
-                AccountsActions(back, model::accounts, model::changeAccount, model::addAccount, model::logout),
+                AccountsActions(
+                    back,
+                    model::accounts,
+                    model::changeAccount,
+                    model::addAccount,
+                    model::logout,
+                    openAuth = context::openWeb,
+                    cancelLogin = model::cancelPendingLogin,
+                ),
             )
         SettingsPage.CoreSettings ->
             CoreSettingsScreen(

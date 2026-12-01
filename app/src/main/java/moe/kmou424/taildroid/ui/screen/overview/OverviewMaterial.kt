@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Hub
@@ -42,12 +43,15 @@ import androidx.compose.ui.unit.dp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.SemanticBanner
 import moe.kmou424.taildroid.ui.component.SemanticHero
+import moe.kmou424.taildroid.ui.component.dialog.CancelLoginDialog
 import moe.kmou424.taildroid.ui.component.material.ExpressiveRow
 import moe.kmou424.taildroid.ui.component.material.ExpressiveScaffold
 import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
+import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import moe.kmou424.taildroid.ui.theme.UiMode
 
@@ -62,6 +66,11 @@ fun OverviewMaterial(
         refresh = actions.refresh,
         actions = {
             FilledTonalIconButton(onClick = actions.appearance) { Icon(Icons.Outlined.Palette, stringResource(R.string.appearance)) }
+        },
+        overlay = {
+            if (state.cancelConfirmOpen) {
+                CancelLoginDialog(state.previousAccountName, actions.dismissCancelLogin, actions.cancelLogin)
+            }
         },
     ) {
         state.alert?.let { alert ->
@@ -240,6 +249,20 @@ private fun StatusCardMaterial(
                         ),
                 ) {
                     Icon(Icons.Filled.ContentCopy, stringResource(R.string.copy_auth), Modifier.size(18.dp))
+                }
+            }
+            if (state.canCancelPendingLogin) {
+                val error = TaildroidDesignTokens.colors(StatusTone.ERROR, LocalTaildroidDarkTheme.current)
+                FilledTonalIconButton(
+                    onClick = actions.confirmCancelLogin,
+                    modifier = Modifier.size(TaildroidDesignTokens.TouchTarget),
+                    colors =
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = Color(error.background),
+                            contentColor = Color(error.foreground),
+                        ),
+                ) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.cancel_sign_in), Modifier.size(20.dp))
                 }
             }
         }

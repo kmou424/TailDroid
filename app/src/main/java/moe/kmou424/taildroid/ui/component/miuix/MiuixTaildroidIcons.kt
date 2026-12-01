@@ -45,6 +45,7 @@ internal object MiuixTaildroidIcons {
     val Standby by icon("Standby", "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z")
     val More by icon("More", "", fill = circle(12f, 5.5f, 1.4f) + circle(12f, 12f, 1.4f) + circle(12f, 18.5f, 1.4f))
     val Add by icon("Add", "M12 5v14M5 12h14")
+    val Close by icon("Close", "M6 6l12 12M18 6 6 18")
     val Refresh by icon("Refresh", "M20 12a8 8 0 1 1-2.3-5.6L20 8.5M20 4v4.5h-4.5")
     val Copy by icon("Copy", roundedRect(9f, 9f, 11f, 11f, 2f) + "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1")
     val Share by icon(

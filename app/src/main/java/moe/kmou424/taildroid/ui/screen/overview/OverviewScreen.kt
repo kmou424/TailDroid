@@ -1,6 +1,11 @@
 package moe.kmou424.taildroid.ui.screen.overview
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
@@ -12,9 +17,23 @@ fun OverviewScreen(
     state: OverviewUiState,
     actions: OverviewActions,
 ) {
+    var cancelConfirmOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.canCancelPendingLogin) {
+        if (!state.canCancelPendingLogin) cancelConfirmOpen = false
+    }
+    val resolved = state.copy(cancelConfirmOpen = state.canCancelPendingLogin && cancelConfirmOpen)
+    val bound =
+        actions.copy(
+            confirmCancelLogin = { if (state.canCancelPendingLogin) cancelConfirmOpen = true },
+            dismissCancelLogin = { cancelConfirmOpen = false },
+            cancelLogin = {
+                cancelConfirmOpen = false
+                if (state.canCancelPendingLogin) actions.cancelLogin()
+            },
+        )
     when (LocalUiMode.current) {
-        UiMode.Miuix -> OverviewMiuix(state, actions)
-        UiMode.Material -> OverviewMaterial(state, actions)
+        UiMode.Miuix -> OverviewMiuix(resolved, bound)
+        UiMode.Material -> OverviewMaterial(resolved, bound)
     }
 }
 

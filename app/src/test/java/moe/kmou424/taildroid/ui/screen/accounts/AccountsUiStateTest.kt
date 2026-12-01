@@ -2,6 +2,8 @@ package moe.kmou424.taildroid.ui.screen.accounts
 
 import moe.kmou424.taildroid.BusyAction
 import moe.kmou424.taildroid.R
+import moe.kmou424.taildroid.core.Account
+import moe.kmou424.taildroid.core.PendingLoginState
 import moe.kmou424.taildroid.ui.component.SettingEntry
 import moe.kmou424.taildroid.ui.text
 import org.junit.Assert.assertEquals
@@ -62,5 +64,42 @@ class AccountsUiStateTest {
         }
         assertFalse(state.copy(busy = false).addingAccount)
         assertTrue(state.copy(accounts = null).loading)
+    }
+
+    @Test
+    fun confirmedOrStartingNewSignInShowsItsOwnRowEvenWithNoSavedAccounts() {
+        val starting = PendingLoginState.StartingAttempt("old")
+        val pending = PendingLoginState.PendingNew("https://login.example", "old")
+        val state =
+            AccountsUiState(emptyList(), available = true, busy = true, pendingLogin = starting, previousAccountName = "Old account")
+        assertTrue(state.rows.isEmpty())
+        assertEquals(starting, state.newSignIn)
+        assertEquals(R.string.pending_sign_in_requesting, state.newSignIn?.summary)
+        assertEquals("Old account", state.previousAccountName)
+        assertEquals(R.string.pending_sign_in_open, state.copy(pendingLogin = pending, busy = false).newSignIn?.summary)
+
+        val saved = Account("old")
+        val idle = state.copy(accounts = listOf(saved), pendingLogin = pending, busy = false)
+        assertTrue(idle.canSelect(saved))
+        assertFalse(idle.canAddAccount)
+        assertFalse(idle.copy(busy = true).canSelect(saved))
+    }
+
+    @Test
+    fun reauthOverlaysOnlyItsAccountAndConfirmationIsGatedOnPendingLogin() {
+        val selected = Account("active", active = true)
+        val other = Account("other")
+        val reauth = PendingLoginState.PendingReauth(selected.id, "https://login.example")
+        val state = AccountsUiState(listOf(selected, other), available = true, busy = false, pendingLogin = reauth)
+        assertNull(state.newSignIn)
+        assertEquals(reauth, state.reauthFor(selected))
+        assertEquals(R.string.pending_reauth_tag, state.reauthFor(selected)?.tag)
+        assertNull(state.reauthFor(other))
+        assertTrue(state.canSelect(other))
+        assertFalse(state.canSelect(selected))
+        assertFalse(state.showCancelLoginConfirmation)
+        val confirming = state.copy(confirmCancelLogin = true)
+        assertTrue(confirming.showCancelLoginConfirmation)
+        assertFalse(confirming.copy(pendingLogin = null).showCancelLoginConfirmation)
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import moe.kmou424.taildroid.ui.component.statustag.CompactPillMaterial
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.pathStatus
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
 import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 
@@ -53,14 +55,18 @@ import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 fun PeersMaterial(
     state: PeersUiState,
     actions: PeersActions,
+    active: Boolean,
 ) {
     val shown = state.shown
+    val listState = rememberLazyListState()
+    ProbeVisiblePeers(listState, active, actions)
     val sectionPadding = TaildroidDesignTokens.MaterialSectionGap - ListItemDefaults.SegmentedGap
     ExpressiveScaffold(
         stringResource(R.string.peers),
         refreshing = state.refreshing,
         refresh = actions.refresh,
         itemSpacing = ListItemDefaults.SegmentedGap,
+        listState = listState,
     ) {
         item {
             val focus = LocalFocusManager.current
@@ -108,7 +114,25 @@ fun PeersMaterial(
                 },
                 trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusTagMaterial(path.label.resolve(), path.tone)
+                        Column(horizontalAlignment = Alignment.End) {
+                            StatusTagMaterial(path.label.resolve(), path.tone)
+                            state.latencyReadout(peer)?.let { readout ->
+                                val tone = readout.tone
+                                val color =
+                                    if (tone == null) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        Color(TaildroidDesignTokens.colors(tone, LocalTaildroidDarkTheme.current).foreground)
+                                    }
+                                val style = MaterialTheme.typography.labelSmall
+                                Text(
+                                    readout.label.resolve(),
+                                    color = color,
+                                    style = if (tone == null) style else style.merge(TaildroidDesignTokens.Numerals),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
                     }
                 },

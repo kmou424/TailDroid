@@ -24,12 +24,15 @@ import androidx.compose.ui.unit.sp
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.ui.component.SemanticBanner
 import moe.kmou424.taildroid.ui.component.SemanticHero
+import moe.kmou424.taildroid.ui.component.dialog.CancelLoginDialog
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageIconButton
 import moe.kmou424.taildroid.ui.component.miuix.MiuixPageScaffold
 import moe.kmou424.taildroid.ui.component.miuix.MiuixTaildroidIcons
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.resolve
+import moe.kmou424.taildroid.ui.theme.LocalTaildroidDarkTheme
+import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import moe.kmou424.taildroid.ui.theme.UiMode
 import top.yukonga.miuix.kmp.basic.Button
@@ -56,6 +59,11 @@ fun OverviewMiuix(
         refresh = actions.refresh,
         actions = {
             MiuixPageIconButton(MiuixTaildroidIcons.Palette, stringResource(R.string.appearance), actions.appearance)
+        },
+        overlay = {
+            if (state.cancelConfirmOpen) {
+                CancelLoginDialog(state.previousAccountName, actions.dismissCancelLogin, actions.cancelLogin)
+            }
         },
     ) {
         state.alert?.let { alert ->
@@ -220,6 +228,23 @@ private fun StatusCardMiuix(
                     minHeight = 48.dp,
                 ) {
                     Icon(MiuixTaildroidIcons.Copy, stringResource(R.string.copy_auth), Modifier.size(18.dp), tint = palette.foreground)
+                }
+            }
+            if (state.canCancelPendingLogin) {
+                val error = TaildroidDesignTokens.colors(StatusTone.ERROR, LocalTaildroidDarkTheme.current)
+                IconButton(
+                    onClick = actions.confirmCancelLogin,
+                    backgroundColor = palette.badge,
+                    cornerRadius = 16.dp,
+                    minWidth = TaildroidDesignTokens.TouchTarget,
+                    minHeight = TaildroidDesignTokens.TouchTarget,
+                ) {
+                    Icon(
+                        MiuixTaildroidIcons.Close,
+                        stringResource(R.string.cancel_sign_in),
+                        Modifier.size(20.dp),
+                        tint = Color(error.foreground),
+                    )
                 }
             }
         }
