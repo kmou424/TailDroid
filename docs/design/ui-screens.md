@@ -2,11 +2,11 @@
 
 This document specifies the Companion app's information hierarchy, navigation flows, and per-screen behavior. Each screen binds shared immutable `<Feature>UiState` and `<Feature>Actions` and renders natively under `UiMode.Miuix` and `UiMode.Material` per [`ui-design-system.md`](ui-design-system.md).
 
-Interactive references: [`2026-11-27-taildroid-initial-architecture/ui-prototype.html`](../proposals/proposed/2026-11-27-taildroid-initial-architecture/ui-prototype.html), [`2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html`](../proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html), and [`2026-12-01-split-tunnel-and-typography-polish/ui-prototype.html`](../proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/ui-prototype.html).
+Interactive references: [`2026-11-27-taildroid-initial-architecture/ui-prototype.html`](../proposals/proposed/2026-11-27-taildroid-initial-architecture/ui-prototype.html), [`2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html`](../proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/ui-prototype.html), [`2026-12-01-split-tunnel-and-typography-polish/ui-prototype.html`](../proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/ui-prototype.html), and [`2026-12-01-decoupled-tailnet-and-magicdns-modes/ui-prototype.html`](../proposals/implemented/2026-12-01-decoupled-tailnet-and-magicdns-modes/ui-prototype.html).
 
 ## 1. Navigation Map
 
-Four top-level tabs inside a shared `HorizontalPager`, paired with focused secondary screens so top-level pages remain calm and scannable. Pressing Back from `Peers`, `Taildrop`, or `Settings` at root stack depth returns to `Overview` before exiting the app. One-shot launch intents reset any open secondary stack directly to `Overview` (`QS_TILE_PREFERENCES`) or `Taildrop` (`ACTION_OPEN_TAILDROP`, triggering a received-files refresh):
+Four top-level tabs inside a shared `HorizontalPager`, paired with focused secondary screens so top-level pages remain calm and scannable. Pressing Back from `Peers`, `Taildrop`, or `Settings` at root stack depth returns to `Overview` before exiting the app. While the activity is in the foreground (`Lifecycle.State.STARTED`), an adaptive silent polling loop refreshes status at a fast transition cadence (`1.5s`, backing off to `5s` after 20 ticks on `NeedsLogin`/`NeedsMachineAuth`) when connecting or awaiting login, and every `10s` while connected (`Running`) so controlplane updates (such as Tailnet IP changes) appear automatically without pull-to-refresh; backgrounding stops polling completely. One-shot launch intents reset any open secondary stack directly to `Overview` (`QS_TILE_PREFERENCES`) or `Taildrop` (`ACTION_OPEN_TAILDROP`, triggering a received-files refresh):
 
 ```text
 Top-Level Tabs (HorizontalPager)
@@ -20,12 +20,13 @@ Top-Level Tabs (HorizontalPager)
 │   └── ShareToTaildropActivity (external Android Share sheet entry)
 └── Settings (Tab 4)
     ├── → AppearanceScreen (UI Style, Theme, Navigation, Language)
-    ├── → AccountsScreen
+    ├── → AccountsScreen (Accounts + Custom Control Server)
+    ├── → CoreSettingsScreen (Auto-start, Tailnet mode/proxy, decoupled MagicDNS)
+    ├── → NetworkAccessScreen (Access & Security: Tailscale SSH, Shields up)
     ├── → ExitNodeScreen
     ├── → SplitTunnelScreen (Per-app Exit Node split tunneling)
     ├── → SubnetsScreen
-    ├── → NetworkAccessScreen (Accept DNS, Tailscale SSH, Shields Up, Control Server)
-    ├── → RuntimeScreen (Daemon control, Device Capabilities, Boot/TUN, Environment Readiness)
+    ├── → RuntimeScreen (Daemon & Status: Daemon control, Session & Standby, Device Capabilities, Environment Readiness)
     ├── → NetcheckScreen
     ├── → LogsScreen
     └── → AboutScreen → LicenseDetailScreen
@@ -70,45 +71,55 @@ Designed with **pure vertical native card rhythm (zero Bento grids)** — keepin
 
 ### 2.4 Settings (`ui/screen/settings/`)
 
-Kept intentionally concise (4 short groups, 10 navigable rows) so users scan and drill down effortlessly:
+Organized into 5 non-overlapping domain groups (11 navigable rows) so users scan and drill down effortlessly:
 
 1. **Personalization:**
    - `Appearance` (summary: current UI style + language) → `AppearanceScreen`
-2. **Tailscale:**
+2. **Connection & Core:**
    - `Accounts` → `AccountsScreen`
+   - `Core Settings` (two-line summary: `Tailnet: <TUN|Userspace>` and `MagicDNS: <Off|Kernel|Userspace>`) → `CoreSettingsScreen`
+   - `Access & Security` → `NetworkAccessScreen`
+3. **Traffic & Routing:**
    - `Exit Node` (summary: current exit node) → `ExitNodeScreen`
    - `Split Tunneling` (summary: current mode and selected app count) → `SplitTunnelScreen`
    - `Subnet Routes` (summary: accepted/advertised state) → `SubnetsScreen`
-   - `Network & Access` (`Accept DNS`, `Tailscale SSH`, `Shields Up`, `Custom Control Server`) → `NetworkAccessScreen`
-3. **Service & Diagnostics:**
-   - `Daemon & Runtime` (summary: running state + version) → `RuntimeScreen`
+4. **Service & Diagnostics:**
+   - `Daemon & Status` (summary: running state + version) → `RuntimeScreen`
    - `Netcheck` → `NetcheckScreen`
    - `Logs` → `LogsScreen`
-4. **About:**
+5. **About:**
    - `About TailDroid` (summary: `v<version>`) → `AboutScreen`
 
 ## 3. Secondary Screens
 
-### 3.1 Daemon & Runtime (`ui/screen/runtime/`)
+### 3.1 Core Settings (`ui/screen/coresettings/`)
 
-Dedicated operational screen for `tailscaled` and the Root module:
+Dedicated minimalist screen for startup behavior, Tailnet transport, local proxy, and decoupled MagicDNS configuration:
 
-1. **Top Bar and Daemon Status Card:** The `More` menu contains `Restart daemon` and `Re-check environment`. When root access is granted and the installed APK bundles a Root module, a missing or mismatched module adds `Install module` or `Update module` with confirmation. When draft changes exist for restart-requiring runtime keys (`TUN_MODE`, `PROXY_LISTEN`, `DNS_LISTEN`), a top-bar `Save` action and a prominent `StatusTone.WARNING` banner appear; pressing Back opens a 3-choice confirmation dialog (`Save & restart` / `Discard` / `Keep editing`). The status card shares Overview's semantic gradient and uses a chip medallion, status tag, and a two-line subtitle (`v<version> (PID <pid>)` above socket readiness).
+1. **Startup Group:** `Auto-start on boot` (`AUTO_START`, applied immediately).
+2. **Tailnet Group:**
+   - `Tailnet mode` (`TUN_MODE`: `TUN` / `Userspace`, staged as draft until saved and restarted).
+   - `Local proxy` (`PROXY_LISTEN`: loopback-only `127.0.0.1:<port>` or `[::1]:<port>` mixed SOCKS5 / HTTP proxy, staged as draft).
+3. **MagicDNS Group:**
+   - `MagicDNS` (`Accept DNS` / `CorpDNS`, applied live without daemon restart).
+   - `MagicDNS mode` (`DNS_MODE`: `Kernel` / `Userspace`, staged as draft): disabled and greyed out when `MagicDNS` is Off (preserving the saved value); locked to `Userspace` with a concise `Requires TUN mode` hint when `Tailnet mode` is `Userspace`.
+   - `MagicDNS forwarder` (`DNS_LISTEN`: loopback-only UDP + TCP forwarder via `TAILDROID_DNS_LISTEN`, validated not to overlap `PROXY_LISTEN`, staged as draft): editable only when `MagicDNS` is On and effective `MagicDNS mode` is `Userspace`; disabled and greyed out otherwise while preserving the saved value.
+4. **Draft-Save & Restart Retry Flow:** Pending changes to restart-requiring keys (`TUN_MODE`, `PROXY_LISTEN`, `DNS_MODE`, `DNS_LISTEN`) reveal a top-bar `Save` action and a `StatusTone.WARNING` banner; pressing Back opens a 3-choice confirmation dialog (`Save & restart` / `Discard` / `Keep editing`). If config writes succeed while daemon restart fails, a warning banner persists to retry `Restart daemon`.
+
+### 3.2 Daemon & Status (`ui/screen/runtime/`)
+
+Dedicated read-only diagnostics and operational control screen for `tailscaled` and the Root module:
+
+1. **Top Bar and Daemon Status Card:** The `More` menu contains `Restart daemon` and `Re-check environment`. When root access is granted and the installed APK bundles a Root module, a missing or mismatched module adds `Install module` or `Update module` with confirmation. The status card shares Overview's semantic gradient and uses a chip medallion, status tag, and a two-line subtitle (`v<version> (PID <pid>)` above socket readiness).
 2. **Session & Standby Group:**
    - Session traffic (`↓` / `↑` formatted bytes in `tnum`)
    - Standby Mode: `Standard (Always-On)` (read-only extension seam reserved for the follow-up Wake Enhancer proposal)
 3. **Device Capabilities Group (backed by `taildroid-ctl status --json` `capabilities`):**
    - Renders structured hardware and runtime readiness rows with status pills for `Kernel TUN`, `Kernel WireGuard`, `UID Split Tunneling`, `Live Hot-Reload`, `IPv6 Global`, and `SocketKeepalive Offload` (`Wi-Fi` and `Cellular` slot counts when available).
-4. **Module Behavior Group:**
-   - `Auto-Start on Boot` toggle (applied immediately)
-   - `Networking Mode` picker (`Kernel TUN` / `Userspace`, staged as draft until saved and restarted)
-5. **Local Proxy & MagicDNS Group (staged as draft until saved and restarted):**
-   - `Mixed Proxy (SOCKS5 / HTTP)` (`PROXY_LISTEN`, loopback-only `127.0.0.1:<port>` or `[::1]:<port>`)
-   - `MagicDNS Forwarder` (`DNS_LISTEN`, loopback-only UDP+TCP forwarder via `TAILDROID_DNS_LISTEN`, validated not to collide with `PROXY_LISTEN`)
-6. **Environment Readiness Section (secondary troubleshooting list backed by `taildroid-ctl doctor --json`):**
+4. **Environment Readiness Section (secondary troubleshooting list backed by `taildroid-ctl doctor --json`):**
    - The bottom group expands to show pass/warn/fail checks for daemon prerequisites (including `split_tunnel` dual-stack `uidrange` policy rule support). `Re-check environment` in `More` expands the group and reruns the checks; pull to refresh also reruns the checks when the module is available.
 
-### 3.2 Appearance (`ui/screen/appearance/`)
+### 3.3 Appearance (`ui/screen/appearance/`)
 
 1. **UI Style Selector (2-column visual preview cards):**
    - Equal-height wireframes compare **Miuix** (green header and unified card) and **Material 3** (tonal indigo header and segmented rows) in the active color mode, with a primary border and check badge on the selected card.
@@ -120,20 +131,19 @@ Dedicated operational screen for `tailscaled` and the Root module:
 4. **Language Group:**
    - The `App Language` row opens a dropdown for `Follow System`, `简体中文`, and `English`.
 
-### 3.3 Network & Access (`ui/screen/networkaccess/`)
+### 3.4 Access & Security (`ui/screen/networkaccess/`)
 
-- **DNS & Access:** `Accept DNS (MagicDNS)`, `Tailscale SSH`, and `Shields up` toggles.
-- **Control Server:** `Custom control server` editable row for a Headscale URL.
+- **Inbound Access:** `Tailscale SSH` and `Shields up` toggles.
 
-### 3.4 Peer Detail (`ui/screen/peerdetail/`)
+### 3.5 Peer Detail (`ui/screen/peerdetail/`)
 
 - **Identity Card:** Hostname, MagicDNS name, OS badge, Tailscale IPv4 & IPv6 with one-tap copy.
 - **Reachability Group:** Endpoint / DERP relay, RX/TX counters, and last seen.
 - **Actions Group:** A native grouped list with leading icons and trailing chevrons for `Ping peer` (with the latest result), `Use as exit node` / `Clear exit node` when applicable, and `Send via Taildrop`.
 
-### 3.5 Accounts, Exit Node, Split Tunneling, Subnet Routes, Netcheck, Logs, About
+### 3.6 Accounts, Exit Node, Split Tunneling, Subnet Routes, Netcheck, Logs, About
 
-- **Accounts (`ui/screen/accounts/`):** Grouped accounts from `tailscale switch --list`, an active tag, and tap to switch. The top-bar plus icon adds an account; `More` contains `Refresh` and `Sign out` with confirmation. An icon-led card guides users when the list is empty.
+- **Accounts (`ui/screen/accounts/`):** Grouped accounts from `tailscale switch --list`, an active tag, tap to switch, and a **Control Server** section hosting `Custom control server` (Headscale URL, displaying `Default (Tailscale)` for standard Tailscale URLs). The top-bar plus icon adds an account (showing a native spinner while fetching a sign-in link, alongside a top linear progress indicator during account mutations); `More` contains `Refresh` and `Sign out` with confirmation. An icon-led card guides users when the list is empty.
 - **Exit Node (`ui/screen/exitnode/`):** `None`, `Suggested`, eligible exit-node peers, and `Allow LAN Access`. An icon-led card explains how to enable an exit node when there are no candidates.
 - **Split Tunneling (`ui/screen/splittunnel/`):** Per-app Exit Node routing controlled via `APP_SPLIT_MODE` (`Off`, `Exclude`, `Include Only`) and `APP_SPLIT_PACKAGES` (backward-compatible `packageName` for user 0 and `userId:packageName` for Dual Apps / Work Profile users), applied live without restarting `tailscaled`. A tinted scope notice explains that split tunneling applies to Exit Node traffic only, apps sharing a Linux UID are routed together, and all apps retain Tailnet and MagicDNS access (switching to a warning banner when `TUN_MODE=userspace` is active). Controls require explicit `capabilities.uidSplitTunnel == true` confirmation from the Root module; unsupported kernels display an unavailability notice and legacy modules without `capabilities` display a module-upgrade notice. Mode selection uses a native dropdown preference (`GlassDropdownPreference`/`WindowDropdownPreference` in Miuix; `ExpressiveRow` + `DropdownMenu` in Material 3); choosing `Off` hides the search bar and app list and shows a calm off-state card. When active (`Exclude` or `Include Only`), the page supports pull-to-refresh, places a `Show system apps` `Checkbox` inside the top-right overflow menu, provides a native `SearchBar` matching app label, package name, UID, or profile label, and lists apps in three-line `Checkbox` rows (label with compact non-wrapping Dual App / Work / System pills, monospace package name on Line 2, monospace `UID <uid>` on Line 3) keyed by `storageKey`.
 - **Subnet Routes (`ui/screen/subnets/`):** `Accept routes` and an editable advertised CIDR list. A loaded list with no routes points to `Advertise routes`. Before preferences are available, the card shows loading or daemon availability guidance.

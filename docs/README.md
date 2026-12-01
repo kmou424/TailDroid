@@ -22,6 +22,10 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 - **Language:** Durable docs (`AGENTS.md`, `CONTEXT.md`, `docs/**/*.md`, `.pi/rules/**/*.md`) are maintained in English per [`.pi/rules/durable-doc-language.md`](../.pi/rules/durable-doc-language.md)
 - **Workspace scratch:** `.scratch/` is the ignored workspace for disposable probes and drafts; it is outside the documentation contract
 
+## Guides
+
+- [Coexisting with Root TPROXY proxy cores (`mihomo` / `boxproxy`)](guides/tproxy-coexistence.md)
+
 ## Design documents
 
 - [UI design system](design/ui-design-system.md)
@@ -40,3 +44,4 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 
 - [2026-11-30-android-runtime-and-ux-adaptation](proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/proposal.md)
 - [2026-12-01-split-tunnel-and-typography-polish](proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/proposal.md)
+- [2026-12-01-decoupled-tailnet-and-magicdns-modes](proposals/implemented/2026-12-01-decoupled-tailnet-and-magicdns-modes/proposal.md)

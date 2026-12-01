@@ -119,11 +119,33 @@ Workers implementing UI changes MUST follow this exact component contract (`Tool
 ## Checklist
 
 - [x] **Design Gate (`55-ui-ux-design.md`):** Sign off on revised standalone interactive HTML prototype (`ui-prototype.html`) covering `Settings` (5-group IA), `Accounts` (with `Custom control server`), `Core Settings`, `Access & Security`, and `Daemon & Status`.
-- [ ] **Wave 1 (Parallel, disjoint worktrees):**
-  - [ ] Slice A (`tailscaled/`): Honor `TAILDROID_DNS_MODE=userspace` in `04-android-dns-and-netstack.patch` (`androidManager.SetDNS`) + Go unit test.
-  - [ ] Slice B (`ctl/`): Add `DNS_MODE=kernel|userspace` config key, `TAILDROID_DNS_MODE` / conditional `TAILDROID_DNS_LISTEN` wiring in `daemon.rs`, and Rust unit tests.
-  - [ ] Slice C (`app/`): Implement 5-group `Settings` IA, `CoreSettingsScreen` (Miuix + Material 3), move `Custom control server` to `AccountsScreen`, focus `NetworkAccessScreen` into `Access & Security`, slim `RuntimeScreen` into `Daemon & Status`, update EN/ZH strings and JVM tests.
-- [ ] **Wave 2 (Aggregate Review, Release Build, Live E2E & Docs):**
-  - [ ] Two-pass aggregate code review (`50-delegation.md`).
-  - [ ] `just verify release` + live on-device E2E verification on `emulator-5580` (`TUN_MODE=kernel` + `DNS_MODE=userspace` + `DNS_LISTEN=127.0.0.1:1054` zero `ts-android-dns` + live UDP/TCP MagicDNS + UI navigation & greyed-out states).
-  - [ ] Add `docs/guides/` TPROXY coexistence guide, sync `docs/design/ui-screens.md` & `docs/README.md`, move proposal to `docs/proposals/implemented/` with `## Result`.
+- [x] **Wave 1 (Parallel, disjoint worktrees):**
+  - [x] Slice A (`tailscaled/`): Honor `TAILDROID_DNS_MODE=userspace` in `04-android-dns-and-netstack.patch` (`androidManager.SetDNS`) + Go unit test.
+  - [x] Slice B (`ctl/`): Add `DNS_MODE=kernel|userspace` config key, `TAILDROID_DNS_MODE` / conditional `TAILDROID_DNS_LISTEN` wiring in `daemon.rs`, and Rust unit tests.
+  - [x] Slice C (`app/`): Implement 5-group `Settings` IA, `CoreSettingsScreen` (Miuix + Material 3), move `Custom control server` to `AccountsScreen`, focus `NetworkAccessScreen` into `Access & Security`, slim `RuntimeScreen` into `Daemon & Status`, update EN/ZH strings and JVM tests.
+- [x] **Wave 2 (Aggregate Review, Release Build, Live E2E & Docs):**
+  - [x] Two-pass aggregate code review (`50-delegation.md`).
+  - [x] `just verify release` + live on-device E2E verification on `emulator-5580` (`TUN_MODE=kernel` + `DNS_MODE=userspace` + `DNS_LISTEN=127.0.0.1:1054` zero `ts-android-dns` + live UDP/TCP MagicDNS + UI navigation & greyed-out states).
+  - [x] Add `docs/guides/` TPROXY coexistence guide, sync `docs/design/ui-screens.md` & `docs/README.md`, move proposal to `docs/proposals/implemented/` with `## Result`.
+
+## Result
+
+Implemented on local `main` (`b9f04da..fb83527`) alongside login timeout recovery, scoped Overview/Accounts loading spinners, adaptive foreground auto-refresh, and the `supervise` boot `logcat` stderr silence fix:
+
+- **Commits:**
+  - `d6d6f04` / `f3c059e` / `8965f53` / `fb83527`: `ctl/` `DNS_MODE` config key, `TAILDROID_DNS_MODE` + conditional `TAILDROID_DNS_LISTEN` gating, legacy default test, `supervise` `logcat` stderr fix, and parallel `control_lock` test stabilization.
+  - `bf4633a`: `tailscaled/patches/04-android-dns-and-netstack.patch` skipping Android OS `ts-android-dns` NAT hijack when `TAILDROID_DNS_MODE=userspace` (while retaining stale-chain cleanup), 7 Android Go unit tests (`TestShouldSkipAndroidOSDNS`), and upstream Android test build-tag alignment.
+  - `830fc5f` / `1aa48c2` / `eeb9a03`: Companion app 5-group `Settings` IA, `CoreSettingsScreen` (Miuix + Material 3, minimalist copy, disabled/greyed-out states, draft-save + restart-retry banner), `Custom control server` moved to `AccountsScreen`, `Access & Security` & `Daemon & Status` focus split, login timeout recovery + preserved non-default prefs on `--force-reauth`, scoped Hero/Accounts spinners, and adaptive foreground polling.
+  - `aa5f448`: `scripts/test_build_scripts.py` updated for `DNS_MODE` default.
+- **Verification:**
+  - `just verify release`: passed (`35/35` Rust tests, `75/76` Python tests with 1 Linux-inotify skip on macOS, Android ARM64 `tailscaled` & `taildroid-ctl` cross-builds, `ktlintCheck`, `126/126` JVM tests including `ToolkitIsolationTest` and `TaildroidContrastTest`, R8 release build producing signed `dist/TailDroid-0.1.0.apk`, `15,357,731` bytes).
+  - On-device Android 17 ARM64 verification on `emulator-5580` (`versionCode=63`):
+    - `TestShouldSkipAndroidOSDNS` (`7/7` pass natively on device).
+    - `service.log` boot check: `0` occurrences of `logcat: Unexpected EOF!`.
+    - Live `TUN_MODE=kernel` + `DNS_MODE=userspace` + `DNS_LISTEN=127.0.0.1:1054`: `tailscale0` + `pref 12500 lookup 52 suppress_prefixlength 0` active, `0` `ts-android-dns` rules, UDP & TCP queries to `127.0.0.1:1054` resolved `xiaomi-m610bb.tailcdca3.ts.net -> [100.120.140.98]`.
+    - Live transition `userspace` -> `kernel` -> `userspace`: `kernel` installed `ts-android-dns` (`1` rule) with `0` sockets on `1054`; switching back to `userspace` deleted stale `ts-android-dns` chain (`0` rules) and restored live UDP & TCP resolution on `127.0.0.1:1054`.
+    - Live Companion app UI walk-through across `Settings`, `Core Settings`, `Accounts`, `Access & Security`, and `Daemon & Status` confirmed 5 groups, two-line `Core Settings` summary (`Tailnet: TUN\nMagicDNS: Userspace` -> `Off`), zero middle dots (`·`), and zero `AndroidRuntime` crashes.
+- **Follow-up items (tracked outside this proposal):**
+  - Interactive live streaming Ping modal with latency chart and gently cached peer-list latency.
+  - Cancellable pending OAuth login (`×` action on Overview card and Accounts pending-login row with confirmation dialog).
+
