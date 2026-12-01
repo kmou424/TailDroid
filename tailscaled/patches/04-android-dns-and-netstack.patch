@@ -4,7 +4,7 @@ diff --git a/cmd/tailscaled/resolver_android.go b/cmd/tailscaled/resolver_androi
 new file mode 100644
 --- /dev/null
 +++ b/cmd/tailscaled/resolver_android.go
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,68 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +//go:build android
@@ -14,6 +14,7 @@ new file mode 100644
 +import (
 +	"context"
 +	"net"
++	"net/netip"
 +	"os"
 +	"syscall"
 +	"time"
@@ -43,16 +44,24 @@ new file mode 100644
 +		},
 +	}
 +	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
-+		if ns := dns.AndroidNameservers(); len(ns) > 0 {
-+			target := address
++		switch network {
++		case "udp", "udp4", "udp6", "tcp", "tcp4", "tcp6":
 +			if address == "127.0.0.1:53" || address == "[::1]:53" {
-+				picked := ns[0]
-+				if address == "[::1]:53" && len(ns) > 1 {
-+					picked = ns[1]
++				ns := dns.AndroidNameservers()
++				servers := make([]netip.AddrPort, 0, len(ns))
++				for _, addr := range ns {
++					servers = append(servers, netip.AddrPortFrom(addr, 53))
 +				}
-+				target = net.JoinHostPort(picked.String(), "53")
++				if len(servers) != 0 {
++					if network[:3] == "tcp" {
++						return dialAndroidDNSTCP(ctx, bypassDialer.DialContext, servers)
++					}
++					return newAndroidDNSConn(ctx, bypassDialer.DialContext, servers,
++						dns.MarkAndroidNameserverUnhealthy, dns.MarkAndroidNameserverHealthy), nil
++				}
++			} else if len(dns.AndroidNameservers()) > 0 {
++				return bypassDialer.DialContext(ctx, network, address)
 +			}
-+			return bypassDialer.DialContext(ctx, network, target)
 +		}
 +		if fallbackDial != nil {
 +			return fallbackDial(ctx, network, address)
@@ -63,6 +72,542 @@ new file mode 100644
 +	net.DefaultResolver.PreferGo = true
 +	net.DefaultResolver.Dial = dial
 +	dnscache.Get().Forward = net.DefaultResolver
++}
+diff --git a/cmd/tailscaled/android_resolver.go b/cmd/tailscaled/android_resolver.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/tailscaled/android_resolver.go
+@@ -0,0 +1,303 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package main
++
++import (
++	"context"
++	"encoding/binary"
++	"errors"
++	"io"
++	"net"
++	"net/netip"
++	"strings"
++	"sync"
++	"time"
++
++	"golang.org/x/net/dns/dnsmessage"
++)
++
++const (
++	androidDNSStagger    = 350 * time.Millisecond
++	androidDNSTCPTimeout = time.Second
++)
++
++type androidDNSDial func(context.Context, string, string) (net.Conn, error)
++
++// androidDNSConn is a single-exchange PacketConn for net.Resolver. Go uses the
++// PacketConn interface to choose datagram rather than length-prefixed framing.
++type androidDNSConn struct {
++	ctx       context.Context
++	cancel    context.CancelFunc
++	dial      androidDNSDial
++	servers   []netip.AddrPort
++	unhealthy func(netip.Addr)
++	healthy   func(netip.Addr)
++
++	mu            sync.Mutex
++	readDeadline  time.Time
++	writeDeadline time.Time
++	reply         []byte
++}
++
++var (
++	_ net.Conn       = (*androidDNSConn)(nil)
++	_ net.PacketConn = (*androidDNSConn)(nil)
++)
++
++func newAndroidDNSConn(ctx context.Context, dial androidDNSDial, servers []netip.AddrPort, unhealthy, healthy func(netip.Addr)) *androidDNSConn {
++	ctx, cancel := context.WithCancel(ctx)
++	return &androidDNSConn{ctx: ctx, cancel: cancel, dial: dial, servers: servers, unhealthy: unhealthy, healthy: healthy}
++}
++
++func (c *androidDNSConn) Write(query []byte) (int, error) {
++	var parser dnsmessage.Parser
++	req, err := parser.Start(query)
++	if err != nil {
++		return 0, err
++	}
++	question, err := parser.Question()
++	if err != nil {
++		return 0, err
++	}
++	query = append([]byte(nil), query...) // Canceled attempts can outlive Write.
++	accept := func(reply []byte) bool {
++		var parser dnsmessage.Parser
++		h, err := parser.Start(reply)
++		if err != nil || !h.Response || h.ID != req.ID {
++			return false
++		}
++		q, err := parser.Question()
++		return err == nil && q.Type == question.Type && q.Class == question.Class &&
++			strings.EqualFold(q.Name.String(), question.Name.String())
++	}
++
++	c.mu.Lock()
++	deadline := c.readDeadline
++	if deadline.IsZero() || (!c.writeDeadline.IsZero() && c.writeDeadline.Before(deadline)) {
++		deadline = c.writeDeadline
++	}
++	c.mu.Unlock()
++	ctx := c.ctx
++	if !deadline.IsZero() {
++		var cancel context.CancelFunc
++		ctx, cancel = context.WithDeadline(ctx, deadline)
++		defer cancel()
++	}
++
++	reply, winner, err := raceAndroidDNS(ctx, c.dial, c.servers, "udp", query, accept)
++	if err != nil {
++		return 0, err
++	}
++	// Earlier servers either failed or missed the staggered response window.
++	for _, server := range c.servers[:winner] {
++		c.unhealthy(server.Addr())
++	}
++	c.healthy(c.servers[winner].Addr())
++
++	if fake, err := allAndroidDNSAnswersFake(reply); err == nil && fake {
++		// Reserve part of the lookup deadline so a stalled TCP retry can still
++		// return the UDP reply.
++		budget := androidDNSTCPTimeout + time.Duration(len(c.servers)-1)*androidDNSStagger
++		if deadline, ok := ctx.Deadline(); ok {
++			budget = min(budget, time.Until(deadline)/2)
++		}
++		tcpCtx, cancel := context.WithTimeout(ctx, budget)
++		defer cancel()
++		realReply, _, err := raceAndroidDNS(tcpCtx, c.dial, c.servers, "tcp", query, func(reply []byte) bool {
++			if !accept(reply) {
++				return false
++			}
++			fake, err := allAndroidDNSAnswersFake(reply)
++			return err == nil && !fake
++		})
++		if err == nil {
++			reply = realReply
++		}
++	}
++	c.mu.Lock()
++	c.reply = reply
++	c.mu.Unlock()
++	return len(query), nil
++}
++
++func (c *androidDNSConn) Read(b []byte) (int, error) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if c.reply == nil {
++		return 0, io.EOF
++	}
++	n := copy(b, c.reply)
++	c.reply = nil
++	return n, nil
++}
++
++func (c *androidDNSConn) ReadFrom(b []byte) (int, net.Addr, error) {
++	n, err := c.Read(b)
++	return n, c.RemoteAddr(), err
++}
++
++func (c *androidDNSConn) WriteTo(b []byte, _ net.Addr) (int, error) { return c.Write(b) }
++func (c *androidDNSConn) LocalAddr() net.Addr                      { return &net.UDPAddr{} }
++func (c *androidDNSConn) RemoteAddr() net.Addr                    { return net.UDPAddrFromAddrPort(c.servers[0]) }
++func (c *androidDNSConn) Close() error                           { c.cancel(); return nil }
++
++func (c *androidDNSConn) SetDeadline(t time.Time) error {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.readDeadline, c.writeDeadline = t, t
++	return nil
++}
++
++func (c *androidDNSConn) SetReadDeadline(t time.Time) error {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.readDeadline = t
++	return nil
++}
++
++func (c *androidDNSConn) SetWriteDeadline(t time.Time) error {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.writeDeadline = t
++	return nil
++}
++
++func raceAndroidDNS(ctx context.Context, dial androidDNSDial, servers []netip.AddrPort, network string, query []byte, accept func([]byte) bool) ([]byte, int, error) {
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	type result struct {
++		reply []byte
++		index int
++		err   error
++	}
++	results := make(chan result, len(servers))
++	for i, server := range servers {
++		go func() {
++			if i != 0 {
++				timer := time.NewTimer(time.Duration(i) * androidDNSStagger)
++				defer timer.Stop()
++				select {
++				case <-ctx.Done():
++					return
++				case <-timer.C:
++				}
++			}
++			reply, err := exchangeAndroidDNS(ctx, dial, network, server, query, accept)
++			results <- result{reply, i, err}
++		}()
++	}
++	var errs []error
++	for range servers {
++		select {
++		case <-ctx.Done():
++			return nil, -1, ctx.Err()
++		case r := <-results:
++			if r.err == nil {
++				return r.reply, r.index, nil
++			}
++			errs = append(errs, r.err)
++		}
++	}
++	return nil, -1, errors.Join(errs...)
++}
++
++func exchangeAndroidDNS(ctx context.Context, dial androidDNSDial, network string, server netip.AddrPort, query []byte, accept func([]byte) bool) ([]byte, error) {
++	if network == "tcp" {
++		var cancel context.CancelFunc
++		ctx, cancel = context.WithTimeout(ctx, androidDNSTCPTimeout)
++		defer cancel()
++	}
++	conn, err := dial(ctx, network, server.String())
++	if err != nil {
++		return nil, err
++	}
++	defer conn.Close()
++	stop := context.AfterFunc(ctx, func() { conn.Close() })
++	defer stop()
++	if deadline, ok := ctx.Deadline(); ok {
++		if err := conn.SetDeadline(deadline); err != nil {
++			return nil, err
++		}
++	}
++	if network == "tcp" {
++		frame := binary.BigEndian.AppendUint16(nil, uint16(len(query)))
++		if _, err := conn.Write(append(frame, query...)); err != nil {
++			return nil, err
++		}
++		var size [2]byte
++		if _, err := io.ReadFull(conn, size[:]); err != nil {
++			return nil, err
++		}
++		reply := make([]byte, binary.BigEndian.Uint16(size[:]))
++		if _, err := io.ReadFull(conn, reply); err != nil {
++			return nil, err
++		}
++		if !accept(reply) {
++			return nil, errors.New("unusable Android DNS TCP response")
++		}
++		return reply, nil
++	}
++	if _, err := conn.Write(query); err != nil {
++		return nil, err
++	}
++	reply := make([]byte, 4096)
++	for {
++		n, err := conn.Read(reply)
++		if err != nil {
++			return nil, err
++		}
++		if accept(reply[:n]) {
++			return reply[:n], nil
++		}
++	}
++}
++
++func dialAndroidDNSTCP(ctx context.Context, dial androidDNSDial, servers []netip.AddrPort) (net.Conn, error) {
++	var errs []error
++	for i, server := range servers {
++		attempt := ctx
++		cancel := func() {}
++		if i < len(servers)-1 {
++			attempt, cancel = context.WithTimeout(ctx, androidDNSStagger)
++		}
++		conn, err := dial(attempt, "tcp", server.String())
++		cancel()
++		if err == nil {
++			return conn, nil
++		}
++		if ctx.Err() != nil {
++			return nil, ctx.Err()
++		}
++		errs = append(errs, err)
++	}
++	return nil, errors.Join(errs...)
++}
++
++var (
++	androidFakeIP4 = netip.MustParsePrefix("198.18.0.0/15")
++	androidFakeIP6 = netip.MustParsePrefix("2001:db8::/32")
++)
++
++func allAndroidDNSAnswersFake(reply []byte) (bool, error) {
++	var msg dnsmessage.Message
++	if err := msg.Unpack(reply); err != nil {
++		return false, err
++	}
++	hasIP := false
++	for _, answer := range msg.Answers {
++		switch a := answer.Body.(type) {
++		case *dnsmessage.AResource:
++			if !androidFakeIP4.Contains(netip.AddrFrom4(a.A)) {
++				return false, nil
++			}
++		case *dnsmessage.AAAAResource:
++			if !androidFakeIP6.Contains(netip.AddrFrom16(a.AAAA)) {
++				return false, nil
++			}
++		default:
++			continue
++		}
++		hasIP = true
++	}
++	return hasIP, nil
++}
+diff --git a/cmd/tailscaled/android_resolver_test.go b/cmd/tailscaled/android_resolver_test.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/tailscaled/android_resolver_test.go
+@@ -0,0 +1,223 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package main
++
++import (
++	"bytes"
++	"context"
++	"encoding/binary"
++	"io"
++	"net"
++	"net/netip"
++	"slices"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"golang.org/x/net/dns/dnsmessage"
++)
++
++func TestAndroidDNSStagger(t *testing.T) {
++	stalled := make(chan struct{}, 1)
++	first := startAndroidDNSUDP(t, func(query []byte) []byte {
++		stalled <- struct{}{}
++		return nil
++	})
++	ip := netip.MustParseAddr("192.0.2.17")
++	second := startAndroidDNSUDP(t, func(query []byte) []byte { return androidDNSTestReply(t, query, ip) })
++	dialer := &net.Dialer{}
++	var health []string
++	var mu sync.Mutex
++	record := func(status string) func(netip.Addr) {
++		return func(addr netip.Addr) {
++			mu.Lock()
++			defer mu.Unlock()
++			health = append(health, status+":"+addr.String())
++		}
++	}
++	resolver := &net.Resolver{
++		PreferGo: true,
++		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
++			return newAndroidDNSConn(ctx, dialer.DialContext, []netip.AddrPort{first, second}, record("unhealthy"), record("healthy")), nil
++		},
++	}
++	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
++	defer cancel()
++	start := time.Now()
++	ips, err := resolver.LookupNetIP(ctx, "ip4", "taildroid.test.")
++	if err != nil || !slices.Equal(ips, []netip.Addr{ip}) {
++		t.Fatalf("lookup = %v, %v; want %v", ips, err, ip)
++	}
++	if elapsed := time.Since(start); elapsed < androidDNSStagger || elapsed > 1500*time.Millisecond {
++		t.Errorf("lookup took %v; want a single %v stagger", elapsed, androidDNSStagger)
++	}
++	select {
++	case <-stalled:
++	default:
++		t.Error("no query reached the first nameserver")
++	}
++	mu.Lock()
++	defer mu.Unlock()
++	if want := []string{"unhealthy:" + first.Addr().String(), "healthy:" + second.Addr().String()}; !slices.Equal(health, want) {
++		t.Errorf("health updates = %v; want %v", health, want)
++	}
++}
++
++func TestAndroidDNSFakeIPFallback(t *testing.T) {
++	fake4 := netip.MustParseAddr("198.18.3.73")
++	fake6 := netip.MustParseAddr("2001:db8::132")
++	real4 := netip.MustParseAddr("192.0.2.17")
++	real6 := netip.MustParseAddr("2001:4860::1")
++	for _, tt := range []struct {
++		name, family string
++		udp, tcp     []netip.Addr
++		want         []netip.Addr
++		wantTCP      int32
++	}{
++		{"fake IPv4", "ip4", []netip.Addr{fake4}, []netip.Addr{real4}, []netip.Addr{real4}, 1},
++		{"fake IPv6", "ip6", []netip.Addr{fake6}, []netip.Addr{real6}, []netip.Addr{real6}, 1},
++		{"still fake over TCP", "ip4", []netip.Addr{fake4}, []netip.Addr{netip.MustParseAddr("198.19.0.1")}, []netip.Addr{fake4}, 1},
++		{"real UDP", "ip4", []netip.Addr{real4}, nil, []netip.Addr{real4}, 0},
++		{"mixed UDP", "ip4", []netip.Addr{fake4, real4}, nil, []netip.Addr{fake4, real4}, 0},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			udpQuery := make(chan []byte, 1)
++			udp := startAndroidDNSUDP(t, func(query []byte) []byte {
++				select {
++				case udpQuery <- bytes.Clone(query):
++				default:
++				}
++				return androidDNSTestReply(t, query, tt.udp...)
++			})
++			tcp := startAndroidDNSTCP(t, func(query []byte) []byte {
++				select {
++				case sent := <-udpQuery:
++					if !bytes.Equal(query, sent) {
++						t.Error("TCP fallback did not repeat the identical UDP query")
++					}
++				default:
++					t.Error("TCP query preceded UDP query")
++				}
++				return androidDNSTestReply(t, query, tt.tcp...)
++			})
++			dialer := &net.Dialer{}
++			var tcpDials atomic.Int32
++			dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
++				if network == "tcp" {
++					tcpDials.Add(1)
++					addr = tcp.String()
++				}
++				return dialer.DialContext(ctx, network, addr)
++			}
++			ignoreHealth := func(netip.Addr) {}
++			resolver := &net.Resolver{
++				PreferGo: true,
++				Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
++					return newAndroidDNSConn(ctx, dial, []netip.AddrPort{udp}, ignoreHealth, ignoreHealth), nil
++				},
++			}
++			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
++			defer cancel()
++			got, err := resolver.LookupNetIP(ctx, tt.family, "taildroid.test.")
++			if err != nil || !slices.Equal(got, tt.want) {
++				t.Errorf("lookup = %v, %v; want %v", got, err, tt.want)
++			}
++			if n := tcpDials.Load(); n != tt.wantTCP {
++				t.Errorf("TCP dials = %d; want %d", n, tt.wantTCP)
++			}
++		})
++	}
++}
++
++func startAndroidDNSUDP(t *testing.T, respond func([]byte) []byte) netip.AddrPort {
++	t.Helper()
++	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	done := make(chan struct{})
++	t.Cleanup(func() {
++		conn.Close()
++		<-done
++	})
++	go func() {
++		defer close(done)
++		buf := make([]byte, 4096)
++		n, addr, err := conn.ReadFromUDPAddrPort(buf)
++		if err != nil {
++			return
++		}
++		if reply := respond(buf[:n]); reply != nil {
++			conn.WriteToUDPAddrPort(reply, addr)
++		}
++	}()
++	return conn.LocalAddr().(*net.UDPAddr).AddrPort()
++}
++
++func startAndroidDNSTCP(t *testing.T, respond func([]byte) []byte) netip.AddrPort {
++	t.Helper()
++	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	done := make(chan struct{})
++	t.Cleanup(func() {
++		listener.Close()
++		<-done
++	})
++	go func() {
++		defer close(done)
++		conn, err := listener.AcceptTCP()
++		if err != nil {
++			return
++		}
++		defer conn.Close()
++		conn.SetDeadline(time.Now().Add(3 * time.Second))
++		var size [2]byte
++		if _, err := io.ReadFull(conn, size[:]); err != nil {
++			t.Error(err)
++			return
++		}
++		query := make([]byte, binary.BigEndian.Uint16(size[:]))
++		if _, err := io.ReadFull(conn, query); err != nil {
++			t.Error(err)
++			return
++		}
++		reply := respond(query)
++		frame := binary.BigEndian.AppendUint16(nil, uint16(len(reply)))
++		if _, err := conn.Write(append(frame, reply...)); err != nil {
++			t.Error(err)
++		}
++	}()
++	return listener.Addr().(*net.TCPAddr).AddrPort()
++}
++
++func androidDNSTestReply(t *testing.T, query []byte, ips ...netip.Addr) []byte {
++	t.Helper()
++	var request dnsmessage.Message
++	if err := request.Unpack(query); err != nil || len(request.Questions) != 1 {
++		t.Errorf("unpacking DNS query: %v (%d questions)", err, len(request.Questions))
++		return nil
++	}
++	q := request.Questions[0]
++	reply := dnsmessage.Message{
++		Header:    dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true},
++		Questions: []dnsmessage.Question{q},
++	}
++	for _, ip := range ips {
++		answer := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60}}
++		if ip.Is4() {
++			answer.Body = &dnsmessage.AResource{A: ip.As4()}
++		} else {
++			answer.Body = &dnsmessage.AAAAResource{AAAA: ip.As16()}
++		}
++		reply.Answers = append(reply.Answers, answer)
++	}
++	wire, err := reply.Pack()
++	if err != nil {
++		t.Error(err)
++		return nil
++	}
++	return wire
 +}
 diff --git a/cmd/tailscaled/resolver_notandroid.go b/cmd/tailscaled/resolver_notandroid.go
 new file mode 100644
@@ -79,11 +624,7 @@ new file mode 100644
 diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
 --- a/cmd/tailscaled/tailscaled.go
 +++ b/cmd/tailscaled/tailscaled.go
-@@ -208,7 +208,8 @@
- 		if err := os.Setenv("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts"); err != nil {
- 			log.Fatal(err)
- 		}
- 	}
+@@ -213,3 +213,4 @@
 +	configureAndroidResolver()
  	if shouldRunCLI() {
  		beCLI()
@@ -128,7 +669,7 @@ diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 new file mode 100644
 --- /dev/null
 +++ b/net/dns/manager_android.go
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,287 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +package dns
@@ -152,7 +693,6 @@ new file mode 100644
 +	"tailscale.com/net/dns/resolvconffile"
 +	"tailscale.com/net/dnscache"
 +	"tailscale.com/net/netmon"
-+	"tailscale.com/net/tsaddr"
 +	"tailscale.com/tsconst"
 +	"tailscale.com/types/logger"
 +	"tailscale.com/util/eventbus"
@@ -169,6 +709,7 @@ new file mode 100644
 +	addrs      []netip.Addr
 +	expires    time.Time
 +	generation uint64
++	unhealthy  map[netip.Addr]time.Time
 +}
 +
 +// InvalidateAndroidNameserverCache discards the current upstream nameservers.
@@ -177,7 +718,25 @@ new file mode 100644
 +	defer androidNameserverCache.mu.Unlock()
 +	androidNameserverCache.expires = time.Time{}
 +	androidNameserverCache.addrs = nil
++	androidNameserverCache.unhealthy = nil
 +	androidNameserverCache.generation++
++}
++
++// MarkAndroidNameserverUnhealthy moves addr behind responsive servers for 60 seconds.
++func MarkAndroidNameserverUnhealthy(addr netip.Addr) {
++	androidNameserverCache.mu.Lock()
++	defer androidNameserverCache.mu.Unlock()
++	if androidNameserverCache.unhealthy == nil {
++		androidNameserverCache.unhealthy = make(map[netip.Addr]time.Time)
++	}
++	androidNameserverCache.unhealthy[addr] = time.Now().Add(60 * time.Second)
++}
++
++// MarkAndroidNameserverHealthy ends addr's runtime cooldown.
++func MarkAndroidNameserverHealthy(addr netip.Addr) {
++	androidNameserverCache.mu.Lock()
++	defer androidNameserverCache.mu.Unlock()
++	delete(androidNameserverCache.unhealthy, addr)
 +}
 +
 +// FlushAndroidDNSOnNetworkChange invalidates DNS state after a major link
@@ -196,10 +755,9 @@ new file mode 100644
 +// AndroidNameservers returns Android's current upstream nameservers with a short
 +// cache TTL so Go's pure-Go resolver and dnscache avoid shelling out per lookup.
 +func AndroidNameservers() []netip.Addr {
-+	now := time.Now()
 +	androidNameserverCache.mu.Lock()
-+	if now.Before(androidNameserverCache.expires) && len(androidNameserverCache.addrs) > 0 {
-+		cached := slices.Clone(androidNameserverCache.addrs)
++	if time.Now().Before(androidNameserverCache.expires) && len(androidNameserverCache.addrs) > 0 {
++		cached := orderAndroidNameserversByCooldown(androidNameserverCache.addrs, androidNameserverCache.unhealthy, time.Now())
 +		androidNameserverCache.mu.Unlock()
 +		return cached
 +	}
@@ -207,7 +765,12 @@ new file mode 100644
 +	androidNameserverCache.mu.Unlock()
 +
 +	cfg, _ := readAndCacheAndroidBaseConfig(generation)
-+	return cfg.Nameservers
++	androidNameserverCache.mu.Lock()
++	defer androidNameserverCache.mu.Unlock()
++	if generation != androidNameserverCache.generation {
++		return nil
++	}
++	return orderAndroidNameserversByCooldown(cfg.Nameservers, androidNameserverCache.unhealthy, time.Now())
 +}
 +
 +type androidManager struct {
@@ -245,13 +808,19 @@ new file mode 100644
 +
 +func readAndroidBaseConfig() (OSConfig, error) {
 +	if config, err := resolvconffile.ParseFile(resolvConf); err == nil && len(config.Nameservers) > 0 {
-+		return OSConfig{Nameservers: config.Nameservers, SearchDomains: config.SearchDomains}, nil
++		return OSConfig{Nameservers: orderAndroidNameservers(config.Nameservers, nil), SearchDomains: config.SearchDomains}, nil
 +	}
 +	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 +	defer cancel()
 +	if output, err := exec.CommandContext(ctx, "/system/bin/dumpsys", "connectivity").Output(); err == nil {
-+		if ns := androidDefaultNameservers(string(output)); len(ns) > 0 {
-+			return OSConfig{Nameservers: ns}, nil
++		if netID, ns := androidDefaultNameservers(string(output)); len(ns) > 0 {
++			resolverCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++			defer cancel()
++			var broken map[netip.Addr]bool
++			if output, err := exec.CommandContext(resolverCtx, "/system/bin/dumpsys", "dnsresolver").Output(); err == nil {
++				broken = androidBrokenNameservers(string(output), netID)
++			}
++			return OSConfig{Nameservers: orderAndroidNameservers(ns, broken)}, nil
 +		}
 +	}
 +	var ns []netip.Addr
@@ -264,48 +833,7 @@ new file mode 100644
 +	if len(ns) == 0 {
 +		return OSConfig{}, ErrGetBaseConfigNoResolvers
 +	}
-+	return OSConfig{Nameservers: ns}, nil
-+}
-+
-+func androidDefaultNameservers(dump string) []netip.Addr {
-+	lines := strings.Split(dump, "\n")
-+	var network string
-+	for _, line := range lines {
-+		if id, ok := strings.CutPrefix(strings.TrimSpace(line), "Active default network: "); ok {
-+			network = strings.TrimSpace(id)
-+			break
-+		}
-+	}
-+	if network == "" {
-+		return nil
-+	}
-+	// NetworkAgentInfo includes the ID and LinkProperties on one line.
-+	needle := "network{" + network + "}"
-+	for _, line := range lines {
-+		if !strings.Contains(line, needle) {
-+			continue
-+		}
-+		_, addrs, ok := strings.Cut(line, "DnsAddresses: [")
-+		if !ok {
-+			continue
-+		}
-+		addrs, _, _ = strings.Cut(addrs, "]")
-+		var ns []netip.Addr
-+		for _, addr := range strings.FieldsFunc(addrs, func(r rune) bool { return r == ' ' || r == ',' }) {
-+			ns = appendAndroidNameserver(ns, strings.TrimPrefix(addr, "/"))
-+		}
-+		return ns
-+	}
-+	return nil
-+}
-+
-+func appendAndroidNameserver(addrs []netip.Addr, text string) []netip.Addr {
-+	addr, err := netip.ParseAddr(text)
-+	if err == nil && !addr.IsUnspecified() && addr != tsaddr.TailscaleServiceIP() &&
-+		addr != tsaddr.TailscaleServiceIPv6() && !slices.Contains(addrs, addr) {
-+		return append(addrs, addr)
-+	}
-+	return addrs
++	return OSConfig{Nameservers: orderAndroidNameservers(ns, nil)}, nil
 +}
 +
 +func shouldSkipAndroidOSDNS(tun, dnsMode string) bool {
@@ -428,6 +956,222 @@ new file mode 100644
 +		return err
 +	}
 +	return ipt.Insert(table, "PREROUTING", 1, hook...)
++}
+diff --git a/net/dns/android_nameservers.go b/net/dns/android_nameservers.go
+new file mode 100644
+--- /dev/null
++++ b/net/dns/android_nameservers.go
+@@ -0,0 +1,137 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dns
++
++import (
++	"net/netip"
++	"slices"
++	"strings"
++	"time"
++	"unicode"
++
++	"tailscale.com/net/tsaddr"
++)
++
++func androidDefaultNameservers(dump string) (string, []netip.Addr) {
++	var netID string
++	for line := range strings.SplitSeq(dump, "\n") {
++		if id, ok := strings.CutPrefix(strings.TrimSpace(line), "Active default network: "); ok {
++			netID = strings.TrimSpace(id)
++			break
++		}
++	}
++	if netID == "" {
++		return "", nil
++	}
++	// NetworkAgentInfo includes the ID and LinkProperties on one line.
++	needle := "network{" + netID + "}"
++	for line := range strings.SplitSeq(dump, "\n") {
++		if !strings.Contains(line, needle) {
++			continue
++		}
++		_, fields, ok := strings.Cut(line, "DnsAddresses: [")
++		if !ok {
++			continue
++		}
++		addrs, _, ok := strings.Cut(fields, "]")
++		if !ok {
++			continue
++		}
++		var ns []netip.Addr
++		for _, addr := range strings.FieldsFunc(addrs, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) {
++			ns = appendAndroidNameserver(ns, strings.TrimPrefix(addr, "/"))
++		}
++		return netID, ns
++	}
++	return netID, nil
++}
++
++func appendAndroidNameserver(addrs []netip.Addr, text string) []netip.Addr {
++	addr, err := netip.ParseAddr(text)
++	if err == nil && !addr.IsUnspecified() && addr != tsaddr.TailscaleServiceIP() &&
++		addr != tsaddr.TailscaleServiceIPv6() && !slices.Contains(addrs, addr) {
++		return append(addrs, addr)
++	}
++	return addrs
++}
++
++func androidBrokenNameservers(dump, netID string) map[netip.Addr]bool {
++	broken := make(map[netip.Addr]bool)
++	var active, inServers bool
++	for line := range strings.SplitSeq(dump, "\n") {
++		line = strings.TrimSpace(line)
++		if id, ok := strings.CutPrefix(line, "NetId:"); ok {
++			active = netID != "" && strings.TrimSpace(id) == netID
++			inServers = false
++			continue
++		}
++		if !active {
++			continue
++		}
++		if strings.HasPrefix(line, "DNS servers:") {
++			inServers = true
++			continue
++		}
++		if !inServers || line == "" {
++			continue
++		}
++		fields := strings.FieldsFunc(line, func(r rune) bool {
++			return unicode.IsSpace(r) || strings.ContainsRune("(),/;", r)
++		})
++		if len(fields) == 0 {
++			continue
++		}
++		addr, err := netip.ParseAddr(fields[0])
++		if err != nil {
++			if ap, err := netip.ParseAddrPort(fields[0]); err == nil {
++				addr = ap.Addr()
++			} else {
++				inServers = false
++				continue
++			}
++		}
++		if slices.Contains(fields[1:], "BROKEN") {
++			broken[addr] = true
++		}
++	}
++	return broken
++}
++
++func orderAndroidNameservers(addrs []netip.Addr, broken map[netip.Addr]bool) []netip.Addr {
++	var ordered []netip.Addr
++	for _, addr := range addrs {
++		if addr.Is4() && !broken[addr] {
++			ordered = append(ordered, addr)
++		}
++	}
++	for _, addr := range addrs {
++		if addr.Is6() && !broken[addr] {
++			ordered = append(ordered, addr)
++		}
++	}
++	for _, addr := range addrs {
++		if broken[addr] {
++			ordered = append(ordered, addr)
++		}
++	}
++	return ordered
++}
++
++func orderAndroidNameserversByCooldown(addrs []netip.Addr, unhealthy map[netip.Addr]time.Time, now time.Time) []netip.Addr {
++	for addr, until := range unhealthy {
++		if !now.Before(until) {
++			delete(unhealthy, addr)
++		}
++	}
++	ordered := slices.Clone(addrs)
++	slices.SortStableFunc(ordered, func(a, b netip.Addr) int {
++		if unhealthy[a].IsZero() == unhealthy[b].IsZero() {
++			return 0
++		}
++		if unhealthy[a].IsZero() {
++			return -1
++		}
++		return 1
++	})
++	return ordered
++}
+diff --git a/net/dns/android_nameservers_test.go b/net/dns/android_nameservers_test.go
+new file mode 100644
+--- /dev/null
++++ b/net/dns/android_nameservers_test.go
+@@ -0,0 +1,69 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package dns
++
++import (
++	"net/netip"
++	"slices"
++	"testing"
++	"time"
++)
++
++func TestAndroidDefaultNameservers(t *testing.T) {
++	const connectivity = `Active default network: 103
++  NetworkAgentInfo{network{102} lp{DnsAddresses: [ /10.0.0.1 ]}}
++  NetworkAgentInfo{network{103} lp{DnsAddresses: [ /2409:8a62:3b56:3230::1, /192.168.8.4, /119.29.29.29, /2001:4860::8888, /192.168.8.5, /192.168.8.4, /100.100.100.100, /:: ]}}`
++	const resolver = `NetId: 102
++  DNS servers:
++    192.168.8.4 (BROKEN)
++NetId: 103
++  DNS servers: # IP (total, successes, errors, timeouts, internal errors, RTT avg, last sample)
++    2409:8a62:3b56:3230::1 (23, 0, 0, 23, 0, -1ms, 860s) BROKEN
++    192.168.8.4 (64, 64, 0, 0, 0, 2ms, 51s)
++    192.168.8.5 (8, 0, 0, 8, 0, -1ms, 120s) BROKEN
++  Interface names: [wlan0]
++  TLS servers:
++    119.29.29.29 (BROKEN)
++NetId: 104
++  DNS servers:
++    2001:4860::8888 (BROKEN)`
++	bad6 := netip.MustParseAddr("2409:8a62:3b56:3230::1")
++	good4 := netip.MustParseAddr("192.168.8.4")
++	good4b := netip.MustParseAddr("119.29.29.29")
++	good6 := netip.MustParseAddr("2001:4860::8888")
++	bad4 := netip.MustParseAddr("192.168.8.5")
++	netID, got := androidDefaultNameservers(connectivity)
++	if want := []netip.Addr{bad6, good4, good4b, good6, bad4}; netID != "103" || !slices.Equal(got, want) {
++		t.Fatalf("default network = %q, %v; want 103, %v", netID, got, want)
++	}
++	broken := androidBrokenNameservers(resolver, netID)
++	if len(broken) != 2 || !broken[bad6] || !broken[bad4] {
++		t.Fatalf("broken nameservers = %v, want %v and %v", broken, bad6, bad4)
++	}
++	if want := []netip.Addr{good4, good4b, good6, bad6, bad4}; !slices.Equal(orderAndroidNameservers(got, broken), want) {
++		t.Errorf("ordered nameservers = %v, want %v", orderAndroidNameservers(got, broken), want)
++	}
++	if netID, ns := androidDefaultNameservers("Active default network: 103\nNetworkAgentInfo{network{102} lp{DnsAddresses: [/10.0.0.1]}}"); netID != "103" || len(ns) != 0 {
++		t.Errorf("default network without nameservers = %q, %v", netID, ns)
++	}
++}
++
++func TestAndroidNameserversCooldown(t *testing.T) {
++	first := netip.MustParseAddr("192.168.8.4")
++	second := netip.MustParseAddr("119.29.29.29")
++	third := netip.MustParseAddr("2001:4860::8888")
++	ordered := []netip.Addr{first, second, third}
++	now := time.Now()
++	until := now.Add(time.Minute)
++	unhealthy := map[netip.Addr]time.Time{first: until, second: until}
++	if got, want := orderAndroidNameserversByCooldown(ordered, unhealthy, now), []netip.Addr{third, first, second}; !slices.Equal(got, want) {
++		t.Errorf("active cooldown order = %v, want %v", got, want)
++	}
++	delete(unhealthy, first)
++	if got, want := orderAndroidNameserversByCooldown(ordered, unhealthy, now), []netip.Addr{first, third, second}; !slices.Equal(got, want) {
++		t.Errorf("recovered server order = %v, want %v", got, want)
++	}
++	if got, want := orderAndroidNameserversByCooldown(ordered, unhealthy, until), []netip.Addr{first, second, third}; !slices.Equal(got, want) || len(unhealthy) != 0 {
++		t.Errorf("expired cooldown order = %v, want %v; remaining cooldowns: %v", got, want, unhealthy)
++	}
 +}
 diff --git a/net/dns/manager_android_test.go b/net/dns/manager_android_test.go
 new file mode 100644
