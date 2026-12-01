@@ -27,7 +27,7 @@ Top-Level Tabs (HorizontalPager)
     ├── → ExitNodeScreen
     ├── → SplitTunnelScreen (Per-app Exit Node split tunneling)
     ├── → SubnetsScreen
-    ├── → RuntimeScreen (Daemon & Status: Daemon control, Session & Standby, Device Capabilities, Environment Readiness)
+    ├── → RuntimeScreen (Daemon & Status: Daemon control, Session, Device Capabilities, Environment Readiness)
     ├── → NetcheckScreen
     ├── → LogsScreen
     └── → AboutScreen → LicenseDetailScreen
@@ -113,11 +113,9 @@ Dedicated minimalist screen for startup behavior, Tailnet transport, local proxy
 Dedicated read-only diagnostics and operational control screen for `tailscaled` and the Root module:
 
 1. **Top Bar, Module Health Banner, and Daemon Status Card:** The `More` menu contains `Restart daemon` and `Re-check environment`. When root access is granted and the installed APK bundles a Root module, `Missing` or `Outdated` adds `Install module` / `Update module` (both in the top banner and `More` menu, protected by a confirmation dialog), while `PendingReboot` hides install/update and offers an in-app `Reboot device` action (in the top banner and `More` menu, protected by a secondary `ConfirmDialog`). The status card shares Overview's semantic gradient and uses a chip medallion, status tag, and stacked metadata lines (`v<version> (PID <pid>)`, socket readiness, installed module version, and staged module version when staged).
-2. **Session & Standby Group:**
-   - Session traffic (`↓` / `↑` formatted bytes in `tnum`)
-   - Standby Mode: `Standard (Always-On)` (read-only extension seam reserved for the follow-up Wake Enhancer proposal)
+2. **Session Group:** Shows `Session traffic` (`↓` / `↑` formatted bytes in `tnum`) in both Miuix and Material 3.
 3. **Device Capabilities Group (backed by `taildroid-ctl status --json` `capabilities`):**
-   - Renders structured hardware and runtime readiness rows with status pills for `Kernel TUN`, `Kernel WireGuard`, `UID Split Tunneling`, `Live Hot-Reload`, `IPv6 Global`, and `SocketKeepalive Offload` (`Wi-Fi` and `Cellular` slot counts when available).
+   - Shows status pills for `Kernel TUN`, `UID Split Tunneling`, `Live Hot-Reload`, and `IPv6 Global`.
 4. **Environment Readiness Section (secondary troubleshooting list backed by `taildroid-ctl doctor --json`):**
    - The bottom group expands to show strictly the 5 actionable installation/runtime prerequisite checks (`root`, `module`, `binary`, `iptables`, `socket`) plus the Companion app `Notifications` check (`6 / 6` when healthy), keeping hardware/kernel probes exclusively in **Device Capabilities** with zero overlap. The notification check contributes to the pass count once a doctor report is available; its warning row opens Android App Notification Settings directly. `Re-check environment` in `More` expands the group and reruns the checks; pull to refresh also reruns the checks when the module is available.
 

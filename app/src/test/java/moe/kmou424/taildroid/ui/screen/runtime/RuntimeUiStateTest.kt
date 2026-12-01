@@ -3,6 +3,7 @@ package moe.kmou424.taildroid.ui.screen.runtime
 import moe.kmou424.taildroid.ModuleHealth
 import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.RuntimeState
+import moe.kmou424.taildroid.core.DeviceCapabilities
 import moe.kmou424.taildroid.core.DoctorCheck
 import moe.kmou424.taildroid.core.DoctorReport
 import moe.kmou424.taildroid.core.ModuleConfig
@@ -29,6 +30,37 @@ class RuntimeUiStateTest {
         assertFalse(state.copy(runtime = state.runtime.copy(busy = true)).canManageDaemon)
         assertEquals(R.string.stopped, RuntimeUiState(RuntimeState(module = running.copy(daemonRunning = false))).daemonLabel)
         assertEquals(R.string.unknown, RuntimeUiState(RuntimeState()).daemonLabel)
+    }
+
+    @Test
+    fun capabilityRowsShowOnlyTheFourProbesAndTheirReadiness() {
+        val module =
+            ModuleStatus(
+                "v1",
+                1,
+                true,
+                42,
+                "running",
+                true,
+                "1.104.7",
+                "off",
+                ModuleConfig(),
+                splitTunnelActive = true,
+                capabilities = DeviceCapabilities(kernelTun = true, uidSplitTunnel = true, liveHotReload = true),
+            )
+        val rows = RuntimeUiState(RuntimeState(module = module)).capabilityRows
+        assertEquals(
+            listOf(R.string.capability_tun, R.string.split_tunnel_uid, R.string.capability_hot_reload, R.string.capability_ipv6),
+            rows.map { it.title },
+        )
+        assertEquals(
+            listOf(R.string.capability_ready, R.string.capability_active, R.string.capability_active, R.string.none),
+            rows.map { it.status },
+        )
+        assertEquals(
+            List(4) { R.string.unavailable },
+            RuntimeUiState(RuntimeState(module = module.copy(capabilities = null))).capabilityRows.map { it.status },
+        )
     }
 
     @Test

@@ -19,7 +19,6 @@ import moe.kmou424.taildroid.ui.component.miuix.ModuleHealthBannerMiuix
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMiuix
 import moe.kmou424.taildroid.ui.resolve
-import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import moe.kmou424.taildroid.ui.theme.UiMode
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -118,7 +117,7 @@ fun RuntimeMiuix(
             )
         }
         item {
-            SmallTitle(stringResource(R.string.session_standby))
+            SmallTitle(stringResource(R.string.session))
             MiuixSettingGroup {
                 BasicComponent(
                     title = stringResource(R.string.traffic),
@@ -129,11 +128,6 @@ fun RuntimeMiuix(
                             style = MiuixTheme.textStyles.footnote1.merge(TaildroidDesignTokens.Numerals),
                         )
                     },
-                )
-                BasicComponent(
-                    title = stringResource(R.string.standby),
-                    startAction = { Icon(MiuixTaildroidIcons.Standby, null) },
-                    endActions = { StatusTagMiuix(stringResource(R.string.standard_always_on), StatusTone.NEUTRAL) },
                 )
             }
         }
@@ -157,9 +151,8 @@ fun RuntimeMiuix(
 private fun CapabilityRow.miuixIcon() =
     when (title) {
         R.string.capability_tun -> MiuixTaildroidIcons.Chip
-        R.string.doctor_wireguard -> MiuixTaildroidIcons.Shield
         R.string.split_tunnel_uid -> MiuixTaildroidIcons.MeshNodes
         R.string.capability_hot_reload -> MiuixTaildroidIcons.Bolt
         R.string.capability_ipv6 -> MiuixTaildroidIcons.Globe
-        else -> MiuixTaildroidIcons.Standby
+        else -> MiuixTaildroidIcons.Chip
     }

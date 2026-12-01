@@ -43,7 +43,6 @@ internal object MiuixTaildroidIcons {
     val ServerRack by icon("ServerRack", roundedRect(4f, 4f, 16f, 6f, 1.8f) + roundedRect(4f, 14f, 16f, 6f, 1.8f))
     val AccountCircle by icon("AccountCircle", circle(12f, 12f, 9f) + circle(12f, 9f, 2.7f) + "M5.7 18.4a7 7 0 0 1 12.6 0")
     val Traffic by icon("Traffic", "M7 17V5m0 0-3 3m3-3 3 3M17 7v12m0 0-3-3m3 3 3-3")
-    val Standby by icon("Standby", "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z")
     val More by icon("More", "", fill = circle(12f, 5.5f, 1.4f) + circle(12f, 12f, 1.4f) + circle(12f, 18.5f, 1.4f))
     val Add by icon("Add", "M12 5v14M5 12h14")
     val Close by icon("Close", "M6 6l12 12M18 6 6 18")

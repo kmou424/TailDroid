@@ -34,19 +34,11 @@ enum class ConfigSwitch {
 }
 
 @Serializable
-data class SocketKeepaliveOffload(
-    val wifiSlots: Int = 0,
-    val cellularSlots: Int = 0,
-)
-
-@Serializable
 data class DeviceCapabilities(
     val kernelTun: Boolean = false,
-    val kernelWireGuard: Boolean = false,
     val uidSplitTunnel: Boolean = false,
     val liveHotReload: Boolean = false,
     val ipv6Global: Boolean = false,
-    val socketKeepaliveOffload: SocketKeepaliveOffload? = null,
 )
 
 @Serializable

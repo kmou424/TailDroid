@@ -150,8 +150,6 @@
     <string name="daemon_version_pid">%1$s (%2$s)</string>
     <string name="start_daemon">Start daemon</string>
     <string name="restart_daemon">Restart daemon</string>
-    <string name="standby">Standby mode</string>
-    <string name="standard_always_on">Standard (Always-On)</string>
     <string name="search_peers">Search peers, addresses, tags, or owners…</string>
     <string name="all">All</string>
     <string name="online">Online</string>
@@ -367,16 +365,14 @@
     <string name="inbound_access">Inbound Access</string>
     <string name="control_server_section">Control Server</string>
     <string name="tailscale_ip">Tailscale IP</string>
-    <string name="session_standby">Session &amp; Standby</string>
+    <string name="session">Session</string>
     <string name="device_capabilities">Device Capabilities</string>
     <string name="capability_tun">Kernel TUN</string>
-    <string name="split_tunnel_uid">UID Split Tunnel</string>
+    <string name="split_tunnel_uid">UID Split Tunneling</string>
     <string name="capability_hot_reload">Live Hot-Reload</string>
-    <string name="capability_ipv6">Global IPv6</string>
-    <string name="capability_keepalive">Hardware SocketKeepalive</string>
+    <string name="capability_ipv6">IPv6 Global</string>
     <string name="capability_ready">Ready</string>
     <string name="capability_active">Active</string>
-    <string name="capability_slots">Wi-Fi %1$d, Cellular %2$d</string>
     <string name="unsupported">Unsupported</string>
     <string name="split_tunnel">Split Tunneling</string>
     <string name="split_tunnel_mode">Split tunneling mode</string>
@@ -438,7 +434,6 @@
     <string name="doctor_binary">Tailscale binary</string>
     <string name="doctor_routing">Routing tools</string>
     <string name="doctor_socket">LocalAPI socket</string>
-    <string name="doctor_wireguard">Kernel WireGuard</string>
     <string name="doctor_notifications">Notifications</string>
     <string name="doctor_notifications_granted">TailDroid can post notifications.</string>
     <string name="doctor_notifications_denied">Tap to enable TailDroid notifications in Android settings.</string>

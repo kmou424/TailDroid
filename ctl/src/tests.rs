@@ -9,8 +9,6 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use flate2::{Compression, write::GzEncoder};
-
 use super::*;
 
 pub(super) struct Fixture {
@@ -838,7 +836,7 @@ fn status_exact_schema_and_socket_presence() {
         r#"{"moduleVersion":"1.2.3","moduleVersionCode":42,"daemonRunning":false,"daemonPid":null,"#,
         r#""daemonWanted":"stopped","socketReady":false,"taildropAutoReceiveRunning":false,"#,
         r#""tailscaleVersion":"1.2.3 \"nightly\"\\dev\tbuild","wakeMode":"off","splitTunnelActive":false,"#,
-        r#""capabilities":{"kernelTun":<tun>,"kernelWireGuard":<wg>,"uidSplitTunnel":false,"liveHotReload":false,"ipv6Global":false,"socketKeepaliveOffload":null},"config":{"#,
+        r#""capabilities":{"kernelTun":<tun>,"uidSplitTunnel":false,"liveHotReload":false,"ipv6Global":false},"config":{"#,
         r#""AUTO_START":"true","TUN_MODE":"kernel","DNS_MODE":"kernel","TUN_NAME":"tailscale0","PORT":"41641","#,
         r#""PROXY_LISTEN":"","DNS_LISTEN":"","#,
         r#""TAILDROP_DIR":"/sdcard/Download/Taildrop","TAILDROP_AUTO_RECEIVE":"true","VERBOSE":"0","#,
@@ -850,13 +848,7 @@ fn status_exact_schema_and_socket_presence() {
         &fs::metadata("/dev/net/tun")
             .is_ok_and(|meta| meta.file_type().is_char_device())
             .to_string(),
-    )
-    .replace("<wg>", &Path::new("/sys/module/wireguard").is_dir().to_string());
-    fs::write(
-        f.rt.run.join("capabilities.cache"),
-        "host\nfalse\nfalse\nnone\n",
-    )
-    .unwrap();
+    );
     assert_eq!(f.ctl(&["status", "--json"]).unwrap().1, expected);
     let path = f.rt.socket();
     let cwd = std::env::current_dir().unwrap();
@@ -1068,24 +1060,37 @@ fn doctor_exact_schema_titles_and_escaping() {
 }
 
 #[test]
-fn wireguard_config_decompresses_and_matches_exact_lines() {
-    let f = Fixture::new();
-    let path = f.rt.proc.join("config.gz");
-    assert!(!report::wireguard_config(&path));
-    for (config, expected) in [
-        ("OTHER=bar\nCONFIG_WIREGUARD=m\n", true),
-        ("CONFIG_WIREGUARD=y", true),
-        (
-            "# CONFIG_WIREGUARD is not set\nCONFIG_WIREGUARD=yfoo\nXCONFIG_WIREGUARD=m",
-            false,
-        ),
-        ("CONFIG_WIREGUARD=n\nCONFIG_WIREGUARD=y\r\n", false),
-    ] {
-        let mut encoder = GzEncoder::new(File::create(&path).unwrap(), Compression::fast());
-        encoder.write_all(config.as_bytes()).unwrap();
-        encoder.finish().unwrap();
-        assert_eq!(report::wireguard_config(&path), expected);
-    }
+fn uid_capability_cache_replaces_legacy_format_and_is_per_boot_but_ipv6_is_live() {
+    let mut f = Fixture::new();
+    let ip = f.stub("ip", "exit 0");
+    f.rt.ip_override = Some(ip.clone().into_os_string());
+    let boot_id = f.rt.proc.join("sys/kernel/random/boot_id");
+    fs::create_dir_all(boot_id.parent().unwrap()).unwrap();
+    fs::write(&boot_id, "first\n").unwrap();
+    let cache = f.rt.run.join("capabilities.cache");
+    fs::write(&cache, "first\nfalse\nfalse\nnone\n").unwrap();
+
+    let first = f.ctl(&["status", "--json"]).unwrap().1;
+    assert!(first.contains(r#""uidSplitTunnel":true,"liveHotReload":false,"ipv6Global":false"#));
+    assert_eq!(fs::read_to_string(&cache).unwrap(), "first\ntrue\n");
+
+    fs::write(ip, "#!/bin/sh\nexit 1\n").unwrap();
+    let ipv6 = f.rt.proc.join("net/if_inet6");
+    fs::create_dir_all(ipv6.parent().unwrap()).unwrap();
+    fs::write(
+        &ipv6,
+        "20010db8000000000000000000000001 01 40 00 80 wlan0\n",
+    )
+    .unwrap();
+    let same_boot = f.ctl(&["status", "--json"]).unwrap().1;
+    assert!(same_boot.contains(r#""uidSplitTunnel":true,"liveHotReload":false,"ipv6Global":true"#));
+
+    fs::write(&boot_id, "second\n").unwrap();
+    let next_boot = f.ctl(&["status", "--json"]).unwrap().1;
+    assert!(
+        next_boot.contains(r#""uidSplitTunnel":false,"liveHotReload":false,"ipv6Global":true"#)
+    );
+    assert_eq!(fs::read_to_string(&cache).unwrap(), "second\nfalse\n");
 }
 
 #[test]

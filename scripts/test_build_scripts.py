@@ -700,47 +700,19 @@ class ControlTests(TempTest):
             "splitTunnelActive": False,
             "capabilities": {
                 "kernelTun": tun.exists() and stat.S_ISCHR(tun.stat().st_mode),
-                "kernelWireGuard": Path("/sys/module/wireguard").is_dir(),
                 "uidSplitTunnel": False, "liveHotReload": False, "ipv6Global": False,
-                "socketKeepaliveOffload": None,
             },
         })
         cache = self.run_dir / "capabilities.cache"
-        self.assertTrue(cache.read_text().startswith("host\n"))
-        self.assertEqual(cache.read_text().splitlines()[-1], "unknown")
+        self.assertEqual(cache.read_text().splitlines(), ["host", "false"])
         with socket.socket(socket.AF_UNIX) as sock:
             sock.bind(str(self.run_dir / "tailscaled.sock"))
             self.assertTrue(json.loads(self.ctl("status", "--json").stdout)["socketReady"])
-
-    def test_skip_dumpsys_keeps_unknown_retryable_and_preserves_confirmed_cache(self) -> None:
-        cache = self.run_dir / "capabilities.cache"
-
-        def keepalives() -> dict | None:
-            return json.loads(self.ctl("status", "--json").stdout)["capabilities"]["socketKeepaliveOffload"]
-
-        self.assertIsNone(keepalives())
-        self.assertEqual(cache.read_text().splitlines()[-1], "unknown")
-        del self.env["TAILDROID_SKIP_DUMPSYS"]
-        if not Path("/system/bin/dumpsys").exists():
-            self.assertIsNone(keepalives())
-            self.assertEqual(cache.read_text().splitlines()[-1], "none")
-
-        for encoded, expected in (("1,3", {"wifiSlots": 3, "cellularSlots": 1}), ("none", None)):
-            with self.subTest(encoded=encoded):
-                saved = f"host\nfalse\nfalse\n{encoded}\n"
-                cache.write_text(saved)
-                self.env["TAILDROID_SKIP_DUMPSYS"] = "1"
-                self.assertIsNone(keepalives())
-                self.assertEqual(cache.read_text(), saved)
-                del self.env["TAILDROID_SKIP_DUMPSYS"]
-                self.assertEqual(keepalives(), expected)
 
     def test_capabilities_cache_is_per_boot_but_ipv6_is_live(self) -> None:
         boot = self.proc / "sys/kernel/random/boot_id"
         boot.parent.mkdir(parents=True)
         boot.write_text("boot-1\n")
-        config = self.proc / "config.gz"
-        config.write_bytes(gzip.compress(b"CONFIG_WIREGUARD=m\n"))
         inet6 = self.proc / "net/if_inet6"
         inet6.parent.mkdir()
         inet6.write_text("20010000000000000000000000000001 01 40 00 80 tailscale0\n")
@@ -754,11 +726,10 @@ class ControlTests(TempTest):
 
         first = capabilities()
         self.assertTrue(first["uidSplitTunnel"])
-        self.assertTrue(first["kernelWireGuard"])
         self.assertFalse(first["ipv6Global"])
-        self.assertIsNone(first["socketKeepaliveOffload"])
+        self.assertNotIn("kernelWireGuard", first)
+        self.assertNotIn("socketKeepaliveOffload", first)
 
-        config.unlink()
         self.stub("ip", 'printf "%s\\n" "$*" >>"$0.calls"\n[ "$1" = "-4" ]\n')
         inet6.write_text("20010000000000000000000000000001 01 40 00 80 wlan0\n")
         self.assertEqual(capabilities(), {**first, "ipv6Global": True})
@@ -767,7 +738,6 @@ class ControlTests(TempTest):
         boot.write_text("boot-2\n")
         self.assertEqual(capabilities(), {
             **first, "uidSplitTunnel": False, "ipv6Global": True,
-            "kernelWireGuard": Path("/sys/module/wireguard").is_dir(),
         })
         self.assertEqual(calls.read_text().splitlines(), probes * 2)
 

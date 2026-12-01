@@ -8,6 +8,7 @@
   "taildropAutoReceiveRunning": false,
   "tailscaleVersion": "",
   "wakeMode": "off",
+  "capabilities": {"kernelTun": true, "uidSplitTunnel": false, "liveHotReload": false, "ipv6Global": false},
   "config": {
     "AUTO_START": "true",
     "TUN_MODE": "kernel",

@@ -21,6 +21,7 @@ class TaildroidCtlParserTest {
         assertNull(status.daemonPid)
         assertEquals("", status.tailscaleVersion)
         assertEquals("off", status.wakeMode)
+        assertEquals(DeviceCapabilities(kernelTun = true), status.capabilities)
         assertEquals(ModuleConfig(taildropAutoReceive = ConfigSwitch.On), status.config)
     }
 
@@ -31,8 +32,7 @@ class TaildroidCtlParserTest {
                 """
                 {"moduleVersion":"1.2.3","moduleVersionCode":45,"daemonRunning":true,"daemonPid":12345,
                  "daemonWanted":"running","socketReady":true,"taildropAutoReceiveRunning":true,"tailscaleVersion":"1.104.7","wakeMode":"off",
-                 "splitTunnelActive":true,"capabilities":{"kernelTun":true,"kernelWireGuard":true,"uidSplitTunnel":true,
-                 "liveHotReload":true,"ipv6Global":true,"socketKeepaliveOffload":{"wifiSlots":3,"cellularSlots":1}},
+                 "splitTunnelActive":true,"capabilities":{"kernelTun":true,"uidSplitTunnel":true,"liveHotReload":true,"ipv6Global":true},
                  "config":{"AUTO_START":"false","TUN_MODE":"userspace","TUN_NAME":"tail0","PORT":"0",
                  "TAILDROP_DIR":"/sdcard/My \"Files\"","TAILDROP_AUTO_RECEIVE":"false","VERBOSE":"2",
                  "EXTRA_DAEMON_FLAGS":"--no-logs-no-support","WAKE_MODE":"off",
@@ -45,7 +45,10 @@ class TaildroidCtlParserTest {
         assertTrue(status.socketReady)
         assertTrue(status.taildropAutoReceiveRunning)
         assertTrue(status.splitTunnelActive)
-        assertEquals(DeviceCapabilities(true, true, true, true, true, SocketKeepaliveOffload(3, 1)), status.capabilities)
+        assertEquals(
+            DeviceCapabilities(kernelTun = true, uidSplitTunnel = true, liveHotReload = true, ipv6Global = true),
+            status.capabilities,
+        )
         assertEquals(12345, status.daemonPid)
         assertEquals("1.104.7", status.tailscaleVersion)
         assertEquals(
@@ -73,7 +76,7 @@ class TaildroidCtlParserTest {
         val legacy =
             wireFixture("module-stopped")
                 .lineSequence()
-                .filterNot { "taildropAutoReceiveRunning" in it || "TAILDROP_AUTO_RECEIVE" in it }
+                .filterNot { "taildropAutoReceiveRunning" in it || "TAILDROP_AUTO_RECEIVE" in it || "\"capabilities\"" in it }
                 .joinToString("\n")
         val parsed = TaildroidCtlParser.status(legacy)
         assertFalse(parsed.taildropAutoReceiveRunning)
@@ -88,14 +91,14 @@ class TaildroidCtlParserTest {
     }
 
     @Test
-    fun partialCapabilityReportDefaultsUnsetProbesAndAcceptsNullOffload() {
+    fun partialCapabilityReportDefaultsUnsetProbesAndIgnoresUnknownFields() {
         val payload =
             wireFixture("module-stopped").replaceFirst(
-                "\"config\":",
-                "\"capabilities\":{\"kernelTun\":true,\"socketKeepaliveOffload\":null}, \"config\":",
+                Regex("""("capabilities": )\{[^\n]*\}"""),
+                """$1{"ipv6Global":true,"unknownBoolean":true,"unknownObject":{"count":3},"unknownNull":null}""",
             )
         val parsed = TaildroidCtlParser.status(payload)
-        assertEquals(DeviceCapabilities(kernelTun = true), parsed.capabilities)
+        assertEquals(DeviceCapabilities(ipv6Global = true), parsed.capabilities)
     }
 
     @Test

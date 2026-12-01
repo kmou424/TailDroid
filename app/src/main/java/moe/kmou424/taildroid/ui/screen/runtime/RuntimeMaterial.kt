@@ -7,14 +7,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Rule
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +33,6 @@ import moe.kmou424.taildroid.ui.component.material.SegmentedList
 import moe.kmou424.taildroid.ui.component.resolvedColorMode
 import moe.kmou424.taildroid.ui.component.statustag.StatusTagMaterial
 import moe.kmou424.taildroid.ui.resolve
-import moe.kmou424.taildroid.ui.theme.StatusTone
 import moe.kmou424.taildroid.ui.theme.TaildroidDesignTokens
 import moe.kmou424.taildroid.ui.theme.UiMode
 
@@ -132,32 +128,21 @@ fun RuntimeMaterial(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    stringResource(R.string.session_standby),
+                    stringResource(R.string.session),
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge,
                 )
-                SegmentedList(2) { index ->
-                    if (index == 0) {
-                        ExpressiveRow(
-                            0,
-                            2,
-                            leading = { Icon(Icons.Rounded.SwapVert, null) },
-                            trailing = {
-                                Text(
-                                    state.sessionTraffic(),
-                                    style = MaterialTheme.typography.bodySmall.merge(TaildroidDesignTokens.Numerals),
-                                )
-                            },
-                        ) { Text(stringResource(R.string.traffic)) }
-                    } else {
-                        ExpressiveRow(
-                            1,
-                            2,
-                            leading = { Icon(Icons.Rounded.Nightlight, null) },
-                            trailing = { StatusTagMaterial(stringResource(R.string.standard_always_on), StatusTone.NEUTRAL) },
-                        ) { Text(stringResource(R.string.standby)) }
-                    }
-                }
+                ExpressiveRow(
+                    0,
+                    1,
+                    leading = { Icon(Icons.Rounded.SwapVert, null) },
+                    trailing = {
+                        Text(
+                            state.sessionTraffic(),
+                            style = MaterialTheme.typography.bodySmall.merge(TaildroidDesignTokens.Numerals),
+                        )
+                    },
+                ) { Text(stringResource(R.string.traffic)) }
             }
         }
         item {
@@ -187,9 +172,8 @@ fun RuntimeMaterial(
 private fun CapabilityRow.materialIcon() =
     when (title) {
         R.string.capability_tun -> Icons.Rounded.Memory
-        R.string.doctor_wireguard -> Icons.Rounded.DeveloperBoard
         R.string.split_tunnel_uid -> Icons.AutoMirrored.Rounded.Rule
         R.string.capability_hot_reload -> Icons.Rounded.Bolt
         R.string.capability_ipv6 -> Icons.Rounded.Public
-        else -> Icons.Rounded.Sensors
+        else -> Icons.Rounded.Memory
     }

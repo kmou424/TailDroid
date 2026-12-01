@@ -150,8 +150,6 @@
     <string name="daemon_version_pid">%1$s (%2$s)</string>
     <string name="start_daemon">启动守护进程</string>
     <string name="restart_daemon">重启守护进程</string>
-    <string name="standby">待机模式</string>
-    <string name="standard_always_on">标准（始终在线）</string>
     <string name="search_peers">搜索节点、地址、标签或归属账号…</string>
     <string name="all">全部</string>
     <string name="online">在线</string>
@@ -366,16 +364,14 @@
     <string name="inbound_access">入站访问</string>
     <string name="control_server_section">控制服务器</string>
     <string name="tailscale_ip">Tailscale 地址</string>
-    <string name="session_standby">会话与待机</string>
+    <string name="session">会话</string>
     <string name="device_capabilities">设备能力</string>
     <string name="capability_tun">内核 TUN</string>
     <string name="split_tunnel_uid">UID 分应用路由</string>
     <string name="capability_hot_reload">实时热同步</string>
     <string name="capability_ipv6">公网 IPv6</string>
-    <string name="capability_keepalive">硬件 SocketKeepalive 卸载</string>
     <string name="capability_ready">已就绪</string>
     <string name="capability_active">已启用</string>
-    <string name="capability_slots">Wi-Fi %1$d 槽，蜂窝 %2$d 槽</string>
     <string name="unsupported">不支持</string>
     <string name="split_tunnel">分应用代理</string>
     <string name="split_tunnel_mode">分应用模式</string>
@@ -437,7 +433,6 @@
     <string name="doctor_binary">Tailscale 可执行文件</string>
     <string name="doctor_routing">路由工具</string>
     <string name="doctor_socket">LocalAPI 套接字</string>
-    <string name="doctor_wireguard">内核 WireGuard</string>
     <string name="doctor_notifications">通知</string>
     <string name="doctor_notifications_granted">TailDroid 可以发送通知。</string>
     <string name="doctor_notifications_denied">点击前往 Android 设置开启 TailDroid 通知。</string>

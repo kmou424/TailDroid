@@ -108,10 +108,8 @@ data class RuntimeUiState(
                     runtime.module.splitTunnelActive -> R.string.capability_active
                     else -> R.string.capability_ready
                 }
-            val offload = caps?.socketKeepaliveOffload
             return listOf(
                 CapabilityRow(R.string.capability_tun, text("/dev/net/tun"), readiness(caps?.kernelTun)),
-                CapabilityRow(R.string.doctor_wireguard, text("CONFIG_WIREGUARD"), readiness(caps?.kernelWireGuard)),
                 CapabilityRow(R.string.split_tunnel_uid, text("ip rule uidrange (pref 18000)"), split),
                 CapabilityRow(
                     R.string.capability_hot_reload,
@@ -122,11 +120,6 @@ data class RuntimeUiState(
                     R.string.capability_ipv6,
                     text("2000::/3"),
                     if (caps?.ipv6Global == false) R.string.none else readiness(caps?.ipv6Global),
-                ),
-                CapabilityRow(
-                    R.string.capability_keepalive,
-                    offload?.let { text(R.string.capability_slots, it.wifiSlots, it.cellularSlots) },
-                    readiness(offload?.let { it.wifiSlots > 0 || it.cellularSlots > 0 }),
                 ),
             )
         }

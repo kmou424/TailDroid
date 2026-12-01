@@ -1,5 +1,6 @@
 # Proposal: Android Mobile Deep Adaptation for `tailscaled` and Root Module
 
+Accepted: 2026-12-02
 Governing ADRs, Design & Research: [`ADR-0001`](../../../adr/0001-upstream-tailscaled-patch-port.md), [`ADR-0002`](../../../adr/0002-canonical-module-contract-and-zero-polling-lifecycle.md), [`ADR-0004`](../../../adr/0004-clean-room-dual-theme-companion-app.md), [`docs/design/ui-screens.md`](../../../design/ui-screens.md), [`docs/research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md`](../../../research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md), [`docs/research/wake-on-connect-sleep/2026-12-02-pandora-s2idle-and-wake-validation.md`](../../../research/wake-on-connect-sleep/2026-12-02-pandora-s2idle-and-wake-validation.md)
 
 ## Problem
@@ -95,12 +96,12 @@ Deliver Android mobile deep adaptation across **three independent, verifiable wa
 
 ## Checklist
 
-- [ ] Owner reviews and approves this 3-wave proposal and accompanying research report ([`2026-12-02-tailscaled-mobile-sleep-and-network-audit.md`](../../../research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md))
+- [x] Owner reviews and approves this 3-wave proposal and accompanying research report ([`2026-12-02-tailscaled-mobile-sleep-and-network-audit.md`](../../../research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md))
 - [ ] **Wave 1 (Sleep Polling, Handoff Generation, Bounded `netcheck`, Capability Cleanup):**
   - [ ] Slice 1A (`tailscaled/`): Event-driven `feature/portlist` + same-netns RTNL TUN mode in `wireguard-go` (eliminate both 1 Hz loops)
   - [ ] Slice 1B (`tailscaled/`): Android Uplink Generation (`netmon` IPv4/IPv6 RTNL + `RTM_NEWRULE`), deterministic `SO_MARK`, async singleflight DNS decoupled from `Rebind`, non-IPv4-gated DERP quick-check, `noV4Send` split
   - [ ] Slice 1C (`tailscaled/`): Bounded `netcheck` (`VnetLink` no-v6 probe convergence + budgeted mapper/portal/DNS) & weak-net Disco candidate isolation / `CallMeMaybe` dedup
-  - [ ] Slice 1D (`ctl/`, `app/`, `docs/`): Remove orphaned `Kernel WireGuard` & `Hardware SocketKeepalive` probes from `ctl` and Companion `Device Capabilities` + sync tests & `docs/design/ui-screens.md`
+  - [x] Slice 1D (`ctl/`, `app/`, `docs/`): Remove orphaned `Kernel WireGuard` & `Hardware SocketKeepalive` probes from `ctl` and Companion `Device Capabilities` + sync tests & `docs/design/ui-screens.md`
   - [ ] Wave 1 Verification: Unplugged A/B on `pandora` + Wi-Fi↔5G dual-IP handoff test + `just verify release`
 - [ ] **Wave 2 (DNS/PeerAPI DoH, Portal/Tethering Scope, 464XLAT, `portmapper`):**
   - [ ] Slice 2A (`tailscaled/`): Android Exit Node PeerAPI DoH upstream resolver, DNS racing error filter, private `dnscache` flush on handoff, recoverable `dnsproxyd`

@@ -7,7 +7,6 @@ publish = false
 
 [dependencies]
 libc = "0.2"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [profile.release]
 opt-level = "z"
