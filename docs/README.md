@@ -36,13 +36,9 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 - [Wake-on-connect and Android deep sleep](research/wake-on-connect-sleep/README.md)
 - [Upstream `tailscaled` Android port and Companion GUI baseline](research/upstream-port-and-companion-gui/README.md)
 
-## Open proposals
-
-- [2026-11-27-taildroid-initial-architecture](proposals/proposed/2026-11-27-taildroid-initial-architecture/proposal.md)
-- [2026-12-02-android-mobile-deep-adaptation](proposals/proposed/2026-12-02-android-mobile-deep-adaptation/proposal.md)
-
 ## Implemented proposals
 
+- [2026-11-27-taildroid-initial-architecture](proposals/implemented/2026-11-27-taildroid-initial-architecture/proposal.md)
 - [2026-11-30-android-runtime-and-ux-adaptation](proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/proposal.md)
 - [2026-12-01-split-tunnel-and-typography-polish](proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/proposal.md)
 - [2026-12-01-decoupled-tailnet-and-magicdns-modes](proposals/implemented/2026-12-01-decoupled-tailnet-and-magicdns-modes/proposal.md)
@@ -52,3 +48,4 @@ This profile maps `TailDroid`'s documentation onto the `docs-engineering` homes.
 - [2026-12-01-peers-identity-redesign-and-ping-chart-stability](proposals/implemented/2026-12-01-peers-identity-redesign-and-ping-chart-stability/proposal.md)
 - [2026-12-01-structured-service-log-and-formatted-log-viewer](proposals/implemented/2026-12-01-structured-service-log-and-formatted-log-viewer/proposal.md)
 - [2026-12-01-isolated-binder-processes-and-capability-dedup](proposals/implemented/2026-12-01-isolated-binder-processes-and-capability-dedup/proposal.md)
+- [2026-12-02-android-mobile-deep-adaptation](proposals/implemented/2026-12-02-android-mobile-deep-adaptation/proposal.md)

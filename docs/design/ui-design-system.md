@@ -2,7 +2,7 @@
 
 This document is the authoritative project-level UI/UX design system for the `TailDroid` Companion app (`moe.kmou424.taildroid`). It codifies the dual-theme architecture (**Miuix** and **Material 3 Expressive**), brand iconography, semantic tokens, navigation chrome, multi-language architecture, and toolkit-isolation guardrails.
 
-- Interactive visual prototype: [`ui-prototype.html`](../proposals/proposed/2026-11-27-taildroid-initial-architecture/ui-prototype.html)
+- Interactive visual prototype: [`ui-prototype.html`](../proposals/implemented/2026-11-27-taildroid-initial-architecture/ui-prototype.html)
 - Screen-by-screen specifications: [`ui-screens.md`](ui-screens.md)
 - Architectural constraints: [`ADR 0004`](../adr/0004-clean-room-dual-theme-companion-app.md)
 

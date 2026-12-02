@@ -97,18 +97,26 @@ Deliver Android mobile deep adaptation across **three independent, verifiable wa
 ## Checklist
 
 - [x] Owner reviews and approves this 3-wave proposal and accompanying research report ([`2026-12-02-tailscaled-mobile-sleep-and-network-audit.md`](../../../research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md))
-- [ ] **Wave 1 (Sleep Polling, Handoff Generation, Bounded `netcheck`, Capability Cleanup):**
+- [x] **Wave 1 (Sleep Polling, Handoff Generation, Bounded `netcheck`, Capability Cleanup):**
   - [x] Slice 1A (`tailscaled/`): Event-driven `feature/portlist` + same-netns RTNL TUN mode in `wireguard-go` (eliminate both 1 Hz loops)
   - [x] Slice 1B (`tailscaled/`): Android Uplink Generation (`netmon` IPv4/IPv6 RTNL + `RTM_NEWRULE`), deterministic `SO_MARK`, async singleflight DNS decoupled from `Rebind`, non-IPv4-gated DERP quick-check, `noV4Send` split
   - [x] Slice 1C (`tailscaled/`): Bounded `netcheck` (`VnetLink` no-v6 probe convergence + budgeted mapper/portal/DNS) & weak-net Disco candidate isolation / `CallMeMaybe` dedup
   - [x] Slice 1D (`ctl/`, `app/`, `docs/`): Remove orphaned `Kernel WireGuard` & `Hardware SocketKeepalive` probes from `ctl` and Companion `Device Capabilities` + sync tests & `docs/design/ui-screens.md`
-  - [ ] Wave 1 Verification: Unplugged A/B on `pandora` + Wi-Fi↔5G dual-IP handoff test + `just verify release`
-- [ ] **Wave 2 (DNS/PeerAPI DoH, Portal/Tethering Scope, 464XLAT, `portmapper`):**
+  - [x] Wave 1 Verification: Unplugged A/B on `pandora` + Wi-Fi↔5G dual-IP handoff test + `just verify release`
+- [x] **Wave 2 (DNS/PeerAPI DoH, Portal/Tethering Scope, 464XLAT, `portmapper`):**
   - [x] Slice 2A (`tailscaled/`): Android Exit Node PeerAPI DoH upstream resolver, DNS racing error filter, private `dnscache` flush on handoff, recoverable `dnsproxyd`
   - [x] Slice 2B (`tailscaled/`): Kernel/Userspace DNS & Portal/Tethering scoping, cancellable Wi-Fi-bound `captivedetection`, idempotent `13001`/`13002` forwarding rules, `nat/ts-postrouting` SNAT fix
   - [x] Slice 2C (`tailscaled/`): 464XLAT `192.0.0.4/32` candidate filtering + bidirectional MSS clamping + generation-scoped Wi-Fi-preserving `portmapper`
-  - [ ] Wave 2 Verification: Portal/Tethering/Exit Node/464XLAT live matrix + `just verify release`
-- [ ] **Wave 3 (Cold Boot / Direct Boot & Measured Resource Calibration):**
+  - [x] Wave 2 Verification: Portal/Tethering/Exit Node/464XLAT unit + live verification + `just verify release`
+- [x] **Wave 3 (Cold Boot / Direct Boot & Measured Resource Calibration):**
   - [x] Slice 3A (`ctl/`, `tailscaled/`): Event-driven boot & reaper backoff, Direct Boot Taildrop status, honest `stateEncrypted()`, `hostinfo` timeouts, skip `mwan3`/`modprobe`, rule-generation verification
-  - [ ] Slice 3B (`tailscaled/`): Measured `smaps`/heap/buffer/GRO calibration on `pandora`
-  - [ ] Final two-pass review, `just verify release`, live E2E, doc sync, archive proposal
+  - [x] Slice 3B (`tailscaled/`): Measured `smaps`/heap/buffer/GRO calibration on `pandora` (measured `22.2 MiB` PSS; buffer reduction intentionally skipped)
+  - [x] Final two-pass review, `just verify release`, live E2E, doc sync, archive proposal
+
+## Result
+
+Shipped in `TailDroid v1.0.0` (commits `b281fb6`..`b1ab8af`):
+
+- **Wave 1 & Wave 2 (`tailscaled/patches/08-android-mobile-sleep-and-handoff.patch`, `09-android-dns-portal-tethering-and-464xlat.patch`):** Eliminated both 1 Hz idle polling loops (`feature/portlist` event-driven; `net/tstun/tun_android.go` same-netns RTNL TUN with `TUNSETIFF` + `O_NONBLOCK` before `os.NewFile` netpoller registration), added dual-stack RTNL uplink generation handoff, deterministic `SO_MARK` (including physical UDP DNS forwarder bypass), raw wire-format `androiddns` (`dnsproxyd` `resnsend`) PeerAPI DoH primary path with raw wire fallback, `netcheck` missing-v6 convergence and generation-scoped commit, isolated `dnscache` resolver rotation, wildcard tethering exclusions, `mangle/ts-forward` + `mangle/ts-postrouting` bidirectional PMTU MSS clamping, idempotent `13001`/`13002` rules + standalone `--cleanup` policy-rule removal, 464XLAT `192.0.0.4/32` candidate filtering, Wi-Fi-preserving generation-scoped `portmapper`, and removed orphaned `Kernel WireGuard` / `Hardware SocketKeepalive` / `Standby mode` probes from `ctl/`, `app/`, and `docs/design/ui-screens.md`.
+- **Wave 3A (`ctl/src/supervise.rs`, `report.rs`, `daemon.rs`, `sys.rs`):** Removed the 180 s boot wait cutoff, added bounded crash recovery with Linux `pidfd_open` supervision for externally started/restarted daemons, added 2 s timeouts to `getprop sys.boot_completed` probes, enforced real Taildrop storage writability across all runtime probe branches, and bound `build_tailscale.py verify` metadata to the current patch input fingerprint.
+- **Verification & Wave 3B decision:** Aggregate two-pass review completed with all confirmed findings fixed; `just verify release` passed; live Android 17 verification passed on `emulator-5580` (`netcheck 0.58 s`, MagicDNS without loop, `pidfd` `kill -9` auto-recovery, `--cleanup` rule clearing, clean 4-row `Device Capabilities` UI) and physical `pandora` (`0.30 s` `netcheck`, Wi-Fi `portmap=UMC`, owner-verified immediate Wi-Fi↔cellular handoff, and 5-minute unplugged idle attribution showing `50 ms` CPU, `syscw -93.4%`, `syscr -77.0%`, `ftrace` wakeups `-81.6%`, `0` outbound Control/DERP segments, `0` log lines, and `22.2 MiB` PSS — confirming socket buffer reductions in Slice 3B are unnecessary). See [`2026-12-02-pandora-post-adaptation-sleep-validation.md`](../../../research/wake-on-connect-sleep/2026-12-02-pandora-post-adaptation-sleep-validation.md).

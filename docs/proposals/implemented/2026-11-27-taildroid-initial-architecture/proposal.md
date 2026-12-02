@@ -75,4 +75,8 @@ Approved and recorded under `docs/adr/`:
 - [x] [`01-tailscale-port.md`](01-tailscale-port.md): Upstream `tailscaled` manifest, fail-loud transforms, topical Android patches, and verified ARM64 multicall build
 - [x] [`02-root-module-and-packaging.md`](02-root-module-and-packaging.md): Event-driven Root module runtime (`module/`), `taildroid-ctl` contract, `justfile`, and 2-in-1 APK packaging & verification scripts
 - [x] [`03-companion-app.md`](03-companion-app.md): Clean-room Companion app (`app/`) with dual Miuix + Material 3 design systems, full Tailscale/Taildrop features, and automated checks
-- [ ] On-device verification on rooted ARM64 Android 16/17 (flash 2-in-1 APK, boot startup, dual-theme UI walkthrough, Tailscale + Taildrop E2E) and move proposal to `implemented/`
+- [x] On-device verification on rooted ARM64 Android 16/17 (flash 2-in-1 APK, boot startup, dual-theme UI walkthrough, Tailscale + Taildrop E2E) and move proposal to `implemented/`
+
+## Result
+
+Shipped in `TailDroid v1.0.0`. The patch-driven `tailscaled` Android ARM64 multicall port (`tailscaled/`), event-driven Rust `taildroid-ctl` Root module runtime (`ctl/`, `module/`), unified 16 KB aligned signed 2-in-1 release packaging (`scripts/`, `justfile`), dual-theme Miuix and Material 3 Expressive Companion app (`app/`), and `PolyForm-Noncommercial-1.0.0` + `THIRD_PARTY_NOTICES.md` licensing are implemented and verified across automated host checks (`just verify release`) and live Android 17 hardware (`pandora` / KernelSU) plus Android 17 emulator (`emulator-5580`). The deferred sleep/handoff optimization work was delivered via `2026-12-02-android-mobile-deep-adaptation` rather than external-broker standby.
