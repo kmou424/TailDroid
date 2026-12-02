@@ -168,11 +168,11 @@ private const val WRAPPER = """
         wait "${'$'}watcher" 2>/dev/null
     }
     stop_group() {
-        kill -TERM -- "-${'$'}child" 2>/dev/null || {
+        kill -TERM "-${'$'}child" 2>/dev/null || {
             [ "${'$'}cancelled" = 1 ] && kill -TERM "${'$'}child" 2>/dev/null
         }
         sleep 0.2
-        kill -KILL -- "-${'$'}child" 2>/dev/null || {
+        kill -KILL "-${'$'}child" 2>/dev/null || {
             [ "${'$'}cancelled" = 1 ] && kill -KILL "${'$'}child" 2>/dev/null
         }
     }
@@ -189,7 +189,7 @@ private const val WRAPPER = """
     [ "${'$'}cancelled" = 0 ] || cancel_command
     wait "${'$'}child"; status=${'$'}?
     reap_watcher
-    if kill -0 -- "-${'$'}child" 2>/dev/null; then stop_group; fi
+    if kill -0 "-${'$'}child" 2>/dev/null; then stop_group; fi
     exit "${'$'}status"
 """
 
