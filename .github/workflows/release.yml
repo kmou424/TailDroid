@@ -1,0 +1,227 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing Git tag to build and publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: auto
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "${TAG}" in
+            v[0-9]*) ;;
+            *)
+              echo "Invalid release tag: ${TAG} (expected v*)" >&2
+              exit 1
+              ;;
+          esac
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mold clang shellcheck
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ctl
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install required Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install "platforms;android-37.2" "build-tools;36.1.0"
+
+      - name: Prepare release signing config from secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          umask 077
+          for key in RELEASE_KEYSTORE_BASE64 RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!key}" ]; then
+              echo "Missing required secret: ${key}" >&2
+              exit 1
+            fi
+          done
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > app/release.keystore
+          chmod 600 app/release.keystore
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          def escape_prop(value: str) -> str:
+              return (
+                  value.replace("\\", "\\\\")
+                  .replace("\n", "\\n")
+                  .replace("\r", "\\r")
+                  .replace(":", "\\:")
+                  .replace("=", "\\=")
+              )
+
+          lines = [
+              "keystore.path=release.keystore",
+              f"keystore.password={escape_prop(os.environ['RELEASE_KEYSTORE_PASSWORD'])}",
+              f"key.alias={escape_prop(os.environ['RELEASE_KEY_ALIAS'])}",
+              f"key.password={escape_prop(os.environ['RELEASE_KEY_PASSWORD'])}",
+          ]
+          path = Path("app/keystore.properties")
+          path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          path.chmod(0o600)
+          PY
+
+      - name: Lint shell scripts and AArch64 ctl
+        run: |
+          shellcheck -s sh module/customize.sh module/service.sh module/uninstall.sh module/META-INF/com/google/android/update-binary
+          cargo clippy --manifest-path ctl/Cargo.toml --target aarch64-unknown-linux-musl --all-targets -- -D warnings
+
+      - name: Build, sign, and verify unified 2-in-1 release APK
+        run: python3 scripts/orchestrate.py verify --profile=release
+
+      - name: Clean up signing material
+        if: always()
+        run: rm -f app/release.keystore app/keystore.properties
+
+      - name: Prepare release notes from CHANGELOG.md
+        id: notes
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["RELEASE_VERSION"]
+          tag = os.environ["RELEASE_TAG"]
+          changelog = Path("CHANGELOG.md")
+          section = ""
+          if changelog.is_file():
+              text = changelog.read_text(encoding="utf-8")
+              pattern = re.compile(
+                  rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|^\[[^\]]+\]:|\Z)",
+                  re.MULTILINE | re.DOTALL,
+              )
+              match = pattern.search(text)
+              if match:
+                  section = match.group(1).strip()
+
+          apk = Path("dist") / f"TailDroid-{version}.apk"
+          sha_file = Path("dist") / f"TailDroid-{version}.apk.sha256"
+          idsig_file = Path("dist") / f"TailDroid-{version}.apk.idsig"
+          if not apk.is_file() or not sha_file.is_file():
+              raise SystemExit(f"Expected release artifacts missing under dist/ for {version}")
+
+          checksum = sha_file.read_text(encoding="utf-8").strip()
+          body_parts = []
+          if section:
+              body_parts.append(section)
+          else:
+              body_parts.append(f"Release `{tag}`.")
+          body_parts.append(
+              "### Checksums (`SHA-256`)\n\n"
+              f"```text\n{checksum}\n```"
+          )
+          notes_path = Path("release-notes.md")
+          notes_path.write_text("\n\n".join(body_parts) + "\n", encoding="utf-8")
+
+          out = Path(os.environ["GITHUB_OUTPUT"])
+          with out.open("a", encoding="utf-8") as stream:
+              stream.write(f"has_section={'true' if section else 'false'}\n")
+              stream.write(f"apk={apk}\n")
+              stream.write(f"sha256={sha_file}\n")
+              stream.write(f"idsig={idsig_file if idsig_file.is_file() else ''}\n")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          APK: ${{ steps.notes.outputs.apk }}
+          SHA256: ${{ steps.notes.outputs.sha256 }}
+          IDSIG: ${{ steps.notes.outputs.idsig }}
+          HAS_SECTION: ${{ steps.notes.outputs.has_section }}
+        run: |
+          ASSETS=("$APK" "$SHA256")
+          if [ -n "$IDSIG" ] && [ -f "$IDSIG" ]; then
+            ASSETS+=("$IDSIG")
+          fi
+          PRERELEASE_FLAG=()
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE_FLAG+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "TailDroid $TAG" --notes-file release-notes.md
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            EXTRA_FLAGS=()
+            if [ "$HAS_SECTION" != "true" ]; then
+              EXTRA_FLAGS+=(--generate-notes)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "TailDroid $TAG" \
+              --notes-file release-notes.md \
+              "${PRERELEASE_FLAG[@]}" \
+              "${EXTRA_FLAGS[@]}"
+          fi
