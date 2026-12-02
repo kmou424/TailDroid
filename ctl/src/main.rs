@@ -18,8 +18,10 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     os::unix::{fs::OpenOptionsExt, process::ExitStatusExt},
     path::{Path, PathBuf},
-    process::{Command, ExitCode, ExitStatus},
+    process::{Child, Command, ExitCode, ExitStatus, Output},
     sync::atomic::{AtomicUsize, Ordering},
+    thread,
+    time::Duration,
 };
 
 use config::Config;
@@ -154,11 +156,10 @@ impl Runtime {
     fn receive(&self, destination: &Path) -> Result<u8> {
         create_taildrop_dir(destination)?;
         let mut cmd = command(self.module.join("bin/tailscale"));
-        let status = cmd
-            .arg(self.socket_arg())
+        cmd.arg(self.socket_arg())
             .args(["file", "get", "--conflict=rename"])
-            .arg(destination)
-            .status();
+            .arg(destination);
+        let status = command_status(&mut cmd);
         Ok(match status {
             Ok(status) => shell_status(status),
             Err(error) => {
@@ -177,6 +178,31 @@ fn command(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = Command::new(program);
     cmd.env("LC_ALL", "C");
     cmd
+}
+
+// Retry transient ETXTBSY when a concurrent fork briefly holds an inherited write fd before exec.
+fn retry_etxtbsy<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for attempt in 0..10 {
+        match op() {
+            Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) && attempt < 9 => {
+                thread::sleep(Duration::from_millis(5 * (attempt + 1)));
+            }
+            result => return result,
+        }
+    }
+    unreachable!()
+}
+
+fn spawn_command(cmd: &mut Command) -> io::Result<Child> {
+    retry_etxtbsy(|| cmd.spawn())
+}
+
+fn command_output(cmd: &mut Command) -> io::Result<Output> {
+    retry_etxtbsy(|| cmd.output())
+}
+
+fn command_status(cmd: &mut Command) -> io::Result<ExitStatus> {
+    retry_etxtbsy(|| cmd.status())
 }
 
 fn shell_status(status: ExitStatus) -> u8 {
@@ -235,6 +261,7 @@ fn atomic_write(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     let result = (|| {
         file.write_all(content)?;
         file.set_permissions(fs::Permissions::from_mode(mode))?;
+        drop(file);
         fs::rename(&temp, path)
     })();
     if result.is_err() {

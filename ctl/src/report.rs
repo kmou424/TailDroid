@@ -10,8 +10,8 @@ use std::{
 };
 
 use crate::{
-    Result, Runtime, atomic_write, command, daemon::taildrop_dir_ready, decimal, json, localapi,
-    split_tunnel, sys,
+    Result, Runtime, atomic_write, command, command_output, daemon::taildrop_dir_ready, decimal,
+    json, localapi, split_tunnel, sys,
 };
 
 impl Runtime {
@@ -171,11 +171,9 @@ impl Runtime {
         {
             return version.to_owned();
         }
-        let Ok(output) = command(&binary)
-            .arg("--version")
-            .stderr(Stdio::null())
-            .output()
-        else {
+        let mut cmd = command(&binary);
+        cmd.arg("--version").stderr(Stdio::null());
+        let Ok(output) = command_output(&mut cmd) else {
             return String::new();
         };
         let first = output

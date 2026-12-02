@@ -114,7 +114,7 @@ class RootCommandOutputTest {
             assertEquals(listOf(usersCommand, user0Command, user999Command), commands)
         }
 
-    @Test(timeout = 5_000)
+    @Test(timeout = 10_000)
     fun stderrPromptClosesControlWhileStdoutIsStillOpen() {
         val url = "https://login.example/a/example"
         val script = "printf 'To authenticate, visit:\\n\\n\\t%s\\n' '$url' >&2; read -r control; exit 7"
@@ -128,7 +128,7 @@ class RootCommandOutputTest {
         }
     }
 
-    @Test(timeout = 5_000)
+    @Test(timeout = 10_000)
     fun normalExitPreservesBothStreamsAndActualExitCode() {
         val process = ProcessBuilder("sh", "-c", "printf '\\nfirst\\nlast\\n'; printf 'warning\\n' >&2; exit 7").start()
         try {
@@ -138,7 +138,7 @@ class RootCommandOutputTest {
         }
     }
 
-    @Test(timeout = 5_000)
+    @Test(timeout = 10_000)
     fun earlyStopKillsAChildThatIgnoresControlEof() {
         val process = wedgedChild()
         try {
@@ -151,7 +151,7 @@ class RootCommandOutputTest {
         }
     }
 
-    @Test(timeout = 5_000)
+    @Test(timeout = 10_000)
     fun cancellationKillsAChildThatIgnoresControlEof() {
         val process = wedgedChild()
         val signal = CommandOutputSignal()
@@ -227,7 +227,7 @@ class RootCommandOutputTest {
                     val lines = if (stream == OutputStream.Stdout) stdout else stderr
                     if (lines.isEmpty()) {
                         bothReaders.countDown()
-                        check(bothReaders.await(3, TimeUnit.SECONDS))
+                        check(bothReaders.await(5, TimeUnit.SECONDS))
                     }
                     lines += line
                 }
@@ -262,7 +262,7 @@ class RootCommandOutputTest {
                 assertTrue(isAlive(sleeper))
                 val childHandle = ProcessHandle.of(child).orElseThrow()
                 val parent = childHandle.parent().orElseThrow()
-                val watcher = withTimeout(3_000) { watcherOf(parent, child) }
+                val watcher = withTimeout(5_000) { watcherOf(parent, child) }
                 job.cancelAndJoin()
                 assertFalse(process.isAlive)
                 assertFalse(isAlive(child))

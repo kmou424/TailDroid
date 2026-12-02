@@ -9,8 +9,8 @@ use std::{
 };
 
 use crate::{
-    Config, DIRECT_TAILDROP_ENV, Result, Runtime, atomic_write, command, decimal, localapi,
-    path_arg, remove_file, sys,
+    Config, DIRECT_TAILDROP_ENV, Result, Runtime, atomic_write, command, command_status, decimal,
+    localapi, path_arg, remove_file, spawn_command, sys,
 };
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(50);
@@ -185,7 +185,7 @@ impl Runtime {
         }
         sys::detach(&mut cmd);
 
-        let child = match cmd.spawn() {
+        let child = match spawn_command(&mut cmd) {
             Ok(mut child) => {
                 let pid = child.id() as i32;
                 let started = wait_for(Duration::from_secs(2), || {
@@ -296,13 +296,14 @@ impl Runtime {
                     Config::default()
                 }
             };
-            let _ = command(binary)
+            let mut cleanup = command(binary);
+            cleanup
                 .arg("--cleanup")
                 .arg(self.state_arg())
                 .arg(format!("--tun={}", config.tun()))
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+                .stderr(Stdio::null());
+            let _ = command_status(&mut cleanup);
         }
         remove_file(&pidfile)?;
         remove_file(&self.socket())?;

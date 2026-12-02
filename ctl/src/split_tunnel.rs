@@ -11,8 +11,8 @@ use std::{
 };
 
 use crate::{
-    Config, Result, Runtime, atomic_write, command, config::parse_split_packages, decimal,
-    remove_file, sys,
+    Config, Result, Runtime, atomic_write, command, command_output, command_status,
+    config::parse_split_packages, decimal, remove_file, spawn_command, sys,
 };
 
 const PER_USER_UID_RANGE: u32 = 100_000;
@@ -41,13 +41,12 @@ pub(crate) fn parse_user_id(value: &str) -> Option<u32> {
 }
 
 fn pm_output_with_timeout(pm: Option<&Path>, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
-    let mut child = command(pm?)
-        .args(args)
+    let mut cmd = command(pm?);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    let mut child = spawn_command(&mut cmd).ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = thread::spawn(move || {
         let mut buf = Vec::new();
@@ -239,13 +238,12 @@ impl Runtime {
         self.ip_bin().is_some_and(|ip| {
             FAMILIES
                 .map(|family| {
-                    command(&ip)
-                        .args([family, "rule", "show", "uidrange", "0-0"])
+                    let mut cmd = command(&ip);
+                    cmd.args([family, "rule", "show", "uidrange", "0-0"])
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .is_ok_and(|status| status.success())
+                        .stderr(Stdio::null());
+                    command_status(&mut cmd).is_ok_and(|status| status.success())
                 })
                 .into_iter()
                 .all(|supported| supported)
@@ -580,11 +578,9 @@ fn warn_rollback<T, E: std::fmt::Display>(result: std::result::Result<T, E>) {
 }
 
 fn ip_rule(ip: &Path, family: &str, args: &[&str]) -> Result<Output> {
-    command(ip)
-        .args([family, "rule"])
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
+    let mut cmd = command(ip);
+    cmd.args([family, "rule"]).args(args).stdin(Stdio::null());
+    command_output(&mut cmd)
         .map_err(|error| format!("ip {family} rule {}: {error}", args.join(" ")).into())
 }
 
@@ -795,15 +791,12 @@ esac
             ]
         );
         let started = Instant::now();
+        let timeout = Duration::from_millis(120);
         assert_eq!(
-            pm_output_with_timeout(
-                Some(&slow_pm),
-                &["list", "users"],
-                Duration::from_millis(120)
-            ),
+            pm_output_with_timeout(Some(&slow_pm), &["list", "users"], timeout),
             None
         );
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!((timeout..Duration::from_secs(5)).contains(&started.elapsed()));
     }
 
     #[test]

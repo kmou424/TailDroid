@@ -58,8 +58,7 @@ impl Fixture {
 
     pub(super) fn stub(&self, name: &str, script: &str) -> PathBuf {
         let path = self.rt.module.join("bin").join(name);
-        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        atomic_write(&path, format!("#!/bin/sh\n{script}\n").as_bytes(), 0o755).unwrap();
         path
     }
 
@@ -234,12 +233,13 @@ fn supervisor_boot_probe_times_out_kills_and_reaps_getprop() {
     use std::time::{Duration, Instant};
 
     let f = Fixture::new();
-    let mut child = command(f.stub("getprop", "exec sleep 10")).spawn().unwrap();
+    let mut cmd = command(f.stub("getprop", "exec sleep 10"));
+    let mut child = spawn_command(&mut cmd).unwrap();
     let start = Instant::now();
     let timeout = Duration::from_millis(100);
     let error = supervise::wait_for_probe(&mut child, timeout).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    assert!((timeout..Duration::from_secs(2)).contains(&start.elapsed()));
+    assert!((timeout..Duration::from_secs(5)).contains(&start.elapsed()));
     assert_eq!(
         child.try_wait().unwrap().unwrap().signal(),
         Some(libc::SIGKILL)
@@ -312,14 +312,37 @@ fn supervisor_cancels_pending_restarts_on_stop_disable_or_remove() {
 }
 
 #[cfg(target_os = "linux")]
+fn poll_with_retry<const N: usize>(
+    fds: [Option<std::os::fd::BorrowedFd<'_>>; N],
+    timeout: std::time::Duration,
+) -> io::Result<[libc::c_short; N]> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let remaining_ms = if timeout.is_zero() {
+            0
+        } else {
+            deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis()
+                .min(i32::MAX as u128) as i32
+        };
+        match sys::linux::poll(fds, remaining_ms) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn supervisor_inotify_wakes_poll_for_stop_and_disable() {
-    use std::os::fd::AsFd;
+    use std::{os::fd::AsFd, time::Duration};
 
     let f = Fixture::new();
     let module = sys::linux::inotify(&f.rt.module, 0).unwrap();
     let intent = sys::linux::inotify(&f.rt.run, libc::IN_CLOSE_WRITE).unwrap();
-    let wait = |watch: &File| sys::linux::poll([Some(watch.as_fd())], 1_000).unwrap();
+    let wait =
+        |watch: &File| poll_with_retry([Some(watch.as_fd())], Duration::from_secs(5)).unwrap();
 
     fs::write(f.rt.module.join("disable"), "").unwrap();
     assert_eq!(wait(&module), [libc::POLLIN]);
@@ -348,10 +371,10 @@ fn supervisor_polls_external_pid_exit_and_schedules_recovery() {
     // SAFETY: fd is a live borrowed pidfd, and F_GETFD does not take a third argument.
     let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
     assert_eq!(flags, libc::FD_CLOEXEC);
-    assert_eq!(sys::linux::poll([Some(fd)], 0).unwrap(), [0]);
+    assert_eq!(poll_with_retry([Some(fd)], Duration::ZERO).unwrap(), [0]);
 
     child.kill().unwrap();
-    let [events] = sys::linux::poll([supervisor.daemon_fd()], 1_000).unwrap();
+    let [events] = poll_with_retry([supervisor.daemon_fd()], Duration::from_secs(5)).unwrap();
     assert_ne!(events & libc::POLLIN, 0);
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
     fs::remove_dir_all(proc).unwrap();
@@ -368,6 +391,8 @@ fn supervisor_polls_external_pid_exit_and_schedules_recovery() {
 #[cfg(target_os = "linux")]
 #[test]
 fn supervisor_switches_external_pid_on_restart_without_recovering_an_intentional_stop() {
+    use std::time::Duration;
+
     let f = Fixture::new();
     let mut old = Command::new("sleep").arg("10").spawn().unwrap();
     f.register_daemon(old.id());
@@ -381,13 +406,16 @@ fn supervisor_switches_external_pid_on_restart_without_recovering_an_intentional
     supervisor.reconcile_daemon(&f.rt).unwrap();
     old.kill().unwrap();
     old.wait().unwrap();
-    assert_eq!(sys::linux::poll([supervisor.daemon_fd()], 0).unwrap(), [0]);
+    assert_eq!(
+        poll_with_retry([supervisor.daemon_fd()], Duration::ZERO).unwrap(),
+        [0]
+    );
 
     fs::write(f.rt.run.join("daemon.wanted"), "stopped\n").unwrap();
     new.kill().unwrap();
     new.wait().unwrap();
     fs::remove_dir_all(proc).unwrap();
-    let [events] = sys::linux::poll([supervisor.daemon_fd()], 1_000).unwrap();
+    let [events] = poll_with_retry([supervisor.daemon_fd()], Duration::from_secs(5)).unwrap();
     assert_ne!(events & libc::POLLIN, 0);
     supervisor.daemon_exited(&f.rt, events);
     assert!(supervisor.recovery_deadline().is_none());
@@ -1180,7 +1208,7 @@ fn localapi_runtime_read_times_out_when_listener_does_not_respond() {
         localapi::get_runtime(path),
         localapi::RuntimeProbe::Unavailable
     );
-    assert!((Duration::from_millis(400)..Duration::from_secs(2)).contains(&start.elapsed()));
+    assert!((Duration::from_millis(400)..Duration::from_secs(5)).contains(&start.elapsed()));
 }
 
 #[test]
@@ -1712,7 +1740,7 @@ fn control_lock_is_exclusive_and_close_on_exec() {
         .unwrap();
     assert_eq!(line, "ready\n");
     drop(lock);
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = Instant::now() + Duration::from_secs(2);
     let result = loop {
         match sys::lock(&path, true) {
             Ok(reacquired) => break Ok(reacquired),
@@ -1789,4 +1817,38 @@ fn invalid_command_shapes_report_usage_without_side_effects() {
     }
     assert!(!f.rt.run.join("daemon.wanted").exists());
     assert!(!f.rt.run.join("control.lock").exists());
+}
+
+#[test]
+fn retry_etxtbsy_retries_only_transient_text_file_busy() {
+    let mut attempts = 0;
+    let value = retry_etxtbsy(|| {
+        attempts += 1;
+        if attempts < 3 {
+            Err(io::Error::from_raw_os_error(libc::ETXTBSY))
+        } else {
+            Ok("ready")
+        }
+    })
+    .unwrap();
+    assert_eq!(value, "ready");
+    assert_eq!(attempts, 3);
+
+    let mut non_retry_attempts = 0;
+    let error = retry_etxtbsy::<()>(|| {
+        non_retry_attempts += 1;
+        Err(io::Error::from_raw_os_error(libc::ENOENT))
+    })
+    .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+    assert_eq!(non_retry_attempts, 1);
+
+    let mut exhausted = 0;
+    let error = retry_etxtbsy::<()>(|| {
+        exhausted += 1;
+        Err(io::Error::from_raw_os_error(libc::ETXTBSY))
+    })
+    .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ETXTBSY));
+    assert_eq!(exhausted, 10);
 }

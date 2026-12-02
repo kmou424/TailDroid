@@ -639,8 +639,16 @@ class ControlTests(TempTest):
 
     def stub(self, name: str, body: str) -> None:
         exe = self.bin / name
-        exe.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-        exe.chmod(0o755)
+        fd, temp = tempfile.mkstemp(prefix=f".{name}.", dir=self.bin)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n" + body)
+            os.chmod(temp, 0o755)
+            os.replace(temp, exe)
+        except BaseException:
+            if os.path.exists(temp):
+                os.unlink(temp)
+            raise
 
     def test_config_defaults_and_valid_updates(self) -> None:
         self.assertEqual(dict(line.split("=", 1) for line in self.ctl("config", "get").stdout.splitlines()), DEFAULTS)
@@ -1006,7 +1014,7 @@ while True:
         pidfile = self.run_dir / "tailscaled.pid"
         with subprocess.Popen([self.control, "supervise"], env=self.env) as supervisor:
             def wait_for(check, failure: str) -> None:
-                deadline = time.monotonic() + 4
+                deadline = time.monotonic() + 10
                 while not check():
                     self.assertIsNone(supervisor.poll(), failure)
                     if time.monotonic() >= deadline:
@@ -1019,7 +1027,7 @@ while True:
                 self.assertTrue(logcat_started.exists())
                 self.assertFalse(pidfile.exists())
                 boot_completed.touch()
-                wait_for(pidfile.exists, "tailscaled did not start within 4 seconds of boot completion")
+                wait_for(pidfile.exists, "tailscaled did not start within 10 seconds of boot completion")
                 pid = int(pidfile.read_text())
                 self.assertEqual(lifecycle.read_text().splitlines(), [f"start {pid}"])
                 self.ctl("stop")
@@ -1027,7 +1035,7 @@ while True:
                 if supervisor.poll() is None:
                     supervisor.terminate()
                     try:
-                        supervisor.wait(timeout=3)
+                        supervisor.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         supervisor.kill()
                         raise

@@ -121,11 +121,10 @@ pub(crate) fn boot_probe(mut cmd: Command, timeout: Duration) -> io::Result<bool
     let (output, writer) = UnixStream::pair()?;
     // A descendant retaining stdout must not block the supervisor after getprop exits.
     output.set_nonblocking(true)?;
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::from(OwnedFd::from(writer)))
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    let mut child = crate::spawn_command(&mut cmd)?;
     drop(cmd);
     if !wait_for_probe(&mut child, timeout)?.success() {
         return Ok(false);
@@ -691,8 +690,8 @@ mod linux {
                         "boot_progress_enable_screen:I",
                     ])
                     .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
+                    .stderr(Stdio::null());
+                    crate::spawn_command(&mut cmd)
                 })
                 .map(|mut child| Self {
                     output: child.stdout.take().expect("piped logcat stdout"),
