@@ -5,5 +5,5 @@ case "$0" in
   *) MODDIR=. ;;
 esac
 cd -P "$MODDIR" || exit 1
-export TAILDROID_MODDIR=$PWD
+export TAILDROID_MODDIR="$PWD"
 exec "$TAILDROID_MODDIR/bin/taildroid-ctl" supervise
