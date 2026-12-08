@@ -3,7 +3,7 @@
 - **Status:** Implemented (`efba5ee`..`37675f9`)
 - **Date:** 2026-12-01
 - **Interactive Prototype:** [`ui-prototype.html`](ui-prototype.html)
-- **Governing Design System:** [`docs/design/ui-design-system.md`](../../../design/ui-design-system.md) & [`docs/design/ui-screens.md`](../../../design/ui-screens.md)
+- **Governing Design System:** [`docs/standards/ui-design-system.md`](../../../standards/ui-design-system.md) & [`docs/design/ui-screens.md`](../../../design/ui-screens.md)
 
 ## 1. Motivation & Scope
 
@@ -106,3 +106,7 @@ Every occurrence of `·` across `app/src/main/` MUST be replaced as specified be
 2. Go unit tests (`go test -race ./wgengine/router/osrouter ./feature/taildroid`): verify `androidIPRules` uses `SuppressPrefixlen == 0` with zero hardcoded `100.64.0.0/10` / `fd7a:115c:a1e0::/48`.
 3. Gradle checks (`ktlintCheck`, `testDebugUnitTest`, `ToolkitIsolationTest`, `TaildroidContrastTest`, `just verify release`) + `rg "[·・•‧]" app/src/main/` returning zero matches.
 4. Live on-device verification on `emulator-5580`: verify `ip -4 rule list` / `ip -6 rule list` shows `pref 12500 ... lookup 52 suppress_prefixlength 0`, verify `SplitTunnelScreen` renders Mode dropdown, Off hides list, top-right `⋮` menu has `Show system apps` `Checkbox`, 3-line app rows with `Checkbox`, Pull-to-Refresh, and zero `Copy mihomo Config` row on `RuntimeScreen`.
+
+## Result
+
+Implemented in commits `efba5ee`..`37675f9` (backfilled closure section during `wow-docsify` migration): shipped the redesigned `SplitTunnelScreen`, multi-user/Dual App UID resolution in `ctl/src/split_tunnel.rs`, middle-dot (`·`) typography cleanup across `app/src/main/`, `lookup 52 suppress_prefixlength 0` Tailnet CIDR de-hardcoding in `03-android-routing-and-iptables.patch`, and removal of the `Copy mihomo Config` helper.

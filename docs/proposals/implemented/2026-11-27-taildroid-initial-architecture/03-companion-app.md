@@ -23,7 +23,7 @@ Build the `TailDroid` **Companion app** (`TailDroid`, `moe.kmou424.taildroid`) c
 
 The Coordinator owns the UI/UX specification; implementation workers execute strictly against the durable design docs and interactive prototype without inventing alternate layouts, ad-hoc colors, or hybrid widgets:
 
-- Project UI design system: [docs/design/ui-design-system.md](../../../design/ui-design-system.md)
+- Project UI design system: [docs/standards/ui-design-system.md](../../../standards/ui-design-system.md)
 - Per-screen specifications: [docs/design/ui-screens.md](../../../design/ui-screens.md)
 - Interactive dual-theme prototype: [ui-prototype.html](ui-prototype.html)
 

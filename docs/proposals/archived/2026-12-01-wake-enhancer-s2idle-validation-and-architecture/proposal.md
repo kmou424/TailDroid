@@ -1,6 +1,6 @@
 # Proposal: Wake Enhancer Unplugged `s2idle` Validation and Capability-Gated Architecture
 
-Status: Archived (Wave 0 hardware validation completed on 2026-12-02; Phase 2 superseded by [`2026-12-02-android-mobile-deep-adaptation`](../../proposed/2026-12-02-android-mobile-deep-adaptation/proposal.md))
+Status: Archived (Wave 0 hardware validation completed on 2026-12-02; Phase 2 superseded by [`2026-12-02-android-mobile-deep-adaptation`](../../implemented/2026-12-02-android-mobile-deep-adaptation/proposal.md))
 Governing ADRs & Research: [`ADR-0002`](../../../adr/0002-canonical-module-contract-and-zero-polling-lifecycle.md), [`docs/research/wake-on-connect-sleep/README.md`](../../../research/wake-on-connect-sleep/README.md), [`docs/research/wake-on-connect-sleep/2026-11-26-tailscale-android-sleep-and-wake-on-connect.md`](../../../research/wake-on-connect-sleep/2026-11-26-tailscale-android-sleep-and-wake-on-connect.md)
 
 ## Problem
@@ -100,3 +100,5 @@ After Phase 1 measurements are recorded in a dated report under `docs/research/w
   - [x] Experiment 4: Disposable `app_process` `TcpSocketKeepalive` hardware offload probe (`onStarted(30s)` in `8–18 ms` under `u:r:shell:s0`, `11.8/min` suspend rate, 1-byte wake in **`88 ms`**; `u:r:ksu:s0` FD-transfer & `TCP_REPAIR` `onDataReceived()` constraints proven)
   - [x] Record measured evidence in `docs/research/wake-on-connect-sleep/2026-12-02-pandora-s2idle-and-wake-validation.md` & update `README.md`
 - [ ] **Evidence Gate:** Present measured results to owner and confirm Phase 2 production scope (`tcp-offload` primary vs. optional Wi-Fi `ipv6-wg`, plus cellular 1-slot + boot-time SELinux check) before implementing `ctl/` and `app/` changes
+
+Replaced by: docs/proposals/implemented/2026-12-02-android-mobile-deep-adaptation/proposal.md

@@ -1,7 +1,7 @@
 # Proposal: Android Mobile Deep Adaptation for `tailscaled` and Root Module
 
 Accepted: 2026-12-02
-Governing ADRs, Design & Research: [`ADR-0001`](../../../adr/0001-upstream-tailscaled-patch-port.md), [`ADR-0002`](../../../adr/0002-canonical-module-contract-and-zero-polling-lifecycle.md), [`ADR-0004`](../../../adr/0004-clean-room-dual-theme-companion-app.md), [`docs/design/ui-screens.md`](../../../design/ui-screens.md), [`docs/research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md`](../../../research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md), [`docs/research/wake-on-connect-sleep/2026-12-02-pandora-s2idle-and-wake-validation.md`](../../../research/wake-on-connect-sleep/2026-12-02-pandora-s2idle-and-wake-validation.md)
+Governing ADRs, Design & Research: [`ADR-0001`](../../../adr/0001-source-built-patch-driven-tailscaled-port.md), [`ADR-0002`](../../../adr/0002-canonical-module-contract-and-zero-polling-lifecycle.md), [`ADR-0004`](../../../adr/0004-clean-room-dual-theme-companion-app.md), [`docs/design/ui-screens.md`](../../../design/ui-screens.md), [`docs/research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md`](../../../research/wake-on-connect-sleep/2026-12-02-tailscaled-mobile-sleep-and-network-audit.md), [`docs/research/wake-on-connect-sleep/2026-12-02-pandora-s2idle-and-wake-validation.md`](../../../research/wake-on-connect-sleep/2026-12-02-pandora-s2idle-and-wake-validation.md)
 
 ## Problem
 

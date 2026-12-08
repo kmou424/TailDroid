@@ -2,7 +2,7 @@
 
 Accepted: 2026-12-01
 Interactive prototype: [`ui-prototype.html`](ui-prototype.html)
-Governing design system: [`docs/design/ui-design-system.md`](../../../design/ui-design-system.md) & [`docs/design/ui-screens.md`](../../../design/ui-screens.md)
+Governing design system: [`docs/standards/ui-design-system.md`](../../../standards/ui-design-system.md) & [`docs/design/ui-screens.md`](../../../design/ui-screens.md)
 
 ## Problem
 
