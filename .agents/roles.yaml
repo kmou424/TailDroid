@@ -1,0 +1,40 @@
+channels:
+  pi-bridge:
+    physical_isolation: true
+    per_server_mcp: true
+  native-subagent:
+    physical_isolation: false
+    per_server_mcp: false
+
+roles:
+  researcher:
+    duty: research
+    description: Read-only exploration across upstream tailscaled sources, ctl, Companion app, and docs returning primary-evidence findings and explicit unknowns.
+    executors:
+      agy:
+        channel: native-subagent
+        model: flash
+        profile: readonly
+        worktree: false
+        why: Fast native read-only exploration without spawning a worker pool run.
+
+  reviewer:
+    duty: review
+    description: Independent cross-model white-box adversarial reviewer verifying TailDroid ADRs, root security boundaries, UI toolkit isolation, and runtime correctness with strict Review JSON output.
+    prompt_file: .agents/prompts/reviewer.md
+    executors:
+      agy:
+        channel: pi-bridge
+        profile: readonly
+        worktree: false
+        why: Fresh cross-model read-only pass breaking single-model confirmation bias (personal model pinned in gitignored .agents/roles.local.yaml).
+
+  implementer:
+    duty: implement
+    description: Spec-bound implementer delivering settled slices in an isolated Git worktree and running real build/test checks while leaving Git delivery to the coordinator.
+    executors:
+      agy:
+        channel: pi-bridge
+        profile: edit
+        worktree: true
+        why: Isolated worktree execution for parallel or multi-file slices across Go, Rust, Kotlin, and Python (personal model pinned in gitignored .agents/roles.local.yaml).

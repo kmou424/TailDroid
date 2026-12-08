@@ -28,6 +28,9 @@
 # Disposable workspace scratch (outside documentation contract)
 /.scratch/
 
+# Local per-developer agent executor overrides
+/.agents/roles.local.yaml
+
 # IDE and OS files
 /.idea/
 /.vscode/
