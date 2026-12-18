@@ -1237,10 +1237,10 @@ index 0000000..52ca16d
 +
 +func FlushAndroidDNSOnNetworkChange(*netmon.ChangeDelta) bool { return false }
 diff --git a/net/dnscache/dnscache.go b/net/dnscache/dnscache.go
-index 74b2920..70f3fdd 100644
+index 067c377..c7434f9 100644
 --- a/net/dnscache/dnscache.go
 +++ b/net/dnscache/dnscache.go
-@@ -147,10 +147,25 @@ type Resolver struct {
+@@ -161,10 +161,25 @@ type Resolver struct {
  	// be added to all log messages printed with this logger.
  	Logf logger.Logf
  
@@ -1269,7 +1269,7 @@ index 74b2920..70f3fdd 100644
  }
  
  // ipRes is the type used by the Resolver.sf singleflight group.
-@@ -269,13 +284,14 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+@@ -283,13 +298,14 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
  		return ip, zaddr, []netip.Addr{ip}, nil
  	}
  
@@ -1287,7 +1287,7 @@ index 74b2920..70f3fdd 100644
  		if err != nil {
  			return ret, err
  		}
-@@ -301,13 +317,13 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+@@ -315,21 +331,24 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
  	}
  }
  
@@ -1303,8 +1303,20 @@ index 74b2920..70f3fdd 100644
 +	return zaddr, zaddr, nil, r.cacheGeneration, false
  }
  
- func (r *Resolver) lookupIPCacheExpired(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, ok bool) {
-@@ -336,8 +352,8 @@ func (r *Resolver) lookupTimeoutForHost(host string) time.Duration {
+ // expireIPCache marks host's cache entry, if any, as expired by zeroing
+ // its expires time, so the next lookup goes to the network. The entry
+ // remains available to [Resolver.UseLastGood].
+-func (r *Resolver) expireIPCache(host string) {
++func (r *Resolver) expireIPCache(host string, generation uint64) {
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
++	if generation != r.cacheGeneration {
++		return
++	}
+ 	if ent, ok := r.ipCache[host]; ok {
+ 		ent.expires = time.Time{}
+ 		r.ipCache[host] = ent
+@@ -362,8 +381,8 @@ func (r *Resolver) lookupTimeoutForHost(host string) time.Duration {
  	return 10 * time.Second
  }
  
@@ -1315,7 +1327,7 @@ index 74b2920..70f3fdd 100644
  		r.dlogf("%q found in cache as %v", host, ip)
  		return ip, ip6, allIPs, nil
  	}
-@@ -412,11 +428,11 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
+@@ -441,11 +460,11 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
  			}
  		}
  	}
@@ -1329,7 +1341,7 @@ index 74b2920..70f3fdd 100644
  	if ip.IsPrivate() {
  		// Don't cache obviously wrong entries from captive portals.
  		// TODO: use DoH or DoT for the forwarding resolver?
-@@ -436,6 +452,9 @@ func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []net
+@@ -465,6 +484,9 @@ func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []net
  
  	r.mu.Lock()
  	defer r.mu.Unlock()
@@ -1339,6 +1351,24 @@ index 74b2920..70f3fdd 100644
  	if r.ipCache == nil {
  		r.ipCache = make(map[string]ipCacheEntry)
  	}
+@@ -528,7 +550,7 @@ func (d *dialer) DialContext(ctx context.Context, network, address string) (retC
+ 		}
+ 	}()
+ 
+-	ip, _, allIPs, fromCache := d.dnsCache.lookupIPCache(host)
++	ip, _, allIPs, generation, fromCache := d.dnsCache.lookupIPCache(host)
+ 	if fromCache {
+ 		d.dnsCache.dlogf("%q = %v (cached)", host, ip)
+ 	} else {
+@@ -545,7 +567,7 @@ func (d *dialer) DialContext(ctx context.Context, network, address string) (retC
+ 
+ 	// The cached IPs might be stale. Expire the cache entry (keeping it
+ 	// around for UseLastGood) and look up host again, dialing any new IPs.
+-	d.dnsCache.expireIPCache(host)
++	d.dnsCache.expireIPCache(host, generation)
+ 	if _, _, allIPs, err2 := d.dnsCache.LookupIP(ctx, host); err2 == nil {
+ 		if c, err2 := dc.raceDial(ctx, allIPs); err2 == nil {
+ 			return c, nil
 diff --git a/net/dnscache/flush_test.go b/net/dnscache/flush_test.go
 new file mode 100644
 index 0000000..a773f96

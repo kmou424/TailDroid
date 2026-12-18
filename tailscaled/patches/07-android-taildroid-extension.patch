@@ -1567,6 +1567,7 @@ new file mode 100644
 +
 +var defaultNotifyExec func(ctx context.Context, finalPath, sender string) error
 diff --git a/feature/taildrop/ext.go b/feature/taildrop/ext.go
+index 852104c..4f78b32 100644
 --- a/feature/taildrop/ext.go
 +++ b/feature/taildrop/ext.go
 @@ -67,7 +67,7 @@ type Extension struct {
@@ -1678,18 +1679,14 @@ diff --git a/feature/taildrop/ext.go b/feature/taildrop/ext.go
  func (e *Extension) fileRoot(uid tailcfg.UserID, activeLogin string) (root string, isDirect bool) {
  	if v := e.directFileRoot; v != "" {
  		return v, true
-@@ -242,7 +269,10 @@ func (e *Extension) Clock() tstime.Clock {
- }
- 
+@@ -244,6 +271,7 @@ func (e *Extension) Clock() tstime.Clock {
  func (e *Extension) Shutdown() error {
--	e.manager().Shutdown() // no-op on nil receiver
-+	e.mu.Lock()
-+	defer e.mu.Unlock()
+ 	e.mu.Lock()
+ 	defer e.mu.Unlock()
 +	e.closed = true
-+	e.setMgrLocked(nil)
+ 	e.setMgrLocked(nil)
  	return nil
  }
- 
 diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
 index 79c53dd..303a27b 100644
 --- a/feature/taildrop/paths.go
@@ -1932,14 +1929,27 @@ diff --git a/feature/taildrop/send.go b/feature/taildrop/send.go
  	m.totalReceived.Add(1)
  	m.opts.SendFileNotify()
 diff --git a/feature/taildrop/send_test.go b/feature/taildrop/send_test.go
+index 0c9f37b..2001f55 100644
 --- a/feature/taildrop/send_test.go
 +++ b/feature/taildrop/send_test.go
-@@ -39,4 +39,4 @@
+@@ -33,7 +33,7 @@ func TestPutFileSymlink(t *testing.T) {
+ 			mgr := managerOptions{Logf: t.Logf, fileOps: fops, DirectFileMode: true}.New()
+ 			t.Cleanup(mgr.Shutdown)
+ 
+-			if _, err := mgr.PutFile(id, "file.txt", strings.NewReader("payload"), offset, 7); err == nil {
++			if _, err := mgr.PutFile(id, "file.txt", "", strings.NewReader("payload"), offset, 7); err == nil {
+ 				t.Fatal("PutFile succeeded through a symlink outside the Taildrop root")
+ 			}
+ 			got, err := os.ReadFile(outside)
+@@ -72,7 +72,7 @@ func TestPutFile(t *testing.T) {
+ 			t.Cleanup(mgr.Shutdown)
+ 
  			id := clientID("0")
 -			n, err := mgr.PutFile(id, "file.txt", strings.NewReader(content), 0, int64(len(content)))
 +			n, err := mgr.PutFile(id, "file.txt", "", strings.NewReader(content), 0, int64(len(content)))
  			if err != nil {
  				t.Fatalf("PutFile error: %v", err)
+ 			}
 diff --git a/feature/taildrop/taildrop.go b/feature/taildrop/taildrop.go
 --- a/feature/taildrop/taildrop.go
 +++ b/feature/taildrop/taildrop.go

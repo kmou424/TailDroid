@@ -822,7 +822,7 @@ index 0000000..c05f26f
 +	}
 +}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index b7f0146..8bb4e79 100644
+index 58b6963..f0877ca 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
 @@ -52,6 +52,8 @@
@@ -833,8 +833,8 @@ index b7f0146..8bb4e79 100644
 +	memstore "tailscale.com/ipn/store/mem"
  	"tailscale.com/log/sockstatlog"
  	"tailscale.com/logpolicy"
- 	"tailscale.com/net/dns"
-@@ -9381,8 +9383,22 @@ func maybeUsernameOf(actor ipnauth.Actor) string {
+ 	"tailscale.com/logtail"
+@@ -9736,8 +9738,22 @@ func maybeUsernameOf(actor ipnauth.Actor) string {
  )
  
  func (b *LocalBackend) stateEncrypted() opt.Bool {
@@ -860,7 +860,7 @@ index b7f0146..8bb4e79 100644
  	case "darwin":
  		switch {
 diff --git a/net/captivedetection/captivedetection.go b/net/captivedetection/captivedetection.go
-index 024d136..f8dd4a4 100644
+index dd0950c..f3bad58 100644
 --- a/net/captivedetection/captivedetection.go
 +++ b/net/captivedetection/captivedetection.go
 @@ -18,7 +18,6 @@
@@ -1008,28 +1008,25 @@ index 024d136..f8dd4a4 100644
  
  	dl := &net.Dialer{
  		Timeout: Timeout,
- 		Control: func(network, address string, c syscall.RawConn) error {
+ 		ControlContext: func(_ context.Context, network, address string, c syscall.RawConn) error {
 -			return setSocketInterfaceIndex(c, ifIndex, d.logf)
 +			return setSocketInterfaceIndex(c, route.ifIndex, d.logf)
  		},
  	}
  
 diff --git a/net/captivedetection/captivedetection_test.go b/net/captivedetection/captivedetection_test.go
-index 6b09ca0..71d53f0 100644
+index 7ba5f4b..f4b794d 100644
 --- a/net/captivedetection/captivedetection_test.go
 +++ b/net/captivedetection/captivedetection_test.go
-@@ -5,8 +5,10 @@
- 
- import (
- 	"context"
-+	"net"
+@@ -9,6 +9,7 @@
+ 	"net"
  	"net/http"
  	"net/http/httptest"
 +	"net/netip"
  	"net/url"
  	"runtime"
  	"strconv"
-@@ -37,6 +39,35 @@ func TestAvailableEndpointsAlwaysAtLeastTwo(t *testing.T) {
+@@ -40,6 +41,34 @@ func TestAvailableEndpointsAlwaysAtLeastTwo(t *testing.T) {
  	}
  }
  
@@ -1061,11 +1058,10 @@ index 6b09ca0..71d53f0 100644
 +		}
 +	}
 +}
-+
- func TestDetectCaptivePortalReturnsFalse(t *testing.T) {
- 	d := NewDetector(t.Logf)
- 	found := d.Detect(context.Background(), netmon.NewStatic(), nil, 0)
-@@ -150,3 +181,17 @@ func TestAgainstDERPHandler(t *testing.T) {
+ // localDERPMap returns a DERPMap whose nodes are local HTTP servers using
+ // the given handlers, and a counter of requests they received.
+ // Callers pass at least five handlers so that detectOnInterface never
+@@ -208,3 +237,17 @@ func TestAgainstDERPHandler(t *testing.T) {
  		t.Errorf("verifyCaptivePortalEndpoint = %v, want false", found)
  	}
  }
@@ -1084,6 +1080,7 @@ index 6b09ca0..71d53f0 100644
 +	}
 +}
 diff --git a/net/captivedetection/endpoints.go b/net/captivedetection/endpoints.go
+index 6911519..32c5062 100644
 --- a/net/captivedetection/endpoints.go
 +++ b/net/captivedetection/endpoints.go
 @@ -8,8 +8,10 @@
@@ -1097,12 +1094,10 @@ diff --git a/net/captivedetection/endpoints.go b/net/captivedetection/endpoints.
  
  	"go4.org/mem"
  	"tailscale.com/net/dnsfallback"
-@@ -41,6 +43,15 @@
- 	default:
- 		return fmt.Sprintf("EndpointProvider(%d)", p)
+@@ -43,6 +45,15 @@ func (p EndpointProvider) String() string {
  	}
-+}
-+
+ }
+ 
 +func (e Endpoint) challenge() string {
 +	host := e.URL.Host
 +	if strings.HasPrefix(host, "[") {
@@ -1110,10 +1105,12 @@ diff --git a/net/captivedetection/endpoints.go b/net/captivedetection/endpoints.
 +		host = e.URL.Hostname()
 +	}
 +	return "ts_" + host
- }
- 
++}
++
  // Endpoint represents a URL that can be used to detect a captive portal, along with the expected
-@@ -80,7 +91,8 @@
+ // result of the HTTP request.
+ type Endpoint struct {
+@@ -80,7 +91,8 @@ func (e Endpoint) Equal(other Endpoint) bool {
  func availableEndpoints(derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.DERPRegionID, logf logger.Logf, goos string) []Endpoint {
  	endpoints := []Endpoint{}
  
@@ -1123,7 +1120,7 @@ diff --git a/net/captivedetection/endpoints.go b/net/captivedetection/endpoints.
  		// When the client first starts, we don't have a DERPMap in LocalBackend yet. In this case,
  		// we use the static DERPMap from dnsfallback.
  		logf("captivedetection: current DERPMap is empty, using map from dnsfallback")
-@@ -93,36 +105,51 @@
+@@ -93,36 +105,60 @@ func availableEndpoints(derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.
  			continue
  		}
  		for _, node := range region.Nodes {
@@ -1143,26 +1140,20 @@ diff --git a/net/captivedetection/endpoints.go b/net/captivedetection/endpoints.
  			}
 -			e := Endpoint{u, http.StatusNoContent, "", true, p}
 -			endpoints = append(endpoints, e)
--		}
--	}
--
--	// Let's also try the default Tailscale coordination server and admin console.
--	// These are likely to be blocked on some networks.
--	appendTailscaleEndpoint := func(urlString string) {
--		u, err := url.Parse(urlString)
--		if err != nil {
--			logf("captivedetection: failed to parse Tailscale URL %q: %v", urlString, err)
--			return
--		}
--		endpoints = append(endpoints, Endpoint{u, http.StatusNoContent, "", false, Tailscale})
--	}
--	appendTailscaleEndpoint("http://controlplane.tailscale.com/generate_204")
--	appendTailscaleEndpoint("http://login.tailscale.com/generate_204")
-+			addrs := []string{node.IPv4}
-+			if goos == "android" {
-+				addrs = append(addrs, node.IPv6)
++			if goos != "android" {
++				if node.IPv4 == "" {
++					continue
++				}
++				str := "http://" + node.IPv4 + "/generate_204"
++				u, err := url.Parse(str)
++				if err != nil {
++					logf("captivedetection: failed to parse DERP node URL %q: %v", str, err)
++					continue
++				}
++				endpoints = append(endpoints, Endpoint{u, http.StatusNoContent, "", true, p})
++				continue
 +			}
-+			for _, addr := range addrs {
++			for _, addr := range []string{node.IPv4, node.IPv6} {
 +				ip, err := netip.ParseAddr(addr)
 +				if err != nil || ip.IsUnspecified() {
 +					continue
@@ -1174,9 +1165,16 @@ diff --git a/net/captivedetection/endpoints.go b/net/captivedetection/endpoints.
 +				u := &url.URL{Scheme: "http", Host: host, Path: "/generate_204"}
 +				endpoints = append(endpoints, Endpoint{u, http.StatusNoContent, "", true, p})
 +			}
-+		}
-+	}
-+
+ 		}
+ 	}
+ 
+-	// Let's also try the default Tailscale coordination server and admin console.
+-	// These are likely to be blocked on some networks.
+-	appendTailscaleEndpoint := func(urlString string) {
+-		u, err := url.Parse(urlString)
+-		if err != nil {
+-			logf("captivedetection: failed to parse Tailscale URL %q: %v", urlString, err)
+-			return
 +	if goos == "android" {
 +		// Portal checks must not resolve names through the default network or MagicDNS.
 +		if len(endpoints) == 0 && !usingFallback {
@@ -1192,14 +1190,17 @@ diff --git a/net/captivedetection/endpoints.go b/net/captivedetection/endpoints.
 +				return
 +			}
 +			endpoints = append(endpoints, Endpoint{u, http.StatusNoContent, "", false, Tailscale})
-+		}
+ 		}
+-		endpoints = append(endpoints, Endpoint{u, http.StatusNoContent, "", false, Tailscale})
 +		appendTailscaleEndpoint("http://controlplane.tailscale.com/generate_204")
 +		appendTailscaleEndpoint("http://login.tailscale.com/generate_204")
-+	}
+ 	}
+-	appendTailscaleEndpoint("http://controlplane.tailscale.com/generate_204")
+-	appendTailscaleEndpoint("http://login.tailscale.com/generate_204")
  
  	// Sort the endpoints by provider so that we can prioritize DERP nodes in the preferred region, followed by
  	// any other DERP server elsewhere, then followed by Tailscale endpoints.
-@@ -145,7 +172,7 @@
+@@ -145,7 +181,7 @@ func (e Endpoint) responseLooksLikeCaptive(r *http.Response, logf logger.Logf) b
  
  	// If the endpoint supports the Tailscale challenge header, check that the response contains the expected header.
  	if e.SupportsTailscaleChallenge {
@@ -1761,9 +1762,10 @@ index 0000000..9ce063e
 +	}
 +}
 diff --git a/net/dns/manager.go b/net/dns/manager.go
+index 24f36ee..c79033d 100644
 --- a/net/dns/manager.go
 +++ b/net/dns/manager.go
-@@ -653,9 +653,35 @@
+@@ -656,9 +656,35 @@ func toIPsOnly(resolvers []*dnstype.Resolver) (ret []netip.Addr) {
  // The "family" parameter should indicate what type of DNS query this is:
  // either "tcp" or "udp".
  func (m *Manager) Query(ctx context.Context, bs []byte, family string, from netip.AddrPort) ([]byte, error) {
@@ -1800,22 +1802,21 @@ diff --git a/net/dns/manager.go b/net/dns/manager.go
  	default:
  		// continue
  	}
-@@ -663,9 +689,12 @@
+@@ -666,9 +692,12 @@ func (m *Manager) Query(ctx context.Context, bs []byte, family string, from neti
  	if n := atomic.AddInt32(&m.activeQueriesAtomic, 1); n > maxActiveQueries {
  		atomic.AddInt32(&m.activeQueriesAtomic, -1)
  		metricDNSQueryErrorQueue.Add(1)
 -		return nil, errFullQueue
--	}
--	defer atomic.AddInt32(&m.activeQueriesAtomic, -1)
 +		return errFullQueue
-+	}
+ 	}
+-	defer atomic.AddInt32(&m.activeQueriesAtomic, -1)
 +	return nil
 +}
 +
 +func (m *Manager) query(ctx context.Context, bs []byte, family string, from netip.AddrPort) ([]byte, error) {
- 	outbs, err := m.resolver.Query(ctx, bs, family, from)
+ 	res, err := m.resolver.Query(ctx, bs, family, from)
  	if err != nil {
- 		return outbs, err
+ 		return nil, err
 diff --git a/net/dns/manager_android.go b/net/dns/manager_android.go
 index 98f8e07..5f7945b 100644
 --- a/net/dns/manager_android.go
@@ -2305,10 +2306,10 @@ index 3e22a83..f540483 100644
  	case "darwin":
  		// /etc/resolv.conf is a lie and only says one upstream DNS
 diff --git a/net/dnscache/dnscache.go b/net/dnscache/dnscache.go
-index 70f3fdd..3cf9706 100644
+index c7434f9..e5e6767 100644
 --- a/net/dnscache/dnscache.go
 +++ b/net/dnscache/dnscache.go
-@@ -152,6 +152,7 @@ type Resolver struct {
+@@ -166,6 +166,7 @@ type Resolver struct {
  	mu              syncs.Mutex
  	ipCache         map[string]ipCacheEntry
  	cacheGeneration uint64
@@ -2316,7 +2317,7 @@ index 70f3fdd..3cf9706 100644
  }
  
  type lookupKey struct {
-@@ -166,6 +167,9 @@ func (r *Resolver) FlushCaches() {
+@@ -180,6 +181,9 @@ func (r *Resolver) FlushCaches() {
  	defer r.mu.Unlock()
  	r.ipCache = nil
  	r.cacheGeneration++
@@ -2326,8 +2327,8 @@ index 70f3fdd..3cf9706 100644
  }
  
  // ipRes is the type used by the Resolver.sf singleflight group.
-@@ -181,7 +185,7 @@ type ipCacheEntry struct {
- 	expires time.Time
+@@ -195,7 +199,7 @@ type ipCacheEntry struct {
+ 	expires time.Time    // fresh until then; zero means expired (see expireIPCache)
  }
  
 -func (r *Resolver) fwd() *net.Resolver {
@@ -2335,7 +2336,7 @@ index 70f3fdd..3cf9706 100644
  	if r.Forward != nil {
  		return r.Forward
  	}
-@@ -284,14 +288,14 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+@@ -298,14 +302,14 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
  		return ip, zaddr, []netip.Addr{ip}, nil
  	}
  
@@ -2352,7 +2353,7 @@ index 70f3fdd..3cf9706 100644
  		if err != nil {
  			return ret, err
  		}
-@@ -317,13 +321,17 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
+@@ -331,13 +335,17 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
  	}
  }
  
@@ -2372,8 +2373,8 @@ index 70f3fdd..3cf9706 100644
 +	return zaddr, zaddr, nil, r.cacheGeneration, fwd, false
  }
  
- func (r *Resolver) lookupIPCacheExpired(host string) (ip, ip6 netip.Addr, allIPs []netip.Addr, ok bool) {
-@@ -352,8 +360,8 @@ func (r *Resolver) lookupTimeoutForHost(host string) time.Duration {
+ // expireIPCache marks host's cache entry, if any, as expired by zeroing
+@@ -381,8 +389,8 @@ func (r *Resolver) lookupTimeoutForHost(host string) time.Duration {
  	return 10 * time.Second
  }
  
@@ -2384,7 +2385,7 @@ index 70f3fdd..3cf9706 100644
  		r.dlogf("%q found in cache as %v", host, ip)
  		return ip, ip6, allIPs, nil
  	}
-@@ -366,7 +374,7 @@ func (r *Resolver) lookupIP(ctx context.Context, host string, generation uint64)
+@@ -395,7 +403,7 @@ func (r *Resolver) lookupIP(ctx context.Context, host string, generation uint64)
  	if r.LookupIPForTest != nil && testenv.InTest() {
  		ips, err = r.LookupIPForTest(ctx, host)
  	} else {
@@ -2393,7 +2394,7 @@ index 70f3fdd..3cf9706 100644
  		if err != nil || len(ips) == 0 {
  			if resolver, ok := r.cloudHostResolver(); ok {
  				r.dlogf("resolving %q via cloud resolver", host)
-@@ -440,21 +448,18 @@ func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []net
+@@ -472,21 +480,18 @@ func (r *Resolver) addIPCache(host, src string, ip, ip6 netip.Addr, allIPs []net
  		return
  	}
  
@@ -2422,11 +2423,20 @@ index 70f3fdd..3cf9706 100644
  	if r.ipCache == nil {
  		r.ipCache = make(map[string]ipCacheEntry)
  	}
+@@ -550,7 +555,7 @@ func (d *dialer) DialContext(ctx context.Context, network, address string) (retC
+ 		}
+ 	}()
+ 
+-	ip, _, allIPs, generation, fromCache := d.dnsCache.lookupIPCache(host)
++	ip, _, allIPs, generation, _, fromCache := d.dnsCache.lookupIPCache(host)
+ 	if fromCache {
+ 		d.dnsCache.dlogf("%q = %v (cached)", host, ip)
+ 	} else {
 diff --git a/net/dnscache/flush_test.go b/net/dnscache/flush_test.go
-index a773f96..a2b1f2b 100644
+index a773f96..252b77c 100644
 --- a/net/dnscache/flush_test.go
 +++ b/net/dnscache/flush_test.go
-@@ -4,15 +4,96 @@
+@@ -4,15 +4,115 @@
  
  import (
  	"context"
@@ -2441,6 +2451,25 @@ index a773f96..a2b1f2b 100644
  	"github.com/stretchr/testify/require"
  )
  
++func TestLateDialFailureKeepsNewUplinkAnswer(t *testing.T) {
++	const host = "handoff.example."
++	addr := netip.MustParseAddr("198.51.100.2")
++	r := &Resolver{LookupIPForTest: func(context.Context, string) ([]netip.Addr, error) {
++		return []netip.Addr{addr}, nil
++	}}
++	_, _, _, old, _, _ := r.lookupIPCache(host)
++	r.FlushCaches()
++	_, _, _, err := r.LookupIP(t.Context(), host)
++	require.NoError(t, err)
++	r.expireIPCache(host, old)
++	got, _, _, current, _, ok := r.lookupIPCache(host)
++	require.True(t, ok)
++	require.Equal(t, addr, got)
++	r.expireIPCache(host, current)
++	_, _, _, _, _, ok = r.lookupIPCache(host)
++	require.False(t, ok)
++}
++
 +func TestFlushCachesRotatesNetResolver(t *testing.T) {
 +	oldIP := netip.MustParseAddr("198.51.100.1")
 +	newIP := netip.MustParseAddr("198.51.100.2")
@@ -2584,7 +2613,7 @@ index 0000000..9517771
 +	check(newIP)
 +}
 diff --git a/net/netcheck/netcheck.go b/net/netcheck/netcheck.go
-index 15f918c..f814285 100644
+index 8674b4b..b952209 100644
 --- a/net/netcheck/netcheck.go
 +++ b/net/netcheck/netcheck.go
 @@ -651,6 +651,17 @@ func (rs *reportState) anyUDP() bool {
@@ -2651,8 +2680,8 @@ index 15f918c..f814285 100644
  	}
  
  	stopSTUN()
-@@ -1810,6 +1821,15 @@ func (c *Client) nodeAddrPort(ctx context.Context, n *tailcfg.DERPNode, port int
- 	return zero, false
+@@ -1722,6 +1733,15 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+ 	}
  }
  
 +// FlushDNSCache invalidates this client's cached DNS answers after an uplink change.
@@ -2664,9 +2693,9 @@ index 15f918c..f814285 100644
 +	}
 +}
 +
- func regionHasDERPNode(r *tailcfg.DERPRegion) bool {
- 	for _, n := range r.Nodes {
- 		if !n.STUNOnly {
+ // nodeAddrPort returns the IP:port to send a STUN queries to for a given node.
+ //
+ // The provided port should be n.STUNPort, which may be negative to disable STUN.
 diff --git a/net/netmon/interfaces_linux.go b/net/netmon/interfaces_linux.go
 --- a/net/netmon/interfaces_linux.go
 +++ b/net/netmon/interfaces_linux.go

@@ -8,6 +8,34 @@ import org.junit.Test
 
 class PeerIdentityTest {
     @Test
+    fun preservesDistinctPeersAndNameFallbacksAcrossCoreVersions() {
+        for (version in listOf("1.104.7", "1.106.7")) {
+            val status =
+                TailscaleStatusParser.status(
+                    """
+                    {
+                      "Version":"$version",
+                      "BackendState":"Running",
+                      "Self":{"ID":"self","HostName":"phone","DNSName":"device.example."},
+                      "Peer":{
+                        "a":{"ID":"other","HostName":"phone","DNSName":"other.example.","FutureField":true},
+                        "b":{"ID":"dns","DNSName":"fallback.example."},
+                        "c":{"ID":"unnamed"}
+                      }
+                    }
+                    """.trimIndent(),
+                )
+            val runtime = RuntimeState(tailscale = status)
+            assertEquals(version, runtime.tailscaleVersion)
+            assertEquals("phone", runtime.peerById("self")!!.name)
+            assertEquals("phone", runtime.peerById("other")!!.name)
+            assertEquals("other.example.", runtime.peerById("other")!!.dnsName)
+            assertEquals("fallback.example", runtime.peerById("dns")!!.name)
+            assertEquals("unnamed", runtime.peerById("unnamed")!!.name)
+        }
+    }
+
+    @Test
     fun decodesStatusIdentityAndKeepsSelfOutOfRemoteConsumers() {
         val status =
             TailscaleStatusParser.status(

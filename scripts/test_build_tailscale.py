@@ -24,8 +24,9 @@ class ManifestTests(unittest.TestCase):
 
     def test_repository_pin(self):
         self.assertEqual(self.manifest["module"], "tailscale.com")
-        self.assertEqual(self.manifest["tag"], "v1.104.7")
-        self.assertEqual(self.manifest["gitCommit"], "cbc74fe48ef1b1649f69a4d9a602319427e25102")
+        self.assertEqual(self.manifest["tag"], "v1.106.7")
+        self.assertEqual(self.manifest["gitCommit"], "d2641f8fb86254fe12d145ff57e6846603ef0257")
+        self.assertEqual(self.manifest["sha256"], "2d94275c1370e6cf1e759fb292ba2b9907cf96de53094b9af19b12ae52abc38e")
         self.assertEqual(self.manifest["anet"], {
             "module": "github.com/wlynxg/anet",
             "version": "v0.0.5",
@@ -33,7 +34,7 @@ class ManifestTests(unittest.TestCase):
             "replaceVersion": "v0.0.6-0.20241226223613-d47f8b766b3c",
         })
         self.assertEqual(self.manifest["addedFeatureTags"], ["cli"])
-        self.assertEqual(build.version_metadata(self.manifest)["longVersion"], "1.104.7-tcbc74fe48")
+        self.assertEqual(build.version_metadata(self.manifest)["longVersion"], "1.106.7-td2641f8fb")
 
     def test_accepts_archive_for_same_commit(self):
         commit = self.manifest["gitCommit"]

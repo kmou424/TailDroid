@@ -503,28 +503,28 @@ index d06ae61..3abe74a 100644
  	for state, want := range map[ipn.State]string{
  		ipn.NoState:          "[Stopped]",
 diff --git a/ipn/ipnext/ipnext.go b/ipn/ipnext/ipnext.go
-index e683e48..b7d782f 100644
+index 967b57f..3fd9373 100644
 --- a/ipn/ipnext/ipnext.go
 +++ b/ipn/ipnext/ipnext.go
-@@ -418,6 +418,10 @@ type Hooks struct {
+@@ -427,6 +427,10 @@ type Hooks struct {
  	// or when the client disconnects and the network map is cleared.
  	OnNetMapToggle feature.Hooks[func(*netmap.NetworkMap)]
  
-+	// OnCollectServicesChange is called with LocalBackend.mu held when the
++	// OnCollectServicesChange runs with LocalBackend.mu held when the
 +	// control plane enables or disables collection of local services.
 +	OnCollectServicesChange feature.Hooks[func(bool)]
 +
- 	// OnSelfChange is called (with LocalBackend.mu held) when the self node
- 	// changes, including changing to nothing (an invalid view).
- 	OnSelfChange feature.Hooks[func(tailcfg.NodeView)]
+ 	// NetworkConfiguredChange is called with LocalBackend.mu held when the
+ 	// current node receives its initial network configuration or that
+ 	// configuration is cleared, including during a profile reset.
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index 25b31e4..b7f0146 100644
+index cd5ca0c..58b6963 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
-@@ -7484,6 +7484,14 @@ func (b *LocalBackend) setNetMapLocked(nm *netmap.NetworkMap) {
+@@ -7784,6 +7784,14 @@ func (b *LocalBackend) setNetMapLocked(nm *netmap.NetworkMap) {
  		login = cmp.Or(profileFromView(nm.UserProfiles[nm.User()]).LoginName, "<missing-profile>")
  	}
- 	discoChanged, routeChanged := b.currentNode().SetNetMap(nm)
+ 	res := b.currentNode().SetNetMap(nm)
 +	if collect := nm != nil && nm.CollectServices; collect != (oldNetMap != nil && oldNetMap.CollectServices) {
 +		for _, f := range b.extHost.Hooks().OnCollectServicesChange {
 +			f(collect)
@@ -533,9 +533,9 @@ index 25b31e4..b7f0146 100644
 +			b.doSetHostinfoFilterServicesLocked()
 +		}
 +	}
- 	b.setDataPlanePeerRoutes()
- 	if ms, ok := b.sys.MagicSock.GetOK(); ok {
- 		if nm != nil {
+ 	// A profile reset swaps in a fresh nodeBackend before clearing its map,
+ 	// so notify on every clear even if this node never received a map.
+ 	if !b.shutdownCalled && (oldNetMap == nil || nm == nil) {
 diff --git a/ipn/ipnlocal/local_test.go b/ipn/ipnlocal/local_test.go
 index b34da33..9a1a9b3 100644
 --- a/ipn/ipnlocal/local_test.go
@@ -989,7 +989,7 @@ index 52ca16d..68d0339 100644
 +func (*Manager) startAndroidDNSRefresh() {}
 +func (*Manager) RefreshAndroidDNS()      {}
 diff --git a/net/netcheck/netcheck.go b/net/netcheck/netcheck.go
-index 96785a6..15f918c 100644
+index 44cc55d..8674b4b 100644
 --- a/net/netcheck/netcheck.go
 +++ b/net/netcheck/netcheck.go
 @@ -89,14 +89,15 @@
@@ -1218,7 +1218,7 @@ index 96785a6..15f918c 100644
 -		var wg sync.WaitGroup
  		var need []*tailcfg.DERPRegion
  		for rid, reg := range dm.Regions {
- 			if !rs.haveRegionLatency(tailcfg.DERPRegionID(rid)) && regionHasDERPNode(reg) && !reg.Avoid && !reg.NoMeasureNoHome {
+ 			if !rs.haveRegionLatency(tailcfg.DERPRegionID(rid)) && reg.CanServeDERP() && !reg.Avoid && !reg.NoMeasureNoHome {
  				need = append(need, reg)
  			}
  		}
@@ -1299,9 +1299,9 @@ index 96785a6..15f918c 100644
 +		return
 +	}
  
- 	var prevDERP tailcfg.DERPRegionID
- 	if c.last != nil {
-@@ -1559,7 +1610,7 @@ func (c *Client) RecentRegionLatency() map[tailcfg.DERPRegionID]time.Duration {
+ 	// Ignore the previous preferred DERP if it's since been removed from
+ 	// the DERP map, so the stickiness checks below can't pick it again.
+@@ -1569,7 +1620,7 @@ func (c *Client) RecentRegionLatency() map[tailcfg.DERPRegionID]time.Duration {
  func (c *Client) AddReportHistoryForTest(dm *tailcfg.DERPMap, r *Report, now time.Time) {
  	testenv.AssertInTest()
  	rs := &reportState{c: c, start: now}
@@ -1310,7 +1310,7 @@ index 96785a6..15f918c 100644
  }
  
  func updateLatency(m map[tailcfg.DERPRegionID]time.Duration, regionID tailcfg.DERPRegionID, d time.Duration) {
-@@ -1610,6 +1661,9 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+@@ -1620,6 +1671,9 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
  		c.logf("netcheck.runProbe: named node %q has no %v address", probe.node, probe.proto)
  		return
  	}
@@ -1320,7 +1320,7 @@ index 96785a6..15f918c 100644
  
  	txID := stun.NewTxID()
  	req := stun.Request(txID)
-@@ -1622,14 +1676,11 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+@@ -1632,14 +1686,11 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
  		cancelSet() // abort other nodes in this set
  	}
  	rs.mu.Unlock()
@@ -1338,7 +1338,7 @@ index 96785a6..15f918c 100644
  
  	switch probe.proto {
  	case probeIPv4:
-@@ -1641,18 +1692,24 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
+@@ -1651,18 +1702,24 @@ func (rs *reportState) runProbe(ctx context.Context, dm *tailcfg.DERPMap, probe
  	}
  
  	n, err := rs.c.SendPacket(req, addr)
@@ -1367,7 +1367,7 @@ index 96785a6..15f918c 100644
  
  // nodeAddrPort returns the IP:port to send a STUN queries to for a given node.
 diff --git a/net/netcheck/netcheck_test.go b/net/netcheck/netcheck_test.go
-index 3bf2b84..e6de288 100644
+index bbe0b53..5b3ef81 100644
 --- a/net/netcheck/netcheck_test.go
 +++ b/net/netcheck/netcheck_test.go
 @@ -14,11 +14,13 @@
@@ -1408,7 +1408,7 @@ index 3bf2b84..e6de288 100644
  func TestBasic(t *testing.T) {
  	stunAddr, cleanup := stuntest.Serve(t)
  	defer cleanup()
-@@ -130,6 +149,79 @@ func TestSTUNResponseProvesCanSend(t *testing.T) {
+@@ -180,6 +199,79 @@ func TestSTUNOnlyRegionNotPreferredDERP(t *testing.T) {
  	}
  }
  
@@ -1488,16 +1488,16 @@ index 3bf2b84..e6de288 100644
  func TestWorksWhenUDPBlocked(t *testing.T) {
  	blackhole, err := net.ListenPacket("udp4", "127.0.0.1:0")
  	if err != nil {
-@@ -489,7 +581,7 @@ type step struct {
- 			for _, s := range tt.steps {
- 				fakeTime = fakeTime.Add(s.after)
- 				rs.start = fakeTime.Add(-100 * time.Millisecond)
+@@ -606,7 +698,7 @@ type step struct {
+ 				if i == len(tt.steps)-1 && tt.lastRegions != nil {
+ 					dm = mkDERPMap(tt.homeParams, tt.lastRegions...)
+ 				}
 -				c.addReportHistoryAndSetPreferredDERP(rs, s.r, dm.View(), fakeTime)
 +				c.addReportHistoryAndSetPreferredDERP(t.Context(), rs, s.r, dm.View(), fakeTime)
  			}
  			lastReport := tt.steps[len(tt.steps)-1].r
  			if got, want := len(c.prev), tt.wantPrevLen; got != want {
-@@ -543,7 +635,7 @@ func TestRecentReportsRetainFullNetcheck(t *testing.T) {
+@@ -660,7 +752,7 @@ func TestRecentReportsRetainFullNetcheck(t *testing.T) {
  			regions = allRegions
  			lastFull = now
  		}
@@ -1907,21 +1907,32 @@ index 8c07d11..4f76199 100644
  		return true
  	}
 diff --git a/net/tstun/tun.go b/net/tstun/tun.go
-index 882087d..3fbc0e1 100644
+index 3aaee02..4426847 100644
 --- a/net/tstun/tun.go
 +++ b/net/tstun/tun.go
-@@ -62,7 +62,7 @@ func New(logf logger.Logf, tunName string) (tun.Device, string, error) {
+@@ -60,15 +60,14 @@ func New(logf logger.Logf, tunName string) (tun.Device, string, error) {
+ 			cleanUpPlan9Interfaces()
+ 		}
+ 		maxQueues := envknob.MaxQueues()
++		if runtime.GOOS == "android" {
++			maxQueues = 1 // One RTNL-monitored TUN file descriptor.
++		}
+ 		// Try to create the TUN device up to two times. If it fails
  		// the first time and we're on Linux, try a desperate
  		// "modprobe tun" to load the tun module and try again.
  		for try := range 2 {
--			dev, err = tun.CreateTUN(tunName, int(DefaultTUNMTU()))
-+			dev, err = createTUN(tunName, int(DefaultTUNMTU()))
+-			dev, err = tun.CreateTUN(
+-				tunName,
+-				int(DefaultTUNMTU()),
+-				tun.WithQueues(maxQueues),
+-			)
++			dev, err = createTUN(tunName, int(DefaultTUNMTU()), maxQueues)
  			if err == nil || !modprobeTunHook.IsSet() {
- 				if try > 0 {
- 					logf("created TUN device %q after doing `modprobe tun`", tunName)
+ 				if err == nil {
+ 					logf("opened %d of %d TUN queues", len(tun.QueuesOf(dev)), maxQueues)
 diff --git a/net/tstun/tun_android.go b/net/tstun/tun_android.go
 new file mode 100644
-index 0000000..ea87e06
+index 0000000..ad1de6f
 --- /dev/null
 +++ b/net/tstun/tun_android.go
 @@ -0,0 +1,124 @@
@@ -1950,7 +1961,7 @@ index 0000000..ea87e06
 +
 +var _ tun.Device = (*androidTUN)(nil)
 +
-+func createTUN(name string, mtu int) (_ tun.Device, err error) {
++func createTUN(name string, mtu, _ int) (_ tun.Device, err error) {
 +	ifr, err := unix.NewIfreq(name)
 +	if err != nil {
 +		return nil, err
@@ -2051,10 +2062,10 @@ index 0000000..ea87e06
 +}
 diff --git a/net/tstun/tun_create_notandroid.go b/net/tstun/tun_create_notandroid.go
 new file mode 100644
-index 0000000..ac889e4
+index 0000000..8e97e97
 --- /dev/null
 +++ b/net/tstun/tun_create_notandroid.go
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,11 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +//go:build !android && !wasm && !tamago && !aix && !solaris && !illumos
@@ -2063,7 +2074,9 @@ index 0000000..ac889e4
 +
 +import "github.com/tailscale/wireguard-go/tun"
 +
-+func createTUN(name string, mtu int) (tun.Device, error) { return tun.CreateTUN(name, mtu) }
++func createTUN(name string, mtu, maxQueues int) (tun.Device, error) {
++	return tun.CreateTUN(name, mtu, tun.WithQueues(maxQueues))
++}
 diff --git a/net/tstun/tun_link.go b/net/tstun/tun_link.go
 new file mode 100644
 index 0000000..5a08b8a

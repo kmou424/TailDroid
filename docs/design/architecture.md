@@ -22,7 +22,7 @@ TailDroid-<version>.apk (Unified release package)
 
 ## 1. Upstream `tailscaled` Android Port (`tailscaled/`)
 
-- **Pinned Upstream Source:** [`tailscaled/manifest.json`](../../tailscaled/manifest.json) pins upstream `tailscale.com` (`v1.104.7`), its archive SHA-256, `BieHDC/anet` netlink replacement, removed desktop/cloud feature tags, and the added `cli` multicall tag (`GOOS=android GOARCH=arm64 CGO_ENABLED=0`).
+- **Pinned Upstream Source:** [`tailscaled/manifest.json`](../../tailscaled/manifest.json) pins upstream `tailscale.com` (`v1.106.7`), its archive SHA-256, `BieHDC/anet` netlink replacement, removed desktop/cloud feature tags, and the added `cli` multicall tag (`GOOS=android GOARCH=arm64 CGO_ENABLED=0`).
 - **Declarative Transforms & Topical Patches:** [`tailscaled/transforms.json`](../../tailscaled/transforms.json) performs fail-loud build-tag updates, followed by numbered topical patches under `tailscaled/patches/`:
   - `01`–`06`: Android filesystem paths and `hostinfo` timeouts, `netmon`/`netns`, policy routing (`table 52`, `pref 12500 suppress_prefixlength 0`, `fwmark 0x10000000/0x1e000000`) and `iptables`, Android DNS/netstack, SSH/osuser, and disabled self-update.
   - `07`: `feature/taildroid` LocalAPI extension (live Taildrop directory reload and Binder arrival notifications to `:push`).

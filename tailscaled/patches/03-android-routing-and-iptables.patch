@@ -22,6 +22,7 @@ new file mode 100644
 +	LinuxBypassMarkNum = 0x10020000
 +)
 diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
+index dcb0ee8..37f8594 100644
 --- a/util/linuxfw/iptables.go
 +++ b/util/linuxfw/iptables.go
 @@ -11,6 +11,7 @@
@@ -32,7 +33,7 @@ diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
  	"strings"
  	"unicode"
  
-@@ -45,9 +46,9 @@
+@@ -45,9 +46,9 @@ func DebugIptables(logf logger.Logf) error {
  func detectIptables() (int, error) {
  	// run "iptables -S" to get the list of rules using iptables
  	// exec.Command returns an error if the binary is not found
@@ -44,7 +45,7 @@ diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
  	ip6output, ip6err := ip6cmd.Output()
  	var allLines []string
  	outputStr := string(output)
-@@ -87,7 +88,7 @@
+@@ -87,7 +88,7 @@ func detectIptables() (int, error) {
  // returned. The runner probes for IPv6 support once at initialization time and
  // if not found, no IPv6 rules will be modified for the lifetime of the runner.
  func newIPTablesRunner(logf logger.Logf) (*iptablesRunner, error) {
@@ -53,31 +54,31 @@ diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
  	if err != nil {
  		return nil, err
  	}
-@@ -103,7 +104,7 @@
+@@ -102,7 +103,7 @@ func newIPTablesRunner(logf logger.Logf) (*iptablesRunner, error) {
+ 	case ip6terr != nil:
  		logf("disabling tunneled IPv6 due to missing ip6tables: %v", ip6terr)
  	default:
- 		supportsV6 = true
 -		ipt6, err = iptables.NewWithProtocol(iptables.ProtocolIPv6)
 +		ipt6, err = openIPTables(iptables.ProtocolIPv6)
  		if err != nil {
- 			return nil, err
- 		}
-@@ -117,6 +118,14 @@
- 		v6Available:       supportsV6,
- 		v6NATAvailable:    supportsV6NAT,
+ 			// ip6tables is present but "ip6tables --version" failed,
+ 			// as the nft flavor does on kernels without nf_tables.
+@@ -123,6 +124,14 @@ func newIPTablesRunner(logf logger.Logf) (*iptablesRunner, error) {
  		v6FilterAvailable: supportsV6Filter}, nil
-+}
-+
+ }
+ 
 +func openIPTables(proto iptables.Protocol) (*iptables.IPTables, error) {
 +	binary := "iptables"
 +	if proto == iptables.ProtocolIPv6 {
 +		binary = "ip6tables"
 +	}
 +	return iptables.New(iptables.IPFamily(proto), iptables.Path(iptablesPath(binary)))
- }
- 
++}
++
  // checkSupportsV6Filter returns whether the system has a "filter" table in the
-@@ -201,7 +210,7 @@
+ // IPv6 tables. Some container environments such as GitHub codespaces have
+ // limited local IPv6 support, and containers containing ip6tables, but do not
+@@ -205,7 +214,7 @@ func ipTablesCleanUp(logf logger.Logf) {
  // clearRules clears all the iptables rules created by Tailscale
  // for the given protocol. If error occurs, it's logged but not returned.
  func clearRules(proto iptables.Protocol, logf logger.Logf) error {
@@ -86,7 +87,7 @@ diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
  	if err != nil {
  		return err
  	}
-@@ -214,6 +223,11 @@
+@@ -218,6 +227,11 @@ func clearRules(proto iptables.Protocol, logf logger.Logf) error {
  	if err := delTSHook(ipt, "filter", "FORWARD", logf); err != nil {
  		errs = append(errs, err)
  	}
@@ -98,7 +99,7 @@ diff --git a/util/linuxfw/iptables.go b/util/linuxfw/iptables.go
  	if err := delTSHook(ipt, "nat", "POSTROUTING", logf); err != nil {
  		errs = append(errs, err)
  	}
-@@ -224,6 +238,11 @@
+@@ -228,6 +242,11 @@ func clearRules(proto iptables.Protocol, logf logger.Logf) error {
  	if err := delChain(ipt, "filter", "ts-forward"); err != nil {
  		errs = append(errs, err)
  	}
