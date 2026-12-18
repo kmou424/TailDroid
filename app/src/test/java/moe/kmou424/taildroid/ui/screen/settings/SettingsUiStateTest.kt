@@ -36,10 +36,12 @@ class SettingsUiStateTest {
     }
 
     @Test
-    fun coreSettingsSummarizesSavedTailnetAndEffectiveMagicDnsInBothLocales() {
+    fun coreSettingsSummarizesSavedTailnetAndEffectiveMagicDnsInAllLocales() {
         val en = strings("values")
-        val zh = strings("values-zh")
+        val zh = strings("values-b+zh+Hans")
+        val hant = strings("values-b+zh+Hant")
         assertEquals(en.keys, zh.keys)
+        assertEquals(en.keys, hant.keys)
         val userspaceTun = ModuleConfig(tunMode = "userspace")
         val userspaceDns = ModuleConfig(dnsMode = "userspace")
         val cases =
@@ -51,9 +53,20 @@ class SettingsUiStateTest {
                 Triple(state(userspaceDns, true), "Tailnet: TUN\nMagicDNS: Userspace", "Tailnet：TUN\nMagicDNS：用户空间"),
                 Triple(state(userspaceTun, true), "Tailnet: Userspace\nMagicDNS: Userspace", "Tailnet：用户空间\nMagicDNS：用户空间"),
             )
-        for ((state, english, chinese) in cases) {
+        val traditional =
+            listOf(
+                "Tailnet：使用者空間",
+                "Tailnet：TUN",
+                "Tailnet：使用者空間\nMagicDNS：關閉",
+                "Tailnet：TUN\nMagicDNS：核心",
+                "Tailnet：TUN\nMagicDNS：使用者空間",
+                "Tailnet：使用者空間\nMagicDNS：使用者空間",
+            )
+        for ((index, case) in cases.withIndex()) {
+            val (state, english, chinese) = case
             assertEquals(english, state.coreSettingsSummary { en.getValue(summaryResources.getValue(it)) })
             assertEquals(chinese, state.coreSettingsSummary { zh.getValue(summaryResources.getValue(it)) })
+            assertEquals(traditional[index], state.coreSettingsSummary { hant.getValue(summaryResources.getValue(it)) })
         }
     }
 

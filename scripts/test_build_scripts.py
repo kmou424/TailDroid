@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -16,6 +17,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -404,49 +406,149 @@ def elf_fixture(
     return data + interp + dynamic
 
 
+FORMAT_TOKEN = re.compile(r"%(?:(\d+)\$)?([-#+ 0,(]*\d*(?:\.\d+)?[A-Za-z%])")
+
+
+def format_signature(text: str) -> Counter[tuple[int, str]]:
+    signature: Counter[tuple[int, str]] = Counter()
+    next_index = 1
+    offset = 0
+    while (start := text.find("%", offset)) != -1:
+        token = FORMAT_TOKEN.match(text, start)
+        if token is None:
+            raise ValueError(f"Invalid format token in {text!r}")
+        index, conversion = token.groups()
+        if conversion == "%":
+            signature[(0, conversion)] += 1
+        else:
+            signature[(int(index) if index else next_index, conversion)] += 1
+            if index is None:
+                next_index += 1
+        offset = token.end()
+    return signature
+
+
+def resource_catalog(root: ElementTree.Element) -> dict[tuple[str, str], list[str] | dict[str, str]]:
+    catalog: dict[tuple[str, str], list[str] | dict[str, str]] = {}
+
+    def text(element: ElementTree.Element) -> str:
+        value = "".join(element.itertext())
+        if not value.strip():
+            raise ValueError(f"Empty translation in {element.tag}")
+        return value
+
+    for entry in root:
+        key = (entry.tag, entry.attrib["name"])
+        if key in catalog:
+            raise ValueError(f"Duplicate resource {key}")
+        if entry.tag == "plurals":
+            quantities = {item.attrib["quantity"]: text(item) for item in entry}
+            if "other" not in quantities or len(quantities) != len(entry):
+                raise ValueError(f"Missing other or duplicate plural quantity in {key}")
+            catalog[key] = quantities
+        elif entry.tag == "string-array":
+            catalog[key] = [text(item) for item in entry]
+        elif entry.tag == "string":
+            catalog[key] = [text(entry)]
+        else:
+            raise ValueError(f"Unexpected catalog resource {key}")
+    return catalog
+
+
+def verify_catalog_parity(default: ElementTree.Element, localized: ElementTree.Element) -> None:
+    expected, actual = resource_catalog(default), resource_catalog(localized)
+    if expected.keys() != actual.keys():
+        raise ValueError(f"Missing resources: {expected.keys() - actual.keys()}, extra resources: {actual.keys() - expected.keys()}")
+    for key, source in expected.items():
+        target = actual[key]
+        if isinstance(source, dict):
+            assert isinstance(target, dict)
+            pairs = ((source.get(quantity, source["other"]), value) for quantity, value in target.items())
+        else:
+            assert isinstance(target, list)
+            if len(source) != len(target):
+                raise ValueError(f"Array length mismatch in {key}")
+            pairs = zip(source, target)
+        for original, translation in pairs:
+            if format_signature(original) != format_signature(translation):
+                raise ValueError(f"Format mismatch in {key}: {original!r} vs {translation!r}")
+
+
 class VerifierTests(TempTest):
-    def test_resource_catalogs_have_identical_keys_and_array_lengths(self) -> None:
+    def test_resource_catalogs_have_identical_keys_array_lengths_and_formats(self) -> None:
         resources = ROOT / "app/src/main/res"
+        default = ElementTree.parse(resources / "values/strings.xml").getroot()
+        for qualifier in ("values-b+zh+Hans", "values-b+zh+Hant"):
+            with self.subTest(qualifier=qualifier):
+                verify_catalog_parity(default, ElementTree.parse(resources / qualifier / "strings.xml").getroot())
+        self.assertEqual(len(resource_catalog(default)["string-array", "refresh_texts"]), 4)
+        self.assertFalse((resources / "values-zh").exists())
 
-        def catalog(qualifier: str) -> dict[tuple[str, str], int]:
-            entries = ElementTree.parse(resources / qualifier / "strings.xml").getroot()
-            keys: dict[tuple[str, str], int] = {}
-            for entry in entries:
-                if entry.tag == "plurals":
-                    quantities = {item.attrib.get("quantity") for item in entry}
-                    self.assertIn("other", quantities, (qualifier, entry.attrib["name"]))
-                    keys[(entry.tag, entry.attrib["name"])] = 0
-                else:
-                    keys[(entry.tag, entry.attrib["name"])] = len(entry)
-            self.assertEqual(len(keys), len(entries), qualifier)
-            return keys
+    def test_catalog_parity_rejects_missing_duplicate_empty_and_incompatible_resources(self) -> None:
+        string = '<string name="label">%1$s %2$.1f %1$s %%</string>'
+        array = '<string-array name="array"><item>%d</item><item>Done</item></string-array>'
+        plural = '<plurals name="count"><item quantity="one">%d file</item><item quantity="other">%d files</item></plurals>'
 
-        default = catalog("values")
-        self.assertEqual(default, catalog("values-zh"))
-        self.assertEqual(default["string-array", "refresh_texts"], 4)
+        def xml(*entries: str) -> ElementTree.Element:
+            return ElementTree.fromstring("<resources>" + "".join(entries) + "</resources>")
 
-    def test_verify_locales_requires_default_and_chinese_on_each_core_string(self) -> None:
+        default = xml(string, array, plural)
+        translated_plural = '<plurals name="count"><item quantity="other">%d 個檔案</item></plurals>'
+        verify_catalog_parity(default, xml(string.replace("%1$s %2$.1f %1$s", "%2$.1f %1$s %1$s"), array, translated_plural))
+        for entries, reason in (
+            ((array, plural), "Missing resources"),
+            ((string, array, plural, '<string name="extra">Extra</string>'), "extra resources"),
+            ((string, string, array, plural), "Duplicate resource"),
+            ((string.replace("%1$s %2$.1f %1$s %%", ""), array, plural), "Empty translation"),
+            ((string.replace("%1$s %2$.1f %1$s", "%1$s %2$.1f"), array, plural), "Format mismatch"),
+            ((string.replace("%%", "%3$d %%"), array, plural), "Format mismatch"),
+            ((string.replace("%2$.1f", "%2$s"), array, plural), "Format mismatch"),
+            ((string.replace(".1f", ".2f"), array, plural), "Format mismatch"),
+            ((string.replace("%%", "%"), array, plural), "Invalid format token"),
+            ((string, array.replace("<item>Done</item>", ""), plural), "Array length mismatch"),
+            ((string, array.replace("%d", "%s"), plural), "Format mismatch"),
+            ((string, array, translated_plural.replace('quantity="other"', 'quantity="one"')), "Missing other"),
+            ((string, array, translated_plural.replace("</plurals>", '<item quantity="other">%d 個檔案</item></plurals>')), "duplicate plural quantity"),
+            ((string, array, translated_plural.replace("%d", "%s")), "Format mismatch"),
+        ):
+            with self.subTest(reason=reason, entries=entries), self.assertRaisesRegex(ValueError, reason):
+                verify_catalog_parity(default, xml(*entries))
+
+    def test_verify_locales_requires_default_and_both_chinese_scripts_on_each_core_string(self) -> None:
         apk = self.write_apk()
         resource_dump = [
-            f'  resource 0x7f12000{index} string/{name}\n    () "{name}"\n    (zh) "概览"\n'
+            f'  resource 0x7f12000{index} string/{name}\n    () "{name}"\n'
+            '    (b+zh+Hans) "概览"\n    (b+zh+Hant) "總覽"\n'
             for index, name in enumerate(verifier.CORE_STRINGS)
         ]
-        self.assertIn('string/overview\n    () "overview"\n    (zh) "概览"', resource_dump[0])
+        config = '  resource 0x7f120010 xml/locales_config\n    () (file) res/xml/locales_config.xml type=XML\n'
+        locale_xml = "  E: locale-config (line=2)\n" + "".join(
+            f'    E: locale (line=3)\n      A: http://schemas.android.com/apk/res/android:name(0x01010003)="{tag}"\n'
+            for tag in ("en", "zh-Hans", "zh-Hant")
+        )
+        complete = "".join(resource_dump) + config
         with (
             patch.object(toolchain, "find_build_tool", return_value="aapt2"),
-            patch.object(toolchain, "run_checked", return_value="".join(resource_dump)) as run,
+            patch.object(toolchain, "run_checked", side_effect=[complete, locale_xml]) as run,
         ):
             verifier.verify_locales(self.root, apk)
-            run.assert_called_once_with(["aapt2", "dump", "resources", apk], capture=True)
-            run.return_value = "".join(resource_dump).replace('() "overview"', '() @string/overview_default').replace(
-                '(zh) "概览"', '(zh) @string/overview_zh',
-            )
+            self.assertEqual(run.call_count, 2)
+            run.side_effect = [complete.replace('() "overview"', '() @string/overview_default'), locale_xml]
             verifier.verify_locales(self.root, apk)
-            run.return_value = resource_dump[0].replace('    (zh) "概览"\n', "") + "".join(resource_dump[1:])
-            with self.assertRaisesRegex(ValueError, "string/overview missing APK string configurations: zh"):
+            for before, after, missing in (
+                ('    (b+zh+Hant) "總覽"\n', "", "b+zh+Hant"),
+                ("(b+zh+Hans)", "(zh)", "b+zh+Hans"),
+                ("(b+zh+Hant)", "(zh-rTW)", "b+zh+Hant"),
+                ("()", "(en)", "default"),
+            ):
+                run.side_effect = [resource_dump[0].replace(before, after) + "".join(resource_dump[1:]) + config]
+                with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, re.escape(f"string/overview missing APK string configurations: {missing}")):
+                    verifier.verify_locales(self.root, apk)
+            run.side_effect = [complete, locale_xml.replace('="zh-Hant"', '="zh"')]
+            with self.assertRaisesRegex(ValueError, "APK locale configuration must declare"):
                 verifier.verify_locales(self.root, apk)
-            run.return_value = resource_dump[0].replace("()", "(en)") + "".join(resource_dump[1:])
-            with self.assertRaisesRegex(ValueError, "string/overview missing APK string configurations: default"):
+            run.side_effect = ["".join(resource_dump)]
+            with self.assertRaisesRegex(ValueError, "APK missing xml/locales_config"):
                 verifier.verify_locales(self.root, apk)
 
     def write_apk(self, extra: dict[str, bytes] | None = None, missing: str | None = None) -> Path:

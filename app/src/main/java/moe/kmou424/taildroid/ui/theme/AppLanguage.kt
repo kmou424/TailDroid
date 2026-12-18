@@ -4,16 +4,19 @@ import android.app.Activity
 import android.app.LocaleManager
 import android.content.Context
 import android.content.res.Configuration
+import android.icu.util.ULocale
 import android.os.Build
 import android.os.LocaleList
 import moe.kmou424.taildroid.R
+import java.util.Locale
 
 enum class AppLanguage(
     val tag: String,
     val label: Int,
 ) {
     System("", R.string.follow_system),
-    Chinese("zh", R.string.language_chinese),
+    Chinese("zh-Hans", R.string.language_chinese),
+    TraditionalChinese("zh-Hant", R.string.language_traditional_chinese),
     English("en", R.string.language_english),
     ;
 
@@ -31,18 +34,34 @@ enum class AppLanguage(
         private const val KEY = "language"
 
         fun current(context: Context): AppLanguage {
-            val tag =
+            val locale =
                 if (Build.VERSION.SDK_INT >= 33) {
                     context
                         .getSystemService(LocaleManager::class.java)
                         .applicationLocales
                         .get(0)
-                        ?.language
                 } else {
-                    preferences(context).getString(KEY, "")
+                    Locale.forLanguageTag(preferences(context).getString(KEY, "").orEmpty())
                 }
-            return entries.firstOrNull { it.tag == tag } ?: System
+            return fromLocale(locale)
         }
+
+        internal fun fromLocale(locale: Locale?): AppLanguage =
+            when (locale?.language) {
+                "en" -> English
+                "zh" -> {
+                    val script =
+                        locale.script.ifEmpty {
+                            if (locale.country.isEmpty()) "Hans" else ULocale.addLikelySubtags(ULocale.forLocale(locale)).script
+                        }
+                    when (script) {
+                        "Hans" -> Chinese
+                        "Hant" -> TraditionalChinese
+                        else -> System
+                    }
+                }
+                else -> System
+            }
 
         fun wrap(context: Context): Context {
             if (Build.VERSION.SDK_INT >= 33) return context

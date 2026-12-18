@@ -170,6 +170,8 @@
     <string name="peer_route_standby">备用</string>
     <string name="peer_local_system">本机系统与运行环境</string>
     <string name="peer_device_connection">设备与连接</string>
+    <string name="peer_machine_name">设备名</string>
+    <string name="peer_reported_hostname">上报主机名</string>
     <string name="peer_os">操作系统</string>
     <string name="peer_model">设备型号</string>
     <string name="peer_kernel">Linux 内核</string>
@@ -353,6 +355,7 @@
     <string name="language_section">语言</string>
     <string name="app_language">应用语言</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_traditional_chinese">繁體中文</string>
     <string name="language_english">English</string>
     <string name="seed_ocean">海蓝色</string>
     <string name="personalization">个性化</string>

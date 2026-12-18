@@ -129,7 +129,7 @@ Dedicated read-only diagnostics and operational control screen for `tailscaled` 
 3. **Navigation Group:**
    - **`Floating Bottom Bar`** (`悬浮底栏`) switch — default **ON** (`true`). When ON, Miuix renders `GlassNavigationBar`/`FloatingNavigationBar` and Material 3 renders `HorizontalFloatingToolbar`. When OFF, Miuix renders docked `NavigationBar` and Material 3 renders docked `ShortNavigationBar`.
 4. **Language Group:**
-   - The `App Language` row opens a dropdown for `Follow System`, `简体中文`, and `English`.
+   - The `App Language` row opens a dropdown for `Follow System`, `简体中文`, `繁體中文`, and `English`. Both Chinese options use script-level locale tags, so Taiwan, Hong Kong and Macau system locales match Traditional Chinese. The Settings summary reflects the selected app override or `Follow System`.
 
 ### 3.4 Access & Security (`ui/screen/networkaccess/`)
 

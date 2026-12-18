@@ -130,7 +130,7 @@ android {
         buildConfig = true
     }
     androidResources {
-        localeFilters += listOf("en", "zh")
+        localeFilters += listOf("en", "b+zh+Hans", "b+zh+Hant")
     }
     packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/DEPENDENCIES", "DebugProbesKt.bin")
 }

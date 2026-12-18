@@ -28,7 +28,9 @@ HOST_MAGICS = {
     b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
 }
 MODULE_NAMESPACES = ("bin/", "scripts/", "META-INF/com/google/android/")
-CORE_STRINGS = ("overview", "peers", "taildrop", "settings")
+CORE_STRINGS = ("overview", "peers", "taildrop", "settings", "language_traditional_chinese")
+CORE_LOCALE_CONFIGS = {"default", "b+zh+Hans", "b+zh+Hant"}
+APP_LOCALES = {"en", "zh-Hans", "zh-Hant"}
 
 
 def is_mach_o(prefix: bytes) -> bool:
@@ -162,17 +164,26 @@ def verify_locales(root: Path, apk: Path) -> None:
     aapt2 = toolchain.find_build_tool(root, "aapt2")
     output = toolchain.run_checked([aapt2, "dump", "resources", apk], capture=True)
     configurations: dict[str, set[str]] = {}
+    locale_config_path = None
     resource = None
     for line in output.splitlines():
         if header := re.match(r"\s*resource\s+0x[0-9a-fA-F]+\s+(\S+)", line):
             resource = header[1]
+        elif resource == "xml/locales_config" and (file := re.match(r"\s+\(\)\s+\(file\)\s+(\S+)", line)):
+            locale_config_path = file[1]
         elif resource and (configuration := re.match(r'\s+\(([^()]*)\)\s+(?:"|@string/)', line)):
             configurations.setdefault(resource, set()).add(configuration[1] or "default")
     for name in CORE_STRINGS:
         resource = f"string/{name}"
-        missing = {"default", "zh"} - configurations.get(resource, set())
+        missing = CORE_LOCALE_CONFIGS - configurations.get(resource, set())
         if missing:
             raise ValueError(f"{resource} missing APK string configurations: {', '.join(sorted(missing))}")
+    if locale_config_path is None:
+        raise ValueError("APK missing xml/locales_config resource")
+    locale_xml = toolchain.run_checked([aapt2, "dump", "xmltree", "--file", locale_config_path, apk], capture=True)
+    tags = re.findall(r'\s+A: http://schemas.android.com/apk/res/android:name\(0x[0-9a-fA-F]+\)="([^"]+)"', locale_xml)
+    if set(tags) != APP_LOCALES or len(tags) != len(APP_LOCALES):
+        raise ValueError(f"APK locale configuration must declare {', '.join(sorted(APP_LOCALES))}; got {', '.join(tags)}")
 
 
 def verify(root: Path, apk: Path) -> None:

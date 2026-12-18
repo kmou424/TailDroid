@@ -23,16 +23,21 @@ class TaildropArrivalProviderTest {
     }
 
     @Test
-    fun formatsSenderFallbackAndRelativeFolderInBothLanguages() {
+    fun formatsSenderFallbackAndRelativeFolderInAllLanguages() {
         val path = "/sdcard/Download/Taildrop/report.pdf"
         val storagePath = "/storage/emulated/0/Download/Taildrop/report.pdf"
         val folder = taildropArrivalFolder(path)
         assertEquals("Download/Taildrop", folder)
         assertEquals(folder, taildropArrivalFolder(storagePath))
 
-        for (locale in listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
-            val english = locale == Locale.ENGLISH
-            val strings = strings(if (english) "values" else "values-zh")
+        val catalogs =
+            listOf(
+                Locale.ENGLISH to "values",
+                Locale.SIMPLIFIED_CHINESE to "values-b+zh+Hans",
+                Locale.TRADITIONAL_CHINESE to "values-b+zh+Hant",
+            )
+        for ((locale, directory) in catalogs) {
+            val strings = strings(directory)
 
             fun title(sender: String?) =
                 taildropArrivalTitle("report.pdf", sender) { id, args ->
@@ -45,14 +50,17 @@ class TaildropArrivalProviderTest {
                     String.format(locale, strings.getValue(name), *args)
                 }
 
-            assertEquals(if (english) "Received report.pdf from kotone" else "收到来自 kotone 的文件 report.pdf", title("  kotone "))
+            val (senderTitle, fallbackTitle, savedTo) =
+                when (locale) {
+                    Locale.ENGLISH -> Triple("Received report.pdf from kotone", "Received report.pdf", "Saved to Download/Taildrop")
+                    Locale.SIMPLIFIED_CHINESE -> Triple("收到来自 kotone 的文件 report.pdf", "收到文件 report.pdf", "已保存至 Download/Taildrop")
+                    else -> Triple("收到來自 kotone 的檔案 report.pdf", "收到檔案 report.pdf", "已儲存至 Download/Taildrop")
+                }
+            assertEquals(senderTitle, title("  kotone "))
             for (sender in listOf(null, "", " \t ")) {
-                assertEquals(if (english) "Received report.pdf" else "收到文件 report.pdf", title(sender))
+                assertEquals(fallbackTitle, title(sender))
             }
-            assertEquals(
-                if (english) "Saved to Download/Taildrop" else "已保存至 Download/Taildrop",
-                String.format(locale, strings.getValue("taildrop_saved_to"), folder),
-            )
+            assertEquals(savedTo, String.format(locale, strings.getValue("taildrop_saved_to"), folder))
         }
     }
 

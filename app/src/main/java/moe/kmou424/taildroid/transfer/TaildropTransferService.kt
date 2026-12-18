@@ -44,13 +44,16 @@ class TaildropTransferService : Service() {
     private var latestStartId = 0
     private lateinit var notifications: NotificationManager
 
-    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
+    private fun localizedString(
+        id: Int,
+        vararg args: Any,
+    ) = AppLanguage.wrap(applicationContext).getString(id, *args)
 
     override fun onCreate() {
         super.onCreate()
         notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, getString(R.string.taildrop), NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL, localizedString(R.string.taildrop), NotificationManager.IMPORTANCE_LOW),
         )
     }
 
@@ -80,7 +83,7 @@ class TaildropTransferService : Service() {
     }
 
     private fun startTransfers() {
-        startForeground(ID, notification(getString(R.string.transfer_sending), 0, pending.first().files.size))
+        startForeground(ID, notification(localizedString(R.string.transfer_sending), 0, pending.first().files.size))
         transfer =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
@@ -99,9 +102,9 @@ class TaildropTransferService : Service() {
                             failed = true
                         }
                     }
-                    finish(if (failed) getString(R.string.transfer_failed) else getString(R.string.transfer_sent, sent))
+                    finish(if (failed) localizedString(R.string.transfer_failed) else localizedString(R.string.transfer_sent, sent))
                 } catch (cancelled: CancellationException) {
-                    finish(getString(R.string.transfer_cancelled))
+                    finish(localizedString(R.string.transfer_cancelled))
                     throw cancelled
                 } finally {
                     transfer = null
@@ -121,7 +124,7 @@ class TaildropTransferService : Service() {
             for ((index, uri) in batch.files.withIndex()) {
                 notifications.notify(
                     ID,
-                    notification(getString(R.string.transfer_progress, index + 1, total), index, total),
+                    notification(localizedString(R.string.transfer_progress, index + 1, total), index, total),
                 )
                 val file = stage(uri, File(directory, index.toString()))
                 client.sendFile(file.path, batch.target)
@@ -176,7 +179,7 @@ class TaildropTransferService : Service() {
             Notification
                 .Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_qs_taildroid)
-                .setContentTitle(getString(R.string.taildrop))
+                .setContentTitle(localizedString(R.string.taildrop))
                 .setContentText(text)
                 .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                 .setOnlyAlertOnce(true)
@@ -188,7 +191,7 @@ class TaildropTransferService : Service() {
                     Notification.Action
                         .Builder(
                             null,
-                            getString(R.string.cancel),
+                            localizedString(R.string.cancel),
                             PendingIntent.getService(
                                 this,
                                 0,
