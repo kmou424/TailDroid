@@ -175,7 +175,7 @@ class ElfTests(unittest.TestCase):
         for align in (0, 4096, 16383, 24576):
             with self.subTest(align=align):
                 self.write_elf(self.segment(), self.segment(align, flags=4))
-                with self.assertRaisesRegex(ValueError, f"PT_LOAD #1: invalid p_align {align}"):
+                with self.assertRaisesRegex(ValueError, f"invalid PT_LOAD alignment {align} in segment 1"):
                     build.elf_load_alignments(self.binary)
 
     def test_rejects_wrong_architecture_format_or_type(self):
@@ -215,7 +215,7 @@ class ElfTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-empty executable"):
             build.elf_load_alignments(self.binary)
         self.binary.write_bytes(b"\x7fELF")
-        with self.assertRaisesRegex(ValueError, "truncated ELF header"):
+        with self.assertRaisesRegex(ValueError, "truncated ELF64 header"):
             build.elf_load_alignments(self.binary)
         self.write_elf(self.segment(), mode=0o644)
         with self.assertRaisesRegex(ValueError, "non-empty executable"):
@@ -237,7 +237,9 @@ class ElfTests(unittest.TestCase):
         with mock.patch.multiple(build, OUTPUT=root, PORT=port, PATCHES=(patch.name,)):
             fingerprint = build.input_fingerprint(manifest)
             metadata = build.artifact_metadata(self.binary, manifest, fingerprint)
-            (root / build.METADATA).write_text(json.dumps(metadata), encoding="utf-8")
+            (root / "arm64-v8a").mkdir()
+            self.binary.rename(root / "arm64-v8a" / "tailscaled")
+            (root / "arm64-v8a" / build.METADATA).write_text(json.dumps(metadata), encoding="utf-8")
             build.verify(manifest)
             patch.write_text("changed patch", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "binary inputs are stale"):

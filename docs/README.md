@@ -7,7 +7,7 @@ This profile maps `TailDroid`'s documentation onto the `wow-docsify` `2 + 2 + 3`
 | Bucket | Status | Layer / Force | Contents & Index |
 | --- | --- | --- | --- |
 | `standards/` | **Adopt** | Current / Normative | [UI design system](standards/ui-design-system.md) |
-| `adr/` | **Adopt** | Current / Normative | Binding architectural decisions (`0001`–`0004`, listed below) |
+| `adr/` | **Adopt** | Current / Normative | Binding architectural decisions (`0001`–`0005`, listed below) |
 | `design/` | **Adopt** | Current / Descriptive | [System architecture](design/architecture.md), [Companion screen specifications](design/ui-screens.md) |
 | `reference/` | **Reject** | — | Omitted; exact config keys, CLI flags, upstream manifest, and build recipes live in [`ctl/src/config.rs`](../ctl/src/config.rs), [`ctl/src/main.rs`](../ctl/src/main.rs), [`tailscaled/manifest.json`](../tailscaled/manifest.json), and [`justfile`](../justfile) |
 | `guides/` | **Adopt** | Current / Descriptive | [Coexisting with Root TPROXY proxy cores](guides/tproxy-coexistence.md) |
@@ -22,9 +22,12 @@ This profile maps `TailDroid`'s documentation onto the `wow-docsify` `2 + 2 + 3`
 - [0003 — Single signed 2-in-1 release APK](adr/0003-single-signed-two-in-one-release-apk.md)
 - [0004 — Clean-room dual-theme Companion app](adr/0004-clean-room-dual-theme-companion-app.md)
 
+- [0005 — Android ABI packages](adr/0005-android-abi-packages.md)
+
 ## Proposals (`proposals/`)
 
 ### Accepted
+- [2026-12-18-multi-abi-packages](proposals/proposed/2026-12-18-multi-abi-packages/proposal.md)
 - [2026-12-18-device-names](proposals/proposed/2026-12-18-device-names/proposal.md)
 - [2026-12-18-traditional-chinese-localization](proposals/proposed/2026-12-18-traditional-chinese-localization/proposal.md)
 - [2026-12-18-tailscale-core-update](proposals/proposed/2026-12-18-tailscale-core-update/proposal.md)

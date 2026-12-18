@@ -7,7 +7,7 @@
 
   [![CI](https://img.shields.io/github/actions/workflow/status/kmou424/TailDroid/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kmou424/TailDroid/actions/workflows/ci.yml)
   [![Release](https://img.shields.io/github/v/release/kmou424/TailDroid?style=flat-square)](https://github.com/kmou424/TailDroid/releases)
-  [![Android](https://img.shields.io/badge/Android-12%E2%80%9317%20(ARM64)-3DDC84?style=flat-square&logo=android&logoColor=white)](#requirements)
+  [![Android](https://img.shields.io/badge/Android-12%E2%80%9317-3DDC84?style=flat-square&logo=android&logoColor=white)](#requirements)
   [![License](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-blue?style=flat-square)](LICENSE)
 
   **English** · [简体中文](README_zh.md)
@@ -29,7 +29,7 @@ TailDroid runs a mobile-adapted `tailscaled` build directly on rooted Android wi
 
 ## Requirements
 
-- Rooted `arm64-v8a` device on **Android 12–17** (SDK 31–37)
+- Rooted `arm64-v8a`, `x86_64` or `armeabi-v7a` device on **Android 12–17** (SDK 31–37)
 - **KernelSU**, **Magisk**, or **APatch**
 
 > [!NOTE]
@@ -37,7 +37,7 @@ TailDroid runs a mobile-adapted `tailscaled` build directly on rooted Android wi
 
 ## Installation
 
-1. Download `TailDroid-<version>.apk` from [GitHub Releases](https://github.com/kmou424/TailDroid/releases).
+1. Run `adb shell getprop ro.product.cpu.abi` and download the matching `TailDroid-<version>-<ABI>.apk` from [GitHub Releases](https://github.com/kmou424/TailDroid/releases).
 2. Flash the APK as a module in **KernelSU**, **Magisk**, or **APatch** to install both the Root module and the Companion app.
 3. Reboot once, open **TailDroid**, grant root access, and sign in to your Tailnet.
 
@@ -60,7 +60,7 @@ taildroid-ctl logs daemon --lines 200
 
 ## Building from Source
 
-Requires **Go 1.27+**, **Rust 1.100+** (`aarch64-unknown-linux-musl`, `mold`, `clang`), **JDK 21**, **Android SDK** (`platforms;android-37.2`, `build-tools;36.1.0`), **Python 3**, **just**, and **shellcheck**.
+Requires **Go 1.27+**, **Rust 1.100+** (`aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`, `armv7-unknown-linux-musleabi`, `mold`, `clang`), **JDK 21**, **Android SDK** (`platforms;android-37.2`, `build-tools;36.1.0`, `ndk;30.0.16248370`), **Python 3**, **just**, and **shellcheck**.
 
 ```bash
 just test            # Run Rust, Python, and Kotlin unit tests + ktlint

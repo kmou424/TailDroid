@@ -5,7 +5,7 @@ Canonical domain terminology for `TailDroid`'s runtime boundaries and components
 ## Runtime boundaries
 
 **Root module**:
-The Magisk / KernelSU / APatch module layer shipped by `TailDroid`, containing boot/service orchestration scripts, compiled Android ARM64 binaries, and install-time hooks.
+The Magisk / KernelSU / APatch module layer shipped by `TailDroid`, containing boot/service orchestration scripts, native binaries for the selected Android ABI, and install-time hooks.
 _Avoid_: Magisk zip, shell layer
 
 **Companion app**:
@@ -21,5 +21,5 @@ The optional `TailDroid` subsystem that preserves Android deep sleep (`s2idle` /
 _Avoid_: Always-on VPN hack, baseband driver patch
 
 **Unified release package**:
-The single installable release artifact (`TailDroid-<version>.apk`) that bundles the Companion app and the Root module payload together.
+The installable release artifact for one Android ABI (`TailDroid-<version>-<ABI>.apk`) that bundles the Companion app and the Root module payload together.
 _Avoid_: Fat zip, split bundle

@@ -164,7 +164,7 @@ class VersionTest(Repo):
     def test_versions_and_filenames(self):
         version = "1.0.0+10.0000123"
         self.assertEqual(toolchain.two_in_one_apk_name("release", version, "c114"),
-                         "TailDroid-1.0.0-plus-10.0000123-c114.apk")
+                         "TailDroid-1.0.0-plus-10.0000123-c114-arm64-v8a.apk")
         self.assertIn(version.encode(), package_two_in_one.render_module_prop("version=@MODULE_VERSION@", version, 1001))
         for invalid in ("+1.a123456", "1.0.0+0.a123456", "1.0.0+9.ABCDEFG", "1.0.0+01.abc1234", "1.0.0+2../xx"):
             with self.assertRaises(ValueError):

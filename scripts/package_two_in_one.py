@@ -141,7 +141,7 @@ def is_signing_entry(name: str) -> bool:
     )
 
 
-def inject_payload(source_apk: Path, target_apk: Path, payload: Mapping[str, bytes]) -> None:
+def inject_payload(source_apk: Path, target_apk: Path, payload: Mapping[str, bytes], *, abi: str = toolchain.ABIS[0]) -> None:
     """Copy APK entries without old signatures and add deterministic module entries."""
     if source_apk.resolve() == target_apk.resolve():
         raise ValueError("Source and injected APK paths must differ.")
@@ -151,6 +151,8 @@ def inject_payload(source_apk: Path, target_apk: Path, payload: Mapping[str, byt
         inputs = []
         for info in source.infolist():
             if info.is_dir() or is_signing_entry(info.filename):
+                continue
+            if info.filename.startswith("lib/") and not info.filename.startswith(f"lib/{abi}/"):
                 continue
             if info.filename in seen:
                 raise ValueError(f"Duplicate APK entry or payload collision: {info.filename}")
@@ -173,17 +175,19 @@ def inject_payload(source_apk: Path, target_apk: Path, payload: Mapping[str, byt
                 target.writestr(entry, data)
 
 
-def payload_files(root: Path, module_code: int, module_name: str, app_code: int | None = None) -> dict[str, bytes]:
+def payload_files(root: Path, module_code: int, module_name: str, app_code: int | None = None, *,
+                  abi: str = toolchain.ABIS[0]) -> dict[str, bytes]:
     module = root / "module"
     inputs = {
-        "bin/tailscaled": toolchain.tailscaled_output(root),
-        "bin/taildroid-ctl": toolchain.ctl_output(root),
+        "bin/tailscaled": toolchain.tailscaled_output(root, abi),
+        "bin/taildroid-ctl": toolchain.ctl_output(root, abi),
         "THIRD_PARTY_NOTICES.txt": root / "THIRD_PARTY_NOTICES.md",
     }
     template = (module / "module.prop.in").read_text(encoding="utf-8")
     payload = {"module.prop": render_module_prop(template, module_name, module_code, app_code)}
     for entry in PAYLOAD_ENTRIES[1:]:
         payload[entry] = inputs.get(entry, module / entry).read_bytes()
+    payload["customize.sh"] = payload["customize.sh"].replace(b"@PACKAGE_ABI@", abi.encode("ascii"))
     return payload
 
 
@@ -224,6 +228,7 @@ def package_two_in_one(
     root: Path,
     *,
     profile: str,
+    abi: str = toolchain.ABIS[0],
     suffix: str | None = None,
     app_apk: Path | None = None,
     credentials: tuple[Path, str, str, str] | None = None,
@@ -242,8 +247,8 @@ def package_two_in_one(
         if suffix is not None:
             raise ValueError("Rolling APKs use the reserved app code suffix")
         suffix = f"c{app_code}"
-    output = toolchain.two_in_one_apk(root, profile, app_name, suffix)
-    payload = payload_files(root, module_code, module_name, app_code)
+    output = toolchain.two_in_one_apk(root, profile, app_name, suffix, abi=abi)
+    payload = payload_files(root, module_code, module_name, app_code, abi=abi)
     keystore, store_password, alias, key_password = credentials or signing_credentials(root, profile)
     zipalign = toolchain.find_build_tool(root, "zipalign")
     signer = toolchain.find_build_tool(root, "apksigner")
@@ -252,7 +257,8 @@ def package_two_in_one(
     with tempfile.TemporaryDirectory(prefix=".package-", dir=output.parent) as temporary:
         work = Path(temporary)
         unsigned, aligned, signed = work / "unsigned.apk", work / "aligned.apk", work / "signed.apk"
-        inject_payload(source, unsigned, payload)
+        inject_payload(source, unsigned, payload, abi=abi)
+        verify_release.audit_zip(unsigned, abi=abi)
         toolchain.run_checked([zipalign, "-P", "16", "-f", "4", unsigned, aligned])
         toolchain.run_checked(
             [
@@ -269,7 +275,6 @@ def package_two_in_one(
             },
         )
         verify_alignment_and_signature(root, signed)
-        verify_release.audit_zip(signed)
         verify_release.verify_locales(root, signed)
         toolchain.apk_sha256(signed).write_text(
             f"{toolchain.sha256_digest(signed)}  {output.name}\n", encoding="ascii",
@@ -283,9 +288,10 @@ def main() -> int:
     parser.add_argument("--profile", choices=toolchain.PROFILES, default="release")
     parser.add_argument("--suffix")
     parser.add_argument("--app-apk", type=Path)
+    parser.add_argument("--abi", choices=toolchain.ABIS, default=toolchain.ABIS[0])
     args = parser.parse_args()
     try:
-        print(package_two_in_one(toolchain.repo_root(), profile=args.profile, suffix=args.suffix, app_apk=args.app_apk))
+        print(package_two_in_one(toolchain.repo_root(), profile=args.profile, suffix=args.suffix, app_apk=args.app_apk, abi=args.abi))
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

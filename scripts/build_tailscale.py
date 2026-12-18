@@ -9,13 +9,18 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
-import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import urllib.request
 
+
+if __package__:
+    from . import toolchain, verify_release
+else:
+    import toolchain
+    import verify_release
 
 ROOT = Path(__file__).resolve().parents[1]
 PORT = ROOT / "tailscaled"
@@ -36,9 +41,11 @@ PATCHES = (
     "08-android-mobile-sleep-and-handoff.patch",
     "09-android-dns-portal-tethering-and-464xlat.patch",
 )
-ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
-PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
-PAGE_SIZE = 16384
+ANDROID_TARGETS = {
+    "arm64-v8a": ("arm64", None),
+    "x86_64": ("amd64", "x86_64-linux-android"),
+    "armeabi-v7a": ("arm", "armv7a-linux-androideabi"),
+}
 
 
 def require(condition, message):
@@ -224,7 +231,7 @@ def artifact_metadata(binary, manifest, fingerprint):
     }
 
 
-def build(manifest):
+def build(manifest, abi):
     stamp = SOURCE / PREPARED
     fingerprint = input_fingerprint(manifest)
     require(stamp.is_file() and stamp.read_text(encoding="ascii").strip() == fingerprint,
@@ -237,62 +244,43 @@ def build(manifest):
     ldflags = " ".join(f"-X tailscale.com/version.{symbol}={stamps[key]}"
                        for symbol, key in (("longStamp", "longVersion"), ("shortStamp", "version"),
                                            ("gitCommitStamp", "gitCommit"))) + " -w -s"
-    print(f"Building {stamps['longVersion']} for android/arm64 with tags {tags}", flush=True)
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
+    arch, triple = ANDROID_TARGETS[abi]
+    env = go_env(GOOS="android", GOARCH=arch, CGO_ENABLED="1" if triple else "0")
+    if triple:
+        ndk = toolchain.android_sdk_dir(ROOT) / "ndk" / toolchain.NDK
+        env["CC"] = str(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin" / f"{triple}31-clang")
+        require(Path(env["CC"]).is_file(), f"Install ndk;{toolchain.NDK} for {abi}")
+        ldflags += " -extldflags=-Wl,-z,max-page-size=16384"
+    if arch == "arm":
+        env["GOARM"] = "7"
+    print(f"Building {stamps['longVersion']} for {abi} with tags {tags}", flush=True)
+    output = OUTPUT / abi
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as directory:
         binary = Path(directory) / "tailscaled"
         run("go", "build", "-buildvcs=false", f"-tags={tags}", f"-ldflags={ldflags}",
             "-trimpath", "-o", str(binary), "./cmd/tailscaled", cwd=SOURCE,
-            env=go_env(GOOS="android", GOARCH="arm64", CGO_ENABLED="0"))
+            env=env)
         metadata = artifact_metadata(binary, manifest, fingerprint)
         metadata_path = binary.with_name(METADATA)
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-        binary.replace(OUTPUT / binary.name)
-        metadata_path.replace(OUTPUT / metadata_path.name)
-    print(f"Built {OUTPUT.relative_to(ROOT)}/tailscaled: {metadata['sizeBytes']} bytes, "
+        binary.replace(output / binary.name)
+        metadata_path.replace(output / metadata_path.name)
+    print(f"Built {output.relative_to(ROOT)}/tailscaled: {metadata['sizeBytes']} bytes, "
           f"SHA-256 {metadata['sha256']}", flush=True)
 
 
-def elf_load_alignments(binary):
+def elf_load_alignments(binary, abi=toolchain.ABIS[0]):
     info = binary.stat()
     require(stat.S_ISREG(info.st_mode) and info.st_size > 0 and info.st_mode & 0o111,
             f"{binary}: expected a non-empty executable file")
-    with binary.open("rb") as stream:
-        raw = stream.read(ELF_HEADER.size)
-        require(len(raw) == ELF_HEADER.size, "truncated ELF header")
-        ident, kind, machine, version, _, phoff, _, _, ehsize, phsize, phnum, *_ = (
-            ELF_HEADER.unpack(raw))
-        require(ident[:7] == b"\x7fELF\x02\x01\x01", "expected ELF64 little-endian version 1")
-        require(machine == 183, f"expected AArch64 e_machine=183, got {machine}")
-        require(kind in (2, 3) and version == 1, "expected an ELF executable or PIE")
-        require(ehsize == ELF_HEADER.size and phoff >= ehsize and phsize == PROGRAM_HEADER.size
-                and 0 < phnum < 0xffff and phoff + phsize * phnum <= info.st_size,
-                "invalid ELF program header table")
-        stream.seek(phoff)
-        alignments = []
-        executable = False
-        for index in range(phnum):
-            segment, flags, offset, vaddr, _, filesz, memsz, align = (
-                PROGRAM_HEADER.unpack(stream.read(phsize)))
-            if segment != 1:  # PT_LOAD
-                continue
-            require(align >= PAGE_SIZE and not (align & (align - 1)),
-                    f"PT_LOAD #{index}: invalid p_align {align} (need a power of two >= {PAGE_SIZE})")
-            require(offset % align == vaddr % align,
-                    f"PT_LOAD #{index}: p_offset and p_vaddr are incongruent")
-            require(filesz <= memsz and offset + filesz <= info.st_size,
-                    f"PT_LOAD #{index}: segment exceeds file or memory bounds")
-            alignments.append(align)
-            executable |= bool(flags & 1 and filesz)  # PF_X
-        require(bool(alignments), "ELF has no PT_LOAD segments")
-        require(executable, "ELF has no executable PT_LOAD segment")
-        return alignments
+    return verify_release.elf_load_alignments(binary.read_bytes(), abi=abi)
 
 
-def verify(manifest):
-    binary = OUTPUT / "tailscaled"
-    alignments = elf_load_alignments(binary)
-    metadata = json.loads((OUTPUT / METADATA).read_text(encoding="utf-8"))
+def verify(manifest, abi=toolchain.ABIS[0]):
+    binary = OUTPUT / abi / "tailscaled"
+    alignments = elf_load_alignments(binary, abi)
+    metadata = json.loads(binary.with_name(METADATA).read_text(encoding="utf-8"))
     require(isinstance(metadata, dict), "metadata must be an object")
     fingerprint = input_fingerprint(manifest)
     require(metadata.get("inputFingerprint") == fingerprint, "binary inputs are stale; run all")
@@ -301,7 +289,7 @@ def verify(manifest):
     contents = binary.read_bytes()
     for key in ("longVersion", "gitCommit"):
         require(metadata[key].encode("ascii") in contents, f"binary is missing the {key} stamp")
-    print(f"Verified ELF64 LSB AArch64; PT_LOAD p_align (bytes): "
+    print(f"Verified {abi} ELF; PT_LOAD p_align (bytes): "
           f"{', '.join(map(str, alignments))}; stamps {metadata['longVersion']} / "
           f"{metadata['gitCommit']}", flush=True)
 
@@ -310,11 +298,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     steps = {step.__name__: step for step in (fetch, prepare, build, verify)}
     parser.add_argument("command", choices=(*steps, "all"), default="all", nargs="?")
+    parser.add_argument("--abi", choices=toolchain.ABIS, default=toolchain.ABIS[0])
     args = parser.parse_args()
     try:
         manifest = load_manifest()
         for step in steps.values() if args.command == "all" else (steps[args.command],):
-            step(manifest)
+            if step in (build, verify):
+                step(manifest, args.abi)
+            else:
+                step(manifest)
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"error: {exc}\n")
 

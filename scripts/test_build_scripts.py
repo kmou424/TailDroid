@@ -60,10 +60,10 @@ class TempTest(unittest.TestCase):
 
 class ToolchainTests(TempTest):
     def test_artifact_paths(self) -> None:
-        self.assertEqual(toolchain.tailscaled_output(self.root), self.root / "build/tailscale/tailscaled")
-        self.assertEqual(toolchain.ctl_output(self.root), self.root / "build/ctl/taildroid-ctl")
+        self.assertEqual(toolchain.tailscaled_output(self.root), self.root / "build/tailscale/arm64-v8a/tailscaled")
+        self.assertEqual(toolchain.ctl_output(self.root), self.root / "build/ctl/arm64-v8a/taildroid-ctl")
         self.assertEqual(toolchain.app_apk(self.root, "release"), self.root / "app/build/outputs/apk/release/app-release.apk")
-        self.assertEqual(toolchain.two_in_one_apk(self.root, "release", "1.0.0"), self.root / "dist/TailDroid-1.0.0.apk")
+        self.assertEqual(toolchain.two_in_one_apk(self.root, "release", "1.0.0"), self.root / "dist/TailDroid-1.0.0-arm64-v8a.apk")
 
     def test_find_cargo_preserves_rustup_proxy_name(self) -> None:
         rustup = self.root / "rustup"
@@ -106,13 +106,16 @@ class ToolchainTests(TempTest):
 
     def test_debug_and_suffix_naming(self) -> None:
         for profile, version, suffix, expected in (
-            ("debug", "1.0.0", None, "TailDroid-1.0.0-debug.apk"),
-            ("debug", "1.0.0-debug", "", "TailDroid-1.0.0-debug.apk"),
-            ("release", "1.0.0", " --ci.42 ", "TailDroid-1.0.0-ci.42.apk"),
-            ("debug", "1.0.0", "arm64", "TailDroid-1.0.0-debug-arm64.apk"),
+            ("debug", "1.0.0", None, "TailDroid-1.0.0-debug-arm64-v8a.apk"),
+            ("debug", "1.0.0-debug", "", "TailDroid-1.0.0-debug-arm64-v8a.apk"),
+            ("release", "1.0.0", " --ci.42 ", "TailDroid-1.0.0-ci.42-arm64-v8a.apk"),
         ):
             with self.subTest(profile=profile, version=version, suffix=suffix):
                 self.assertEqual(toolchain.two_in_one_apk_name(profile, version, suffix), expected)
+        for abi in ("arm64-v8a", "x86_64", "armeabi-v7a"):
+            self.assertEqual(toolchain.two_in_one_apk_name("release", "1.1.0", abi=abi), f"TailDroid-1.1.0-{abi}.apk")
+        with self.assertRaises(ValueError):
+            toolchain.two_in_one_apk_name("release", "1.1.0", abi="armv7")
 
     def test_invalid_apk_name_parts(self) -> None:
         for suffix in ("../bad", "x/y", "a..b", "--", "foo bar", '$(id)', "\\path"):
@@ -140,7 +143,7 @@ class ToolchainTests(TempTest):
         self.assertEqual(toolchain.read_java_properties(self.root / "local.properties")["key alias"], "test name")
 
     def test_publish_replaces_artifacts_and_optional_idsig(self) -> None:
-        out = self.root / "dist/TailDroid-1.0.0.apk"
+        out = self.root / "dist/TailDroid-1.0.0-arm64-v8a.apk"
         for apk, tag, idsig in (
             (self.root / "first.apk", b"first", True),
             (self.root / "second.apk", b"second", False),
@@ -155,7 +158,7 @@ class ToolchainTests(TempTest):
             self.assertEqual(toolchain.apk_idsig(out).exists(), idsig)
 
     def test_publish_rolls_back_sidecars_if_apk_replace_fails(self) -> None:
-        out = self.root / "dist/TailDroid-1.0.0.apk"
+        out = self.root / "dist/TailDroid-1.0.0-arm64-v8a.apk"
         out.parent.mkdir()
         staged = self.root / "signed.apk"
         for apk, contents in ((out, b"old"), (staged, b"new")):
@@ -363,6 +366,7 @@ class PackagingTests(TempTest):
             for contents in (b"valid", b"\xcf\xfa\xed\xfe"):
                 with zipfile.ZipFile(source, "w") as archive:
                     archive.writestr("assets/fixture", contents)
+                    archive.writestr("lib/arm64-v8a/libtest.so", elf_fixture())
                 if contents == b"valid":
                     self.assertEqual(packaging.package_two_in_one(self.root, profile="debug", app_apk=source), output)
                     self.assertEqual(verifier.audit_zip(output), (1042, "1.2.3", 42))
@@ -552,10 +556,12 @@ class VerifierTests(TempTest):
                 verifier.verify_locales(self.root, apk)
 
     def write_apk(self, extra: dict[str, bytes] | None = None, missing: str | None = None) -> Path:
-        apk = self.root / "TailDroid-1.0.0.apk"
+        apk = self.root / "TailDroid-1.0.0-arm64-v8a.apk"
         data = dict.fromkeys(packaging.PAYLOAD_ENTRIES, b"data")
         data.update({
             "module.prop": packaging.render_module_prop(TEMPLATE, "2.0.0", 1042, 42),
+            "lib/arm64-v8a/libtest.so": elf_fixture(),
+            "customize.sh": b"package_abi='arm64-v8a'",
             "bin/tailscaled": elf_fixture(interpreter=True), "bin/taildroid-ctl": elf_fixture(),
         })
         data.update(extra or {})
@@ -576,6 +582,25 @@ class VerifierTests(TempTest):
         ):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 verifier.elf_load_alignments(data)
+
+    def test_arm_eabi32_requires_soft_float_and_16k_load_segments(self) -> None:
+        header, program = verifier.ELF32_HEADER, verifier.ELF32_PROGRAM_HEADER
+        size = header.size + program.size
+        for flags, align in ((0x05000200, 16384), (0x05000400, 16384), (0x05000200, 4096)):
+            data = header.pack(b"\x7fELF\x01\x01\x01".ljust(16, b"\0"), 3, 40, 1, 32, header.size, 0,
+                               flags, header.size, program.size, 1, 0, 0, 0)
+            data += program.pack(1, 0, 0, 0, size, size, 5, align)
+            if flags == 0x05000200 and align == 16384:
+                self.assertEqual(verifier.elf_load_alignments(data, abi="armeabi-v7a", require_static=True), [16384])
+            else:
+                with self.assertRaises(ValueError):
+                    verifier.elf_load_alignments(data, abi="armeabi-v7a")
+
+    def test_missing_jni_and_mismatched_installer(self) -> None:
+        with self.assertRaisesRegex(ValueError, "missing JNI"):
+            verifier.audit_zip(self.write_apk(missing="lib/arm64-v8a/libtest.so"))
+        with self.assertRaisesRegex(ValueError, "installer ABI"):
+            verifier.audit_zip(self.write_apk({"customize.sh": b"package_abi='x86_64'"}))
 
     def test_zip_audits_arm64_libraries(self) -> None:
         self.assertEqual(
@@ -649,7 +674,7 @@ class VerifierTests(TempTest):
         ):
             verifier.verify(self.root, apk)
             tools.assert_called_once_with(self.root, apk)
-            locales.assert_called_once_with(self.root, apk)
+            locales.assert_called_once_with(self.root, apk, legacy=False)
             report.assert_called_once_with(
                 f"Verified {apk} ({apk.stat().st_size} bytes, app 1.0.0 (42), module 2.0.0 (1042))",
             )
@@ -1541,15 +1566,17 @@ class CustomizeTests(TempTest):
         self.archive.touch()
         self.installer = self.root / "customize.sh"
         self.installer.write_text(
-            (MODULE / "customize.sh").read_text().replace("/data/adb/taildroid", str(self.root / "data")),
+            (MODULE / "customize.sh").read_text().replace("/data/adb/taildroid", str(self.root / "data"))
+            .replace("@PACKAGE_ABI@", "arm64-v8a"),
         )
 
     def run_installer(
-        self, *, status: str = "0", output: str = "Success", installed: str = "",
+        self, *, status: str = "0", output: str = "Success", installed: str = "", device: str = "arm64-v8a",
     ) -> subprocess.CompletedProcess[str]:
         wrapper = """
             ui_print() { printf '%s\\n' "$*"; }
             abort() { printf '%s\\n' "$*" >&2; exit 1; }
+            getprop() { echo "$DEVICE_ABI"; }
             unzip() { :; }
             set_perm_recursive() { :; }
             set_perm() { :; }
@@ -1567,10 +1594,17 @@ class CustomizeTests(TempTest):
             ["sh", "-c", wrapper, "installer", str(self.installer)],
             env={
                 **os.environ, "MODPATH": str(self.mod), "ZIPFILE": str(self.archive),
-                "BOOTMODE": "true", "PM_STATUS": status, "PM_OUTPUT": output, "INSTALLED_VERSION": installed,
+                "BOOTMODE": "true", "DEVICE_ABI": device, "PM_STATUS": status, "PM_OUTPUT": output, "INSTALLED_VERSION": installed,
             },
             capture_output=True, text=True, timeout=10,
         )
+
+    def test_mismatched_primary_abi_stops_before_runtime_setup(self) -> None:
+        for device in ("x86_64", "armeabi-v7a", ""):
+            result = self.run_installer(device=device)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires arm64-v8a", result.stderr)
+            self.assertFalse((self.root / "data").exists())
 
     def test_bootmode_aborts_on_package_manager_failure(self) -> None:
         for status, output, expected in (("0", "Success", 0), ("0", "Failure", 1), ("1", "Success", 1)):

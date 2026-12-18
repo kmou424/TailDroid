@@ -25,15 +25,19 @@ def run(root: Path, *command: str) -> None:
     subprocess.run(command, cwd=root, check=True)
 
 
-def tailscale(root: Path) -> None:
+def tailscale(root: Path, abis: tuple[str, ...]) -> None:
     toolchain.find_go()
-    for action in ("fetch", "prepare", "build", "verify"):
+    for action in ("fetch", "prepare"):
         run(root, sys.executable, "scripts/build_tailscale.py", action)
+    for abi in abis:
+        for action in ("build", "verify"):
+            run(root, sys.executable, "scripts/build_tailscale.py", action, "--abi", abi)
 
 
-def ctl(root: Path) -> None:
+def ctl(root: Path, abis: tuple[str, ...]) -> None:
     toolchain.find_cargo()
-    run(root, sys.executable, "scripts/build_ctl.py", "all")
+    for abi in abis:
+        run(root, sys.executable, "scripts/build_ctl.py", "all", "--abi", abi)
 
 
 def test_ctl(root: Path) -> None:
@@ -59,8 +63,8 @@ def gradle(root: Path, *tasks: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("tailscale")
-    commands.add_parser("ctl")
+    for name in ("tailscale", "ctl"):
+        commands.add_parser(name).add_argument("--abi", choices=toolchain.ABIS)
     commands.add_parser("test")
     commands.add_parser("test-ctl")
     commands.add_parser("test-scripts")
@@ -68,7 +72,9 @@ def main() -> int:
         command = commands.add_parser(name)
         command.add_argument("--profile", choices=toolchain.PROFILES, default=default)
         command.add_argument("--suffix")
+        command.add_argument("--abi", choices=toolchain.ABIS)
     args = parser.parse_args()
+    abis = (args.abi,) if getattr(args, "abi", None) else toolchain.ABIS
     root = toolchain.repo_root()
     start = time.monotonic()
     try:
@@ -77,9 +83,9 @@ def main() -> int:
             if shallow == "true":
                 raise ValueError("Shallow Git repository cannot compute release versionCode; run `git fetch --unshallow`.")
         if args.command == "tailscale":
-            tailscale(root)
+            tailscale(root, abis)
         if args.command == "ctl":
-            ctl(root)
+            ctl(root, abis)
         if args.command in ("test", "test-ctl", "verify"):
             test_ctl(root)
         if args.command in ("test", "test-scripts", "verify"):
@@ -88,14 +94,15 @@ def main() -> int:
             gradle(root, *JVM_TASKS)
         if args.command in ("package", "verify"):
             suffix = toolchain.normalize_apk_suffix(args.suffix)
-            tailscale(root)
-            ctl(root)
+            tailscale(root, abis)
+            ctl(root, abis)
             checks = (*JVM_TASKS, ":app:verifyRuntimeDependencies") if args.command == "verify" else ()
             gradle(root, *checks, f":app:assemble{args.profile.capitalize()}")
-            apk = package_two_in_one.package_two_in_one(root, profile=args.profile, suffix=suffix)
-            print(f"Packaged {apk}")
-            if args.command == "verify":
-                verify_release.verify(root, apk)
+            for abi in abis:
+                apk = package_two_in_one.package_two_in_one(root, profile=args.profile, suffix=suffix, abi=abi)
+                print(f"Packaged {apk}")
+                if args.command == "verify":
+                    verify_release.verify(root, apk)
     except subprocess.CalledProcessError as error:
         print(f"error: {error}", file=sys.stderr)
         return error.returncode if error.returncode > 0 else 128 - error.returncode

@@ -7,7 +7,7 @@
 
   [![CI](https://img.shields.io/github/actions/workflow/status/kmou424/TailDroid/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kmou424/TailDroid/actions/workflows/ci.yml)
   [![Release](https://img.shields.io/github/v/release/kmou424/TailDroid?style=flat-square)](https://github.com/kmou424/TailDroid/releases)
-  [![Android](https://img.shields.io/badge/Android-12%E2%80%9317%20(ARM64)-3DDC84?style=flat-square&logo=android&logoColor=white)](#环境要求)
+  [![Android](https://img.shields.io/badge/Android-12%E2%80%9317-3DDC84?style=flat-square&logo=android&logoColor=white)](#环境要求)
   [![License](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-blue?style=flat-square)](LICENSE)
 
   [English](README.md) · **简体中文**
@@ -29,7 +29,7 @@ TailDroid 在已 Root 的 Android 设备上直接运行面向移动端适配的 
 
 ## 环境要求
 
-- 已 Root 的 `arm64-v8a` 设备，系统版本 **Android 12–17**（SDK 31–37）
+- 已 Root 的 `arm64-v8a`、`x86_64` 或 `armeabi-v7a` 设备，系统版本 **Android 12–17**（SDK 31–37）
 - **KernelSU**、**Magisk** 或 **APatch**
 
 > [!NOTE]
@@ -37,7 +37,7 @@ TailDroid 在已 Root 的 Android 设备上直接运行面向移动端适配的 
 
 ## 安装方式
 
-1. 前往 [GitHub Releases](https://github.com/kmou424/TailDroid/releases) 下载 `TailDroid-<version>.apk`。
+1. 运行 `adb shell getprop ro.product.cpu.abi` 获取主 ABI，前往 [GitHub Releases](https://github.com/kmou424/TailDroid/releases) 下载匹配的 `TailDroid-<version>-<ABI>.apk`。
 2. 在 **KernelSU**、**Magisk** 或 **APatch** 中将该 APK 作为模块刷入，同步安装 Root 模块与伴侣应用。
 3. 重启一次设备，打开 **TailDroid**，授予 Root 权限并登录你的 Tailnet。
 
@@ -60,7 +60,7 @@ taildroid-ctl logs daemon --lines 200
 
 ## 从源码构建
 
-需要准备 **Go 1.27+**、**Rust 1.100+**（`aarch64-unknown-linux-musl`、`mold`、`clang`）、**JDK 21**、**Android SDK**（`platforms;android-37.2`、`build-tools;36.1.0`）、**Python 3**、**just** 与 **shellcheck**。
+需要准备 **Go 1.27+**、**Rust 1.100+**（`aarch64-unknown-linux-musl`、`x86_64-unknown-linux-musl`、`armv7-unknown-linux-musleabi`、`mold`、`clang`）、**JDK 21**、**Android SDK**（`platforms;android-37.2`、`build-tools;36.1.0`、`ndk;30.0.16248370`）、**Python 3**、**just** 与 **shellcheck**。
 
 ```bash
 just test            # 运行 Rust、Python 与 Kotlin 单测及 ktlint 检查

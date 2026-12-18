@@ -9,9 +9,10 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import package_two_in_one as packaging
+from . import package_two_in_one as packaging, toolchain
 from .release_version import PREVIEW, STABLE, git, mainline, module_snapshot
-from .rolling_release import GitHub, Ledger, Publisher, artifact_name, check, inspect, validate
+from .rolling_release import (GitHub, Ledger, Publisher, certificate, check, inspect, inspect_set, notes,
+                              publish_tag, validate)
 
 
 def output(key: str, value: str) -> None:
@@ -27,9 +28,30 @@ def sign(source: Path, record: dict) -> None:
         key.write_bytes(base64.b64decode("".join(os.environ.pop("RELEASE_KEYSTORE_BASE64").split()), validate=True))
         credentials = (key, os.environ.pop("RELEASE_KEYSTORE_PASSWORD"), os.environ.pop("RELEASE_KEY_ALIAS"),
                        os.environ.pop("RELEASE_KEY_PASSWORD"))
-        apk = packaging.package_two_in_one(source, profile="release", credentials=credentials,
-                                           app_apk=source / "build/unsigned.apk")
-    inspect(source, apk, record)
+        for abi in toolchain.ABIS:
+            packaging.package_two_in_one(source, profile="release", abi=abi, credentials=credentials,
+                                         app_apk=source / "build/unsigned.apk")
+    inspect_set(source, source / "dist", record)
+
+
+def publish_unmigrated(root: Path) -> None:
+    tag = os.environ["RELEASE_TAG"]
+    check(STABLE.fullmatch(tag) or PREVIEW.fullmatch(tag), "Invalid release tag")
+    source = git(root, "rev-parse", "HEAD")
+    check(git(root, "rev-parse", f"refs/tags/{tag}^{{commit}}") == source, "Release tag moved")
+    directory = root / "dist"
+    first = directory / toolchain.two_in_one_apk_name("release", tag[1:])
+    app, name = packaging.read_apk_version(root, first)
+    module, module_name = packaging.read_apk_module_version(root, first)
+    check(name == module_name == tag[1:], "Package version differs from release tag")
+    record = dict(tag=tag, channel=tag, source=source, base=source, name=name, module_name=module_name,
+                  module=module, app=app, signer=certificate(root, first), abis=list(toolchain.ABIS), policy=1)
+    record.update(inspect_set(root, directory, record))
+    service = GitHub(os.environ["GITHUB_REPOSITORY"])
+    body = notes(root, service.repo, record)
+    refs = git(root, "ls-remote", "--refs", "origin", "refs/heads/release-state", "refs/tags/rolling", f"refs/tags/{tag}")
+    check(refs == f"{git(root, 'rev-parse', 'refs/tags/' + tag)}\trefs/tags/{tag}", "Tag or migration state changed")
+    publish_tag(service, directory, record, body)
 
 
 def seed(root: Path, manifest: Path) -> None:
@@ -40,14 +62,23 @@ def seed(root: Path, manifest: Path) -> None:
     published = {}
     for tag, oid in bases.items():
         item = config["releases"][tag]
-        apk = manifest.parent / item["apk"]
+        if "directory" in item:
+            check("apk" not in item, "Ambiguous migration inventory")
+            directory = manifest.parent / item["directory"]
+            apk = directory / toolchain.two_in_one_apk_name("release", tag[1:])
+        else:
+            apk = manifest.parent / item["apk"]
         app, name = packaging.read_apk_version(root, apk)
         module, module_name = packaging.read_apk_module_version(root, apk)
         check(name == tag[1:], "Historical tag does not match APK")
         record = dict(tag=tag, channel=tag, source=oid, base=oid, name=name, module_name=module_name,
                       module=module, app=app, release_id=item["id"], signer=config["signer"],
                       snapshot=module_snapshot(root, oid, item["native"]))
-        record.update(inspect(root, apk, record))
+        if "directory" in item:
+            record["abis"] = list(toolchain.ABIS)
+            record.update(inspect_set(root, directory, record))
+        else:
+            record.update(inspect(root, apk, record))
         check(app <= config["app_floor"] and module <= config["module_floor"], "Migration floor too low")
         published[tag] = record
     state = dict(schema=1, tip=git(root, "rev-parse", config["tip"] + "^{commit}"), bases=bases,
@@ -88,9 +119,12 @@ def release_route(root: Path, env: dict[str, str]) -> tuple[str, str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("seed", "route", "plan", "sign", "publish"))
+    parser.add_argument("action", choices=("seed", "route", "tag", "plan", "sign", "publish"))
     parser.add_argument("--inventory", type=Path)
     args = parser.parse_args()
+    if args.action == "tag":
+        publish_unmigrated(Path.cwd())
+        return
     if args.action == "route":
         route, source = release_route(Path.cwd(), dict(os.environ))
         output("route", route)
@@ -127,7 +161,7 @@ def main() -> None:
         check(ledger.rev == os.environ["REVISION"], "Superseded publication")
         record = publisher.state["pending"]
         directory = root / "dist"
-        evidence = inspect(root, directory / artifact_name(record), record)
+        evidence = inspect_set(root, directory, record)
         publisher.promote(ledger.rev, directory, evidence)
         output("reconcile", "false" if record["channel"] == "rolling" else "true")
 

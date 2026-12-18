@@ -18,6 +18,15 @@ else:
     from release_version import ROLLING
 
 PROFILES = ("debug", "release")
+ABIS = ("arm64-v8a", "x86_64", "armeabi-v7a")
+NDK = "30.0.16248370"
+
+
+def apk_abi(apk: Path) -> str:
+    for abi in ABIS:
+        if apk.name.endswith(f"-{abi}.apk"):
+            return abi
+    raise ValueError(f"Missing or unsupported Android ABI in {apk.name}")
 
 
 def repo_root() -> Path:
@@ -115,12 +124,12 @@ def run_checked(
     return result.stdout if capture else ""
 
 
-def tailscaled_output(root: Path) -> Path:
-    return root / "build" / "tailscale" / "tailscaled"
+def tailscaled_output(root: Path, abi: str = ABIS[0]) -> Path:
+    return root / "build" / "tailscale" / abi / "tailscaled"
 
 
-def ctl_output(root: Path) -> Path:
-    return root / "build" / "ctl" / "taildroid-ctl"
+def ctl_output(root: Path, abi: str = ABIS[0]) -> Path:
+    return root / "build" / "ctl" / abi / "taildroid-ctl"
 
 
 def app_apk(root: Path, profile: str) -> Path:
@@ -151,20 +160,22 @@ def normalize_apk_suffix(suffix: str | None) -> str | None:
     return normalized
 
 
-def two_in_one_apk_name(profile: str, version_name: str, suffix: str | None = None) -> str:
+def two_in_one_apk_name(profile: str, version_name: str, suffix: str | None = None, *, abi: str = ABIS[0]) -> str:
     if profile not in PROFILES:
         raise ValueError(f"Invalid profile: {profile!r}")
+    if abi not in ABIS:
+        raise ValueError(f"Unsupported ABI: {abi}")
     if not valid_version(version_name):
         raise ValueError(f"Invalid APK versionName: {version_name!r}")
     version_name = version_name.replace("+", "-plus-")
     if profile == "debug" and not version_name.endswith("-debug"):
         version_name += "-debug"
     suffix = normalize_apk_suffix(suffix)
-    return f"TailDroid-{version_name}{'-' + suffix if suffix else ''}.apk"
+    return f"TailDroid-{version_name}{'-' + suffix if suffix else ''}-{abi}.apk"
 
 
-def two_in_one_apk(root: Path, profile: str, version_name: str, suffix: str | None = None) -> Path:
-    return root / "dist" / two_in_one_apk_name(profile, version_name, suffix)
+def two_in_one_apk(root: Path, profile: str, version_name: str, suffix: str | None = None, *, abi: str = ABIS[0]) -> Path:
+    return root / "dist" / two_in_one_apk_name(profile, version_name, suffix, abi=abi)
 
 
 def apk_idsig(apk: Path) -> Path:

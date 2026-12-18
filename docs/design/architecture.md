@@ -4,10 +4,10 @@ Current runtime topology, build boundaries, and cross-component contracts for `T
 
 ## Component Topology
 
-`TailDroid` consists of four cooperating layers packaged into one signed `arm64-v8a` APK:
+`TailDroid` consists of four cooperating layers packaged into one signed APK per [supported ABI](../adr/0005-android-abi-packages.md):
 
 ```text
-TailDroid-<version>.apk (Unified release package)
+TailDroid-<version>-<ABI>.apk (Unified release package)
 ├── Companion app (app/, Kotlin + Jetpack Compose, Dual Miuix / Material 3)
 │   ├── MainActivity (default process: UI, ViewModel, DataStore theme prefs)
 │   ├── ShareToTaildropActivity (translucent Android Share overlay)
@@ -22,7 +22,7 @@ TailDroid-<version>.apk (Unified release package)
 
 ## 1. Upstream `tailscaled` Android Port (`tailscaled/`)
 
-- **Pinned Upstream Source:** [`tailscaled/manifest.json`](../../tailscaled/manifest.json) pins upstream `tailscale.com` (`v1.106.7`), its archive SHA-256, `BieHDC/anet` netlink replacement, removed desktop/cloud feature tags, and the added `cli` multicall tag (`GOOS=android GOARCH=arm64 CGO_ENABLED=0`).
+- **Pinned Upstream Source:** [`tailscaled/manifest.json`](../../tailscaled/manifest.json) pins upstream `tailscale.com` (`v1.106.7`), its archive SHA-256, `BieHDC/anet` netlink replacement, removed desktop/cloud feature tags, and the added `cli` multicall tag (`GOOS=android`, `GOARCH=arm64` with CGO off or `amd64` and `arm` with CGO on, `GOARM=7` for ARMv7).
 - **Declarative Transforms & Topical Patches:** [`tailscaled/transforms.json`](../../tailscaled/transforms.json) performs fail-loud build-tag updates, followed by numbered topical patches under `tailscaled/patches/`:
   - `01`–`06`: Android filesystem paths and `hostinfo` timeouts, `netmon`/`netns`, policy routing (`table 52`, `pref 12500 suppress_prefixlength 0`, `fwmark 0x10000000/0x1e000000`) and `iptables`, Android DNS/netstack, SSH/osuser, and disabled self-update.
   - `07`: `feature/taildroid` LocalAPI extension (live Taildrop directory reload and Binder arrival notifications to `:push`).
@@ -45,6 +45,18 @@ TailDroid-<version>.apk (Unified release package)
 
 ## 4. Build, Packaging & Verification Pipeline (`justfile`, `scripts/`)
 
+### Android ABI selection
+
+Run `adb shell getprop ro.product.cpu.abi` and select the exact matching APK. Each APK ships with `.sha256` and `.idsig` verification files. The Root module installer rejects a different primary ABI before extraction, including translated secondary ABIs.
+
+| Android ABI | Go target | Rust target |
+| --- | --- | --- |
+| `arm64-v8a` | `android/arm64` | `aarch64-unknown-linux-musl` |
+| `x86_64` | `android/amd64` | `x86_64-unknown-linux-musl` |
+| `armeabi-v7a` | `android/arm`, ARMv7 | `armv7-unknown-linux-musleabi` |
+
+`just verify debug` and `just verify release` build all three packages on Linux x86-64. Install all three Rust targets and SDK component `ndk;30.0.16248370` for the API 31 cross-linkers. For a single debug package use `python3 scripts/orchestrate.py verify --profile=debug --abi=x86_64`. The Companion build supplies JNI for all supported targets. Packaging selects only the requested ABI before alignment and signing. Native outputs live under `build/tailscale/<ABI>/` and `build/ctl/<ABI>/`.
+
 ### Official releases
 
 [Release](../../.github/workflows/release.yml) reconciles protected default-branch pushes and release tags only when enabled. [The resolver](../../scripts/release_version.py) uses the closest canonical stable tag on the first-parent chain and counts commits that change production inputs. A merge counts once relative to parent one. Tests and notices in separate files wait for the next qualifying change. `v1.0.0+1.df58c4b` identifies the first such change after `v1.0.0`. Its seven-digit suffix refers to the last effective commit, even after subsequent docs changes. Use the full SHA and checksums in release notes to verify a download. `rolling` is a fixed prerelease anchor. Ignore automatic source archives and unselected assets. At zero changes, use the stable release.
@@ -59,12 +71,14 @@ Drain existing jobs before migration. Set `TAILDROID_RELEASE_MIGRATED=true` perm
 
 Keep `TAILDROID_RELEASE_ENABLED` unset until an authorized sandbox verifies protected default and tag refs, a single writer on the append-only `release-state` branch, mutable prereleases, asset digest support and stable latest selection. Limit `release-publisher` and `release-signing` environments to protected refs. Keep release keys exclusively in the signing environment. Review all workflow and production build inputs before admitting them to those refs. Allow workflow dispatch for post-tag reconciliation. An earlier source must support `TAILDROID_RELEASE_VERSION` before it can be built officially.
 
-For migration, collect the original APK, `.sha256` and `.idsig` for each canonical mainline tag in an isolated directory. Supply a JSON inventory with `tip` (reviewed full migration SHA), `signer` (trusted lowercase SHA-256), `app_floor` and `module_floor` (verified maximum distributed codes), and `releases` keyed by tag. Each entry requires the numeric GitHub Release `id`, relative `apk` path and the original `native` toolchain identity. Run `python3 -m scripts.release_ci seed --inventory /path/to/inventory.json` from a complete checkout. Independently compare the resulting `state.json` to the distribution inventory and back it up before separately authorized initialization as the only file on `release-state`. Never reseed an existing or missing production ledger from guesses.
+Before migration the tag job verifies all nine files in a draft before publishing. A retry resumes the draft or verifies the live release without replacing its assets. The ledger tracks one combined runtime digest across all three ABIs and verifies all nine files before switching a rolling selection.
+
+For migration, collect the original APKs and each `.sha256` and `.idsig` for each canonical mainline tag in an isolated directory. Supply a JSON inventory with `tip` (reviewed full migration SHA), `signer` (trusted lowercase SHA-256), `app_floor` and `module_floor` (verified maximum distributed codes), and `releases` keyed by tag. Each entry requires the numeric GitHub Release `id`, relative `apk` path for a historical ARM64-only release or `directory` containing all nine files for a multi-ABI release and the original `native` toolchain identity. Run `python3 -m scripts.release_ci seed --inventory /path/to/inventory.json` from a complete checkout. Independently compare the resulting `state.json` to the distribution inventory and back it up before separately authorized initialization as the only file on `release-state`. Never reseed an existing or missing production ledger from guesses.
 
 Use a fresh default-branch dispatch without inputs after interrupted publication. [The publisher](../../scripts/rolling_release.py) checks the selected generation, verifies matching staged assets and recovers a lost edit response. Changed signed bytes quarantine a reservation. Dispatch again to allocate fresh codes. For rewrites, inspect both complete histories and the recorded release first. After independent review supply `recovery` as the exact default tip SHA, `@`, and ledger SHA. Moved or missing recorded stable tags must be restored before resuming. A historical `tag` dispatch verifies that release. To pause, disable the repository variable and wait for active writers to stop. Preserve the ledger and stable assets. Ship corrections with higher codes, including a forward revert if the old tree predates official version support.
 
 ### Local build and verification
 
-- **Orchestration:** [`justfile`](../../justfile) delegates multi-toolchain workflows to [`scripts/orchestrate.py`](../../scripts/orchestrate.py), combining Go (`build_tailscale.py`), Rust `aarch64-unknown-linux-musl` (`build_ctl.py`), Gradle (`:app:assemble*`, `:app:testDebugUnitTest`, `:app:ktlintCheck`), and Python unit tests.
+- **Orchestration:** [`justfile`](../../justfile) delegates multi-toolchain workflows to [`scripts/orchestrate.py`](../../scripts/orchestrate.py), combining Go (`build_tailscale.py`), Rust static musl targets (`build_ctl.py`), Gradle (`:app:assemble*`, `:app:testDebugUnitTest`, `:app:ktlintCheck`), and Python unit tests.
 - **Unified 2-in-1 Packaging:** [`scripts/package_two_in_one.py`](../../scripts/package_two_in_one.py) injects the module payload into the assembled APK, renders `module.prop` from [`module/module.prop.in`](../../module/module.prop.in) using `aapt2` metadata (`appVersionCode` and `MODULE_VERSION_*`), runs `zipalign -P 16`, and signs with `apksigner` as the final step.
 - **Release Audit:** [`scripts/verify_release.py`](../../scripts/verify_release.py) verifies ZIP payload completeness, 16 KB ELF LOAD and zipalign alignment, APK v2/v3 signing, version metadata agreement, and default English, Simplified Chinese and Traditional Chinese resource presence and locale declarations.

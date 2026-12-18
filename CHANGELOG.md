@@ -4,6 +4,18 @@ All notable changes to **TailDroid** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-18
+
+### Added
+
+- Download the APK matching your device's primary ABI. Run `adb shell getprop ro.product.cpu.abi` and choose `TailDroid-1.1.0-arm64-v8a.apk`, `TailDroid-1.1.0-x86_64.apk` or `TailDroid-1.1.0-armeabi-v7a.apk` (32-bit ARMv7). Each APK includes the Companion app and Root module. Its `.sha256` and `.idsig` files are verification sidecars. The module installer rejects mismatched devices.
+- Select Traditional Chinese in either Companion theme or follow the system language.
+
+### Changed
+
+- Show the dashboard machine name in Peers and distinguish the reported hostname in Peer Detail.
+- Upgrade the Android Tailscale core to `v1.106.7`.
+
 ## [1.0.0] - 2026-12-02
 
 Initial stable release of **TailDroid** — a source-built Tailscale Root module (`v1.104.7`) and clean-room dual-theme Companion app packaged as a single signed, 16 KB aligned ARM64 2-in-1 APK for KernelSU, Magisk, and APatch.
@@ -21,4 +33,5 @@ Initial stable release of **TailDroid** — a source-built Tailscale Root module
 - **Clean-Room Dual-Theme Companion App:** Runtime switchable **Miuix** (HyperOS-native) and **Material 3 Expressive** themes covering Overview dashboard, Peers list & live ping charts, Taildrop send/receive/Android share overlay & notifications, Exit Node & Subnet routing, decoupled Kernel/Userspace TUN and MagicDNS configuration, per-app split tunneling, Netcheck, environment readiness diagnostics, formatted log viewer, in-app module updater, and Quick Settings tile.
 - **Automated CI & Release Pipeline:** GitHub Actions workflows for continuous verification (`ci.yml`) and signed 2-in-1 GitHub Releases (`release.yml`) with standard changelog publishing and SHA-256 checksums.
 
+[1.1.0]: https://github.com/kmou424/TailDroid/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kmou424/TailDroid/releases/tag/v1.0.0

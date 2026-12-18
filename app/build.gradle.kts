@@ -108,7 +108,7 @@ android {
         buildConfigField("String", "MODULE_VERSION_NAME", "\"${v.moduleVersionName}\"")
         manifestPlaceholders["taildroidModuleVersionCode"] = v.moduleVersionCode.toString()
         manifestPlaceholders["taildroidModuleVersionName"] = v.moduleVersionName
-        ndk { abiFilters += "arm64-v8a" }
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64", "armeabi-v7a") }
     }
 
     signingConfigs {

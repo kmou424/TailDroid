@@ -31,10 +31,9 @@ def validate(state: dict) -> None:
     for key in ("snapshot", "runtime", "signer"):
         check(bool(re.fullmatch("[0-9a-f]{64}", current[key])), f"Invalid {key} baseline")
     for record in state["published"].values():
-        apk = artifact_name(record)
         check(record["signer"] == current["signer"] and 0 < record["app"] <= state["app_floor"]
               and 0 < record["module"] <= state["module_floor"] and record["release_id"] > 0
-              and set(record["assets"]) == {apk, apk + ".sha256", apk + ".idsig"}, "Incomplete release inventory")
+              and set(record["assets"]) == inventory(record), "Incomplete release inventory")
     if pending := state.get("pending"):
         check(pending["app"] == state["app_floor"] and pending["app"] > current["app"]
               and pending["module"] <= state["module_floor"] and pending["signer"] == current["signer"],
@@ -114,17 +113,34 @@ class GitHub:
         self.api(f"{self.path}/assets/{asset['id']}", "DELETE")
 
 
-def artifact_name(record: dict) -> str:
+def artifact_name(record: dict, abi: str = toolchain.ABIS[0]) -> str:
     suffix = f"c{record['app']}" if record["channel"] == "rolling" else None
-    return toolchain.two_in_one_apk_name("release", record["name"], suffix)
+    return toolchain.two_in_one_apk_name("release", record["name"], suffix, abi=abi)
 
 
-def inspect(root: Path, apk: Path, record: dict) -> dict:
-    check(apk.name == artifact_name(record), "Unexpected APK filename")
-    verify_release.verify(root, apk)
-    check(packaging.read_apk_version(root, apk) == (record["app"], record["name"]) and
-          packaging.read_apk_module_version(root, apk) == (record["module"], record["module_name"]),
-          "APK differs from reservation")
+def inventory(record: dict) -> set[str]:
+    if "abis" in record:
+        check(record["abis"] == list(toolchain.ABIS), "Incomplete ABI set")
+        names = [artifact_name(record, abi) for abi in toolchain.ABIS]
+    else:
+        # Historical single-APK records predate ABI suffixes.
+        names = [artifact_name(record).removesuffix("-arm64-v8a.apk") + ".apk"]
+    return {name + ext for name in names for ext in ("", ".sha256", ".idsig")}
+
+
+def inspect_set(root: Path, directory: Path, record: dict) -> dict:
+    check(record.get("abis") == list(toolchain.ABIS), "Incomplete ABI set")
+    digest = hashlib.sha256()
+    assets = {}
+    for abi in toolchain.ABIS:
+        evidence = inspect(root, directory / artifact_name(record, abi), record)
+        digest.update(abi.encode() + b"\0" + bytes.fromhex(evidence["runtime"]))
+        assets.update(evidence["assets"])
+    check(set(assets) == inventory(record), "Incomplete release inventory")
+    return {"runtime": digest.hexdigest(), "assets": assets}
+
+
+def certificate(root: Path, apk: Path) -> str:
     result = toolchain.run_checked([toolchain.find_build_tool(root, "apksigner"), "verify", "--verbose",
                                     "--print-certs", "--min-sdk-version", "24", apk], capture=True)
     for scheme in (2, 3):
@@ -132,8 +148,18 @@ def inspect(root: Path, apk: Path, record: dict) -> dict:
               f"Missing v{scheme} signature")
     # Build Tools 37 switched from “Signer #1” to “V3.0 Signer:” in verbose output.
     certs = re.findall(r"^(?:Signer #\d+|V\d+\.\d+ Signer:) certificate SHA-256 digest: ([0-9a-f]{64})$", result, re.M)
-    check("Number of signers: 1" in result.splitlines() and certs == [record["signer"]],
-          "Unexpected release certificate")
+    check("Number of signers: 1" in result.splitlines() and len(certs) == 1, "Expected one release certificate")
+    return certs[0]
+
+
+def inspect(root: Path, apk: Path, record: dict) -> dict:
+    check(apk.name in inventory(record) and apk.suffix == ".apk", "Unexpected APK filename")
+    legacy = "abis" not in record
+    verify_release.verify(root, apk, legacy=legacy)
+    check(packaging.read_apk_version(root, apk) == (record["app"], record["name"]) and
+          packaging.read_apk_module_version(root, apk) == (record["module"], record["module_name"]),
+          "APK differs from reservation")
+    check(certificate(root, apk) == record["signer"], "Unexpected release certificate")
     digest = hashlib.sha256()
     with zipfile.ZipFile(apk) as archive:
         for name in sorted(set(packaging.PAYLOAD_ENTRIES) - {"module.prop", "THIRD_PARTY_NOTICES.txt"}):
@@ -174,9 +200,49 @@ def notes(root: Path, repo: str, record: dict) -> str:
                   f"Base `{record['tag']}` at `{record['base']}`. Policy {record['policy']}.",
                   f"Companion app {record['app']}, Root module {record['module_name']} ({record['module']}).",
                   f"Signer SHA-256 `{record['signer']}`"])
+    if "abis" in record:
+        lines.append("Run `adb shell getprop ro.product.cpu.abi` and choose the matching APK "
+                     "(`arm64-v8a`, `x86_64` or `armeabi-v7a`).")
     for name, data in record["assets"].items():
         lines.append(f"[{name}](https://github.com/{repo}/releases/download/{record['channel']}/{name}) `{data['digest']}`")
     return "\n\n".join([*lines, marker(record)])
+
+
+def stage(service: GitHub, directory: Path, record: dict, release: dict, previous: dict | None = None) -> dict:
+    check(set(record["assets"]) == inventory(record), "Incomplete release inventory")
+    staged = {a["name"]: a for a in release["assets"]}
+    for name, expected in record["assets"].items():
+        if name in staged:
+            if matches(staged[name], expected):
+                continue
+            check(not previous or name not in previous["assets"], "Cannot replace active asset")
+            service.remove(staged[name])
+        service.upload(release, directory / name)
+    result = service.view(record["channel"])
+    check(result and result["id"] == release["id"] and result["body"] == release["body"] and
+          result["draft"] == release["draft"], "Release changed")
+    verify_assets(result, record)
+    if previous:
+        verify_assets(result, previous)
+    return result
+
+
+def publish_tag(service: GitHub, directory: Path, record: dict, body: str) -> None:
+    """Pre-migration tags only. Keep a partial upload private and never rewrite a live release."""
+    tag = record["channel"]
+    check(STABLE.fullmatch(tag) or PREVIEW.fullmatch(tag), "Invalid release tag")
+    check(record.get("abis") == list(toolchain.ABIS) and set(record["assets"]) == inventory(record),
+          "Incomplete release inventory")
+    release = service.view(tag) or service.draft(record)
+    if release["draft"]:
+        check(release["body"] == "TailDroid staging", "Unmanaged release draft")
+        staged = stage(service, directory, record, release)
+        check(len(staged["assets"]) == len(record["assets"]), "Unexpected draft assets")
+        service.edit(staged, f"TailDroid {tag}", body, bool(STABLE.fullmatch(tag)))
+    result = service.view(tag)
+    check(result and result["id"] == release["id"] and not result["draft"] and result["body"] == body and
+          result["prerelease"] == bool(PREVIEW.fullmatch(tag)), "Published release differs from tag")
+    verify_assets(result, record)
 
 
 class Publisher:
@@ -212,7 +278,7 @@ class Publisher:
 
     def cleanup(self, release: dict, keep: dict) -> None:
         for asset in release["assets"]:
-            if asset["name"] not in keep and re.fullmatch(r"TailDroid-[0-9a-z.-]+\.apk(?:\.sha256|\.idsig)?", asset["name"]):
+            if asset["name"] not in keep and re.fullmatch(r"TailDroid-[0-9a-z._-]+\.apk(?:\.sha256|\.idsig)?", asset["name"]):
                 self.service.remove(asset)
 
     def retire(self) -> None:
@@ -271,6 +337,7 @@ class Publisher:
                 self.ledger.save(state, "Confirm reviewed pending generation")
             return pending
         record = reserve(self.root, candidate, state, self.native)
+        record["abis"] = list(toolchain.ABIS)
         record["signer"] = state["current"]["signer"]
         if self.recovery == self.tip + "@" + self.ledger.rev:
             record["reviewed_tip"] = self.tip
@@ -282,6 +349,8 @@ class Publisher:
     def promote(self, revision: str, directory: Path, evidence: dict) -> None:
         check(self.ledger.rev == revision, "Stale reservation")
         record = self.state["pending"]
+        check(record.get("abis") == list(toolchain.ABIS) and set(evidence["assets"]) == inventory(record),
+              "Incomplete release inventory")
         prior = self.state["current"]
         check(record["module"] != prior["module"] or evidence["runtime"] == prior["runtime"], "Runtime drift")
         tag = record["channel"]
@@ -309,19 +378,7 @@ class Publisher:
             self.state["anchor"] = release["id"]
         record.update(evidence, release_id=release["id"])
         self.ledger.save(self.state, "Stage verified release assets")
-        staged = {a["name"]: a for a in release["assets"]}
-        for name, expected in record["assets"].items():
-            if name in staged:
-                if matches(staged[name], expected):
-                    continue
-                check(not previous or name not in previous["assets"], "Cannot replace active asset")
-                self.service.remove(staged[name])
-            self.service.upload(release, directory / name)
-        staged_release = self.service.view(tag)
-        verify_assets(staged_release, record)
-        check(staged_release["id"] == release["id"] and staged_release["body"] == release["body"], "Release changed")
-        if previous:
-            verify_assets(staged_release, previous)
+        stage(self.service, directory, record, release, previous)
         body = notes(self.root, self.service.repo, record)
         self.guard(record)
         self.service.edit(release, f"TailDroid v{record['name']}", body, bool(STABLE.fullmatch(tag)))

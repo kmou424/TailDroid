@@ -40,7 +40,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-unknown-linux-musl
+          targets: aarch64-unknown-linux-musl,x86_64-unknown-linux-musl,armv7-unknown-linux-musleabi
           components: rustfmt, clippy
 
       - name: Cache Cargo artifacts
@@ -60,7 +60,7 @@ jobs:
       - name: Install required Android SDK components
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install "platforms;android-37.2" "build-tools;36.1.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install "platforms;android-37.2" "build-tools;36.1.0" "ndk;30.0.16248370"
 
       - name: Lint shell scripts
         run: shellcheck -s sh module/customize.sh module/service.sh module/uninstall.sh module/META-INF/com/google/android/update-binary

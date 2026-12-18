@@ -3,6 +3,10 @@
 # shellcheck disable=SC2034
 SKIPUNZIP=1
 
+package_abi='@PACKAGE_ABI@'
+device_abi=$(getprop ro.product.cpu.abi) || abort "Unable to identify device ABI"
+[ "$device_abi" = "$package_abi" ] || abort "TailDroid requires $package_abi, device reports $device_abi"
+
 ui_print "- Installing TailDroid"
 for entry in module.prop service.sh uninstall.sh bin/tailscaled bin/taildroid-ctl \
   THIRD_PARTY_NOTICES.txt; do

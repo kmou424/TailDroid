@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from .release_ci import release_route
-from .rolling_release import Ledger, Publisher, artifact_name, inspect, selected
+from .rolling_release import Ledger, Publisher, artifact_name, inspect, inventory, publish_tag, selected, validate
 from .test_release_version import Repo
 
 
@@ -122,8 +122,7 @@ class PublicationTest(Repo):
 
     def evidence(self, record):
         assets = {}
-        for extension in ("", ".sha256", ".idsig"):
-            name = artifact_name(record) + extension
+        for name in sorted(inventory(record)):
             data = (name + record["source"]).encode()
             (self.directory / name).write_bytes(data)
             assets[name] = dict(size=len(data), digest="sha256:" + hashlib.sha256(data).hexdigest())
@@ -152,12 +151,13 @@ class PublicationTest(Repo):
         self.push()
         second = self.publish()
         self.assertEqual((second["app"], second["module"], second["module_name"]), (115, 1051, first["name"]))
-        self.assertEqual(len(self.service.view("rolling")["assets"]), 3)
+        self.assertEqual(len(self.service.view("rolling")["assets"]), 9)
         self.git("tag", "v1.1.0")
         self.push()
         stable = self.publish()
         self.assertEqual((stable["app"], stable["module"], stable["name"]), (116, 1051, "1.1.0"))
         self.assertFalse(self.service.view("v1.1.0")["prerelease"])
+        self.assertEqual(len(self.service.view("v1.1.0")["assets"]), 9)
         self.assertIsNone(self.publish())
         anchor = self.service.view("rolling")
         self.assertEqual(anchor["assets"], [])
@@ -167,6 +167,47 @@ class PublicationTest(Repo):
         self.assertIn("1.1.0+1.", self.publish()["name"])
         self.assertEqual(self.service.view("rolling")["id"], anchor["id"])
         self.assertIsNone(self.publish(requested="v1.1.0"))
+
+    def test_tag_is_private_until_all_nine_assets_match(self):
+        self.change("module/first")
+        self.git("tag", "v1.1.0")
+        self.push()
+        record = self.worker().plan()
+        record.update(self.evidence(record))
+        self.service.interrupt = "after.idsig"
+        with self.assertRaises(ConnectionError):
+            publish_tag(self.service, self.directory, record, "notes")
+        self.assertTrue(self.service.view("v1.1.0")["draft"])
+        publish_tag(self.service, self.directory, record, "notes")
+        release = self.service.view("v1.1.0")
+        self.assertFalse(release["draft"])
+        self.assertEqual({a["name"] for a in release["assets"]},
+                         {f"TailDroid-1.1.0-{abi}.apk{ext}" for abi in ("arm64-v8a", "x86_64", "armeabi-v7a")
+                          for ext in ("", ".sha256", ".idsig")})
+        publish_tag(self.service, self.directory, record, "notes")
+        self.assertEqual(self.service.view("v1.1.0"), release)
+        record["assets"][artifact_name(record)]["size"] += 1
+        with self.assertRaisesRegex(ValueError, "mismatched"):
+            publish_tag(self.service, self.directory, record, "notes")
+        self.assertEqual(self.service.view("v1.1.0"), release)
+
+    def test_single_package_history_never_allows_partial_new_publication(self):
+        validate(self.state)
+        self.change("module/new")
+        self.push()
+        worker = self.worker()
+        record = worker.plan()
+        evidence = self.evidence(record)
+        del evidence["assets"][artifact_name(record, "x86_64") + ".idsig"]
+        with self.assertRaisesRegex(ValueError, "Incomplete release inventory"):
+            worker.promote(worker.ledger.rev, self.directory, evidence)
+        self.assertIsNone(self.service.view("rolling"))
+        self.publish()
+        state = self.worker().state
+        validate(state)
+        del state["published"]["rolling"]["assets"][artifact_name(record, "armeabi-v7a")]
+        with self.assertRaisesRegex(ValueError, "Incomplete release inventory"):
+            validate(state)
 
     def test_recovery_at_every_public_write(self):
         self.change("module/first")

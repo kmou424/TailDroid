@@ -1,4 +1,4 @@
-[target.aarch64-unknown-linux-musl]
+[target.'cfg(all(target_os = "linux", target_env = "musl"))']
 linker = "mold"
 rustflags = [
     "-C", "linker-flavor=ld",
