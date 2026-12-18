@@ -4,11 +4,14 @@ import copy
 import hashlib
 import json
 import subprocess
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from .release_ci import release_route
-from .rolling_release import Ledger, Publisher, artifact_name, inspect, inventory, publish_tag, selected, validate
+from . import package_two_in_one as packaging, toolchain
+from .release_ci import release_route, seed
+from .rolling_release import (Ledger, Publisher, artifact_name, inspect, inspect_set, inventory, notes,
+                              publish_tag, selected, validate)
 from .test_release_version import Repo
 
 
@@ -54,6 +57,60 @@ class RouteTest(Repo):
             release_route(self.root, dict(self.tag, **flags))
         topic = dict(self.branch, GITHUB_REF="refs/heads/topic", **flags)
         self.assertEqual(release_route(self.root, topic), ("skip", ""))
+
+
+class MigrationTest(Repo):
+    def test_apks_and_original_archives_produce_the_same_ledger(self):
+        tip = self.change("module/first")
+        self.git("tag", "v1.1.0")
+        directory = self.root.parent / "packages"
+        directory.mkdir()
+        legacy = directory / "TailDroid-1.0.0.apk"
+        manifest = directory / "inventory.json"
+        manifest.write_text(json.dumps(dict(tip=tip, signer="b" * 64, app_floor=121, module_floor=1053, releases={
+            "v1.0.0": dict(id=1, native="native", apk=legacy.name),
+            "v1.1.0": dict(id=2, native="native", directory="."),
+        })))
+        apks = [legacy, *(directory / toolchain.two_in_one_apk_name("release", "1.1.0", abi=abi)
+                          for abi in toolchain.ABIS)]
+        for apk in apks:
+            with zipfile.ZipFile(apk, "w") as archive:
+                for entry in packaging.PAYLOAD_ENTRIES:
+                    archive.writestr(entry, apk.name)
+        path = directory / "state.json"
+        with (patch.object(packaging, "read_apk_version", side_effect=lambda _, p: (113, "1.0.0") if p == legacy else (121, "1.1.0")),
+              patch.object(packaging, "read_apk_module_version", side_effect=lambda _, p: (1050, "1.0.0") if p == legacy else (1053, "1.1.0")),
+              patch("scripts.verify_release.verify_contents", return_value=(121, "1.1.0", 1053, "1.1.0")),
+              patch.object(toolchain, "find_build_tool", side_effect=lambda _, name: name),
+              patch.object(toolchain, "run_checked", return_value="Verified using v4 scheme (APK Signature Scheme v4): true"),
+              patch("scripts.rolling_release.certificate", return_value="b" * 64) as cert):
+            cert.return_value = "c" * 64
+            with self.assertRaisesRegex(ValueError, "certificate"):
+                seed(self.root, manifest)
+            cert.return_value = "b" * 64
+            seed(self.root, manifest)
+            state = json.loads(path.read_text())
+            path.unlink()
+            self.assertEqual(set(state["published"]["v1.0.0"]["assets"]), {legacy.name})
+            current = state["current"]
+            self.assertEqual(set(current["assets"]), {apk.name for apk in apks[1:]})
+            for apk in apks[1:]:
+                self.assertEqual(current["assets"][apk.name]["digest"], "sha256:" + toolchain.sha256_digest(apk))
+            with self.assertRaises(FileNotFoundError):
+                inspect_set(self.root, directory, current)
+            for apk in apks:
+                toolchain.apk_sha256(apk).write_text(f"{toolchain.sha256_digest(apk)}  {apk.name}\n")
+                toolchain.apk_idsig(apk).touch()
+            seed(self.root, manifest)
+            self.assertEqual(json.loads(path.read_text()), state)
+            path.unlink()
+            toolchain.apk_idsig(apks[-1]).unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "v4 signature sidecar missing"):
+                seed(self.root, manifest)
+            toolchain.apk_sha256(legacy).write_text("corrupt")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                seed(self.root, manifest)
+            self.assertFalse(path.exists())
 
 
 class Releases:
@@ -151,13 +208,13 @@ class PublicationTest(Repo):
         self.push()
         second = self.publish()
         self.assertEqual((second["app"], second["module"], second["module_name"]), (115, 1051, first["name"]))
-        self.assertEqual(len(self.service.view("rolling")["assets"]), 9)
+        self.assert_downloads(second)
         self.git("tag", "v1.1.0")
         self.push()
         stable = self.publish()
         self.assertEqual((stable["app"], stable["module"], stable["name"]), (116, 1051, "1.1.0"))
         self.assertFalse(self.service.view("v1.1.0")["prerelease"])
-        self.assertEqual(len(self.service.view("v1.1.0")["assets"]), 9)
+        self.assert_downloads(stable)
         self.assertIsNone(self.publish())
         anchor = self.service.view("rolling")
         self.assertEqual(anchor["assets"], [])
@@ -168,27 +225,38 @@ class PublicationTest(Repo):
         self.assertEqual(self.service.view("rolling")["id"], anchor["id"])
         self.assertIsNone(self.publish(requested="v1.1.0"))
 
-    def test_tag_is_private_until_all_nine_assets_match(self):
+    def assert_downloads(self, record):
+        release = self.service.view(record["channel"])
+        self.assertEqual({a["name"] for a in release["assets"]}, {artifact_name(record, abi) for abi in toolchain.ABIS})
+        body = release["body"]
+        self.assertTrue(selected(release, record))
+        self.assertIn("adb shell getprop ro.product.cpu.abi", body)
+        self.assertIn(record["signer"], body)
+        self.assertNotRegex(body, r"\.(idsig|sha256)")
+        for name, data in record["assets"].items():
+            self.assertIn(f"/releases/download/{record['channel']}/{name}) | `{data['digest'][7:]}`", body)
+
+    def test_tag_is_private_until_all_apks_match(self):
         self.change("module/first")
         self.git("tag", "v1.1.0")
         self.push()
         record = self.worker().plan()
         record.update(self.evidence(record))
-        self.service.interrupt = "after.idsig"
+        body = notes(self.root, self.service.repo, record)
+        self.service.interrupt = "after.apk"
         with self.assertRaises(ConnectionError):
-            publish_tag(self.service, self.directory, record, "notes")
+            publish_tag(self.service, self.directory, record, body)
         self.assertTrue(self.service.view("v1.1.0")["draft"])
-        publish_tag(self.service, self.directory, record, "notes")
+        self.service.releases["v1.1.0"]["assets"].append(dict(name=artifact_name(record) + ".idsig"))
+        publish_tag(self.service, self.directory, record, body)
         release = self.service.view("v1.1.0")
         self.assertFalse(release["draft"])
-        self.assertEqual({a["name"] for a in release["assets"]},
-                         {f"TailDroid-1.1.0-{abi}.apk{ext}" for abi in ("arm64-v8a", "x86_64", "armeabi-v7a")
-                          for ext in ("", ".sha256", ".idsig")})
-        publish_tag(self.service, self.directory, record, "notes")
+        self.assert_downloads(record)
+        publish_tag(self.service, self.directory, record, body)
         self.assertEqual(self.service.view("v1.1.0"), release)
         record["assets"][artifact_name(record)]["size"] += 1
         with self.assertRaisesRegex(ValueError, "mismatched"):
-            publish_tag(self.service, self.directory, record, "notes")
+            publish_tag(self.service, self.directory, record, body)
         self.assertEqual(self.service.view("v1.1.0"), release)
 
     def test_single_package_history_never_allows_partial_new_publication(self):
@@ -198,7 +266,7 @@ class PublicationTest(Repo):
         worker = self.worker()
         record = worker.plan()
         evidence = self.evidence(record)
-        del evidence["assets"][artifact_name(record, "x86_64") + ".idsig"]
+        del evidence["assets"][artifact_name(record, "x86_64")]
         with self.assertRaisesRegex(ValueError, "Incomplete release inventory"):
             worker.promote(worker.ledger.rev, self.directory, evidence)
         self.assertIsNone(self.service.view("rolling"))
@@ -216,8 +284,7 @@ class PublicationTest(Repo):
         with self.assertRaises(ConnectionError):
             self.publish()
         self.publish()
-        for fault in ("before.apk", "after.apk", "before.sha256", "after.sha256", "before.idsig", "after.idsig",
-                      "before edit", "after edit", "cleanup"):
+        for fault in ("before.apk", "after.apk", "before edit", "after edit", "cleanup"):
             with self.subTest(fault=fault):
                 before = self.service.view("rolling")
                 self.change("module/next")
@@ -233,6 +300,38 @@ class PublicationTest(Repo):
                 self.assertTrue(selected(release, current))
                 self.assertEqual(set(current["assets"]), {a["name"] for a in release["assets"]})
                 self.assertEqual(current["source"], self.git("rev-parse", "HEAD"))
+
+    def test_historical_ledger_and_rolling_cleanup(self):
+        self.assertEqual(set(self.worker().state["current"]["assets"]), {"TailDroid-1.0.0.apk"})
+        self.change("module/first")
+        self.push()
+        prior = self.publish()
+        release = self.service.releases["rolling"]
+        extras = [dict(name="TailDroid-guide.apk"), dict(name="TailDroid-manual.apk.sha256")]
+        release["assets"].extend(extras)
+        release["assets"].append(dict(name=artifact_name(prior) + ".sha256"))
+        self.change("module/next")
+        self.push()
+        new = self.publish()
+        self.assertEqual({a["name"] for a in release["assets"]}, inventory(new) | {a["name"] for a in extras})
+        self.git("tag", "v1.1.0")
+        self.push()
+        self.publish()
+        self.publish()
+        self.assertEqual(release["assets"], extras)
+
+    def test_unrelated_draft_asset_blocks_tag(self):
+        self.change("module/first")
+        self.git("tag", "v1.1.0")
+        self.push()
+        record = self.worker().plan()
+        self.service.draft(record)
+        release = self.service.releases["v1.1.0"]
+        release["assets"].append(dict(name="manual.txt"))
+        with self.assertRaisesRegex(ValueError, "Unexpected draft assets"):
+            self.publish()
+        self.assertTrue(release["draft"])
+        self.assertEqual(release["assets"], [dict(name="manual.txt")])
 
     def test_stale_writers_and_late_docs(self):
         self.change("module/a")
@@ -298,7 +397,7 @@ class PublicationTest(Repo):
         evidence = self.evidence(record)
         with self.assertRaisesRegex(ValueError, "Runtime drift"):
             worker.promote(worker.ledger.rev, self.directory, dict(evidence, runtime="f" * 64))
-        (self.directory / (artifact_name(record) + ".idsig")).write_bytes(b"corrupt")
+        (self.directory / artifact_name(record)).write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "mismatched"):
             worker.promote(worker.ledger.rev, self.directory, evidence)
         self.assertTrue(self.service.view("rolling")["draft"])

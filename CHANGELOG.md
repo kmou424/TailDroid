@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Download the APK matching your device's primary ABI. Run `adb shell getprop ro.product.cpu.abi` and choose `TailDroid-1.1.0-arm64-v8a.apk`, `TailDroid-1.1.0-x86_64.apk` or `TailDroid-1.1.0-armeabi-v7a.apk` (32-bit ARMv7). Each APK includes the Companion app and Root module. Its `.sha256` and `.idsig` files are verification sidecars. The module installer rejects mismatched devices.
+- Each APK includes the Companion app and Root module for one ABI. The module installer rejects mismatched devices.
 - Select Traditional Chinese in either Companion theme or follow the system language.
 
 ### Changed

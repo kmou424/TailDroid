@@ -210,10 +210,9 @@ def verify_locales(root: Path, apk: Path, *, legacy: bool = False) -> None:
         raise ValueError(f"APK locale configuration must declare {', '.join(sorted(expected))}; got {', '.join(tags)}")
 
 
-def verify(root: Path, apk: Path, *, legacy: bool = False) -> None:
+def verify_contents(root: Path, apk: Path, *, legacy: bool) -> tuple[int, str, int, str]:
     if not apk.name.startswith("TailDroid-") or apk.suffix != ".apk":
         raise ValueError(f"Expected a TailDroid-*.apk: {apk.name}")
-    verify_sha256(apk)
     module_code, module_name, module_app_code = audit_zip(apk, abi="arm64-v8a" if legacy else toolchain.apk_abi(apk), legacy=legacy)
     app_code, app_name = packaging.read_apk_version(root, apk)
     apk_module_version = packaging.read_apk_module_version(root, apk)
@@ -224,6 +223,12 @@ def verify(root: Path, apk: Path, *, legacy: bool = False) -> None:
     if module_app_code != app_code:
         raise ValueError(f"module.prop appVersionCode {module_app_code} differs from APK versionCode {app_code}")
     verify_locales(root, apk, legacy=legacy)
+    return app_code, app_name, module_code, module_name
+
+
+def verify(root: Path, apk: Path, *, legacy: bool = False) -> None:
+    verify_sha256(apk)
+    app_code, app_name, module_code, module_name = verify_contents(root, apk, legacy=legacy)
     packaging.verify_alignment_and_signature(root, apk)
     print(f"Verified {apk} ({apk.stat().st_size} bytes, app {app_name} ({app_code}), module {module_name} ({module_code}))")
 

@@ -7,7 +7,7 @@ This profile maps `TailDroid`'s documentation onto the `wow-docsify` `2 + 2 + 3`
 | Bucket | Status | Layer / Force | Contents & Index |
 | --- | --- | --- | --- |
 | `standards/` | **Adopt** | Current / Normative | [UI design system](standards/ui-design-system.md) |
-| `adr/` | **Adopt** | Current / Normative | Binding architectural decisions (`0001`–`0005`, listed below) |
+| `adr/` | **Adopt** | Current / Normative | Binding architectural decisions (`0001`–`0006`, listed below) |
 | `design/` | **Adopt** | Current / Descriptive | [System architecture](design/architecture.md), [Companion screen specifications](design/ui-screens.md) |
 | `reference/` | **Reject** | — | Omitted; exact config keys, CLI flags, upstream manifest, and build recipes live in [`ctl/src/config.rs`](../ctl/src/config.rs), [`ctl/src/main.rs`](../ctl/src/main.rs), [`tailscaled/manifest.json`](../tailscaled/manifest.json), and [`justfile`](../justfile) |
 | `guides/` | **Adopt** | Current / Descriptive | [Coexisting with Root TPROXY proxy cores](guides/tproxy-coexistence.md) |
@@ -23,6 +23,7 @@ This profile maps `TailDroid`'s documentation onto the `wow-docsify` `2 + 2 + 3`
 - [0004 — Clean-room dual-theme Companion app](adr/0004-clean-room-dual-theme-companion-app.md)
 
 - [0005 — Android ABI packages](adr/0005-android-abi-packages.md)
+- [0006 — APK-only release assets](adr/0006-apk-only-release-assets.md)
 
 ## Proposals (`proposals/`)
 
@@ -34,6 +35,7 @@ This profile maps `TailDroid`'s documentation onto the `wow-docsify` `2 + 2 + 3`
 - [2026-12-18-rolling-head-release](proposals/proposed/2026-12-18-rolling-head-release/proposal.md)
 
 ### Implemented
+- [2026-12-18-apk-only-releases](proposals/implemented/2026-12-18-apk-only-releases/proposal.md)
 - [2026-11-27-taildroid-initial-architecture](proposals/implemented/2026-11-27-taildroid-initial-architecture/proposal.md)
 - [2026-11-30-android-runtime-and-ux-adaptation](proposals/implemented/2026-11-30-android-runtime-and-ux-adaptation/proposal.md)
 - [2026-12-01-split-tunnel-and-typography-polish](proposals/implemented/2026-12-01-split-tunnel-and-typography-polish/proposal.md)

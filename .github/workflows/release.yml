@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       route: ${{ steps.select.outputs.route }}
+      controller: ${{ steps.select.outputs.controller }}
       source: ${{ steps.select.outputs.source }}
     steps:
       - uses: actions/checkout@v4
@@ -177,11 +178,18 @@ jobs:
         if: always()
         run: rm -f app/release.keystore app/keystore.properties
 
+      - name: Load the publisher selected by the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.route.outputs.controller }}
+          path: release-controller
+          persist-credentials: false
+          sparse-checkout: scripts
       - name: Verify and publish all three packages from one draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-        run: python3 -m scripts.release_ci tag
+        run: PYTHONPATH="$GITHUB_WORKSPACE/release-controller" python3 -P -m scripts.release_ci tag
 
   plan:
     needs: route

@@ -12,7 +12,7 @@ from pathlib import Path
 from . import package_two_in_one as packaging, toolchain
 from .release_version import PREVIEW, STABLE, git, mainline, module_snapshot
 from .rolling_release import (GitHub, Ledger, Publisher, certificate, check, inspect, inspect_set, notes,
-                              publish_tag, validate)
+                              inventory, publish_tag, sidecars, validate)
 
 
 def output(key: str, value: str) -> None:
@@ -76,9 +76,12 @@ def seed(root: Path, manifest: Path) -> None:
                       snapshot=module_snapshot(root, oid, item["native"]))
         if "directory" in item:
             record["abis"] = list(toolchain.ABIS)
-            record.update(inspect_set(root, directory, record))
+        detached = sidecars(inventory(record))
+        apk_only = not any((apk.parent / name).exists() for name in detached)
+        if "directory" in item:
+            record.update(inspect_set(root, directory, record, apk_only=apk_only))
         else:
-            record.update(inspect(root, apk, record))
+            record.update(inspect(root, apk, record, apk_only=apk_only))
         check(app <= config["app_floor"] and module <= config["module_floor"], "Migration floor too low")
         published[tag] = record
     state = dict(schema=1, tip=git(root, "rev-parse", config["tip"] + "^{commit}"), bases=bases,
@@ -128,6 +131,7 @@ def main() -> None:
     if args.action == "route":
         route, source = release_route(Path.cwd(), dict(os.environ))
         output("route", route)
+        output("controller", git(Path.cwd(), "rev-parse", "HEAD"))
         output("source", source)
         return
     if args.action == "seed":
