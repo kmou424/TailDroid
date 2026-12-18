@@ -81,18 +81,17 @@ internal fun Peer.identityBadges(
     }
 
 data class PeersUiState(
-    val peers: List<Peer>,
+    val peers: List<NamedPeer>,
     val refreshing: Boolean,
     val query: String = "",
     val filter: PeerFilter = PeerFilter.All,
     val latencies: Map<String, CachedLatency> = emptyMap(),
     val probingPeers: Set<String> = emptySet(),
-    val selfPeer: Peer? = null,
     val users: Map<Long, TailscaleUser> = emptyMap(),
 ) {
-    private val allPeers get() = listOfNotNull(selfPeer) + peers
-    internal val emptyTitle get() = if (allPeers.isEmpty()) R.string.empty_peers else R.string.empty_peers_filter
-    internal val emptyHint get() = if (allPeers.isEmpty()) R.string.empty_peers_hint else R.string.empty_peers_filter_hint
+    private val selfPeer get() = peers.firstOrNull()?.peer?.takeIf { it.isSelf }
+    internal val emptyTitle get() = if (peers.isEmpty()) R.string.empty_peers else R.string.empty_peers_filter
+    internal val emptyHint get() = if (peers.isEmpty()) R.string.empty_peers_hint else R.string.empty_peers_filter_hint
 
     internal fun badges(peer: Peer) = peer.identityBadges(selfPeer?.userId ?: 0)
 
@@ -119,23 +118,37 @@ data class PeersUiState(
         }
     }
 
-    val shown: List<Peer> get() =
-        allPeers.filter { peer ->
-            val owner = users[peer.userId]
-            val matchesQuery =
-                query.isBlank() ||
-                    (
-                        listOfNotNull(peer.name, peer.dnsName, peer.os, peer.osLabel, owner?.loginName, owner?.displayName) +
-                            peer.ips.orEmpty() + peer.subnetRoutes().map { it.cidr } + peer.tags.orEmpty()
-                    ).any { it.contains(query.trim(), ignoreCase = true) }
-            matchesQuery &&
-                when (filter) {
-                    PeerFilter.All -> true
-                    PeerFilter.Online -> peer.online
-                    PeerFilter.ExitNodes -> !peer.isSelf && peer.exitNodeOption
-                    PeerFilter.Subnets -> peer.subnetRoutes().isNotEmpty()
-                }
+    val shown: List<NamedPeer>
+        get() {
+            val term = query.trim()
+            if (term.isEmpty() && filter == PeerFilter.All) return peers
+            return peers.filter { row ->
+                val peer = row.peer
+                val matchesFilter =
+                    when (filter) {
+                        PeerFilter.All -> true
+                        PeerFilter.Online -> peer.online
+                        PeerFilter.ExitNodes -> !peer.isSelf && peer.exitNodeOption
+                        PeerFilter.Subnets -> peer.subnetRoutes().isNotEmpty()
+                    }
+                matchesFilter && (term.isEmpty() || row.matches(term))
+            }
         }
+
+    private fun NamedPeer.matches(term: String): Boolean {
+        fun String?.matches() = this?.contains(term, ignoreCase = true) == true
+        val owner = users[peer.userId]
+        return heading.matches() ||
+            hostname.matches() ||
+            peer.dnsName.matches() ||
+            peer.os.matches() ||
+            peer.osLabel.matches() ||
+            owner?.loginName.matches() ||
+            owner?.displayName.matches() ||
+            peer.ips.orEmpty().any { it.matches() } ||
+            peer.tags.orEmpty().any { it.matches() } ||
+            peer.subnetRoutes().any { it.cidr.matches() }
+    }
 }
 
 data class PeersActions(

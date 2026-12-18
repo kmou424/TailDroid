@@ -95,7 +95,8 @@ fun PeersMiuix(
                 MiuixEmptyState(MiuixTaildroidIcons.MeshNodes, state.emptyTitle, state.emptyHint)
             }
         } else {
-            itemsIndexed(peers, key = { _, peer -> peer.id }) { index, peer ->
+            itemsIndexed(peers, key = { _, row -> row.peer.id }) { index, row ->
+                val peer = row.peer
                 val shape =
                     when {
                         peers.size == 1 -> RoundedCornerShape(18.dp)
@@ -105,7 +106,7 @@ fun PeersMiuix(
                     }
                 Column(Modifier.fillMaxWidth().clip(shape).background(MiuixTheme.colorScheme.surfaceContainer)) {
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
-                    PeerRowMiuix(peer, state.badges(peer), state.pathStatus(peer), state.latencyReadout(peer)) { actions.open(peer) }
+                    PeerRowMiuix(row, state.badges(peer), state.pathStatus(peer), state.latencyReadout(peer)) { actions.open(peer) }
                 }
             }
         }
@@ -114,12 +115,13 @@ fun PeersMiuix(
 
 @Composable
 private fun PeerRowMiuix(
-    peer: Peer,
+    row: NamedPeer,
     badges: List<PeerBadge>,
     path: PathStatus,
     latency: PathLatency?,
     open: () -> Unit,
 ) {
+    val peer = row.peer
     val color = MiuixTheme.colorScheme.onSurfaceVariantSummary
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -129,7 +131,7 @@ private fun PeerRowMiuix(
         PeerIconMiuix(peer)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                peer.name,
+                row.title.resolve(),
                 style = MiuixTheme.textStyles.body1,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

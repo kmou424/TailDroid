@@ -4,6 +4,8 @@ import moe.kmou424.taildroid.R
 import moe.kmou424.taildroid.core.CachedLatency
 import moe.kmou424.taildroid.core.Peer
 import moe.kmou424.taildroid.core.PingPath
+import moe.kmou424.taildroid.core.TailscaleStatus
+import moe.kmou424.taildroid.core.TailscaleStatusParser
 import moe.kmou424.taildroid.core.TailscaleUser
 import moe.kmou424.taildroid.ui.text
 import moe.kmou424.taildroid.ui.theme.StatusTone
@@ -13,7 +15,69 @@ import org.junit.Test
 
 class PeersUiStateTest {
     private val peer = Peer(id = "peer", ips = listOf("100.64.0.1"), online = true, active = true)
-    private val state = PeersUiState(listOf(peer), refreshing = false, probingPeers = setOf(peer.id))
+    private val state = PeersUiState(listOf(NamedPeer(peer, "")), refreshing = false, probingPeers = setOf(peer.id))
+
+    @Test
+    fun renameReordersRowsAndReplacesSearchResultsWithoutChangingTargets() {
+        fun snapshot(name: String) =
+            TailscaleStatusParser.status(
+                """
+                {
+                  "BackendState":"Running","MagicDNSSuffix":"old.net",
+                  "CurrentTailnet":{"Name":"lab","MagicDNSSuffix":" LAB.TS.NET. ","MagicDNSEnabled":false},
+                  "Self":{"ID":"self","HostName":"Pixel","DNSName":"pixel-1.lab.ts.net."},
+                  "Peer":{
+                    "b":{"ID":"b","HostName":"Pixel","DNSName":"$name.lab.ts.net.","Online":true,"TailscaleIPs":["100.64.0.2"]},
+                    "a":{"ID":"a","HostName":"Pixel","DNSName":"office.lab.ts.net","Online":true,"TailscaleIPs":["100.64.0.1"]},
+                    "c":{"ID":"c","DNSName":"alpha.lab.ts.net."}
+                  }
+                }
+                """.trimIndent(),
+            )
+        val before = state.copy(peers = snapshot("desk").namedPeers())
+        assertEquals(listOf("pixel-1", "desk", "office", "alpha"), before.shown.map { it.heading })
+        val search = before.copy(query = " DESK ")
+        assertEquals(
+            "b",
+            search.shown
+                .single()
+                .peer.id,
+        )
+        val after = search.copy(peers = snapshot("Office").namedPeers())
+        assertEquals(emptyList<NamedPeer>(), after.shown)
+        assertEquals(listOf("a", "b"), after.copy(query = "office.lab.ts.net").shown.map { it.peer.id })
+        assertEquals(listOf("self", "a", "b"), after.copy(query = "pixel").shown.map { it.peer.id })
+        val target = after.copy(query = "100.64.0.2").shown.single()
+        assertEquals(text("Office"), target.title)
+        assertEquals("b", target.peer.id)
+        assertEquals("100.64.0.2", target.peer.target)
+        assertEquals("Pixel", target.peer.name)
+    }
+
+    @Test
+    fun legacySuffixIsRemovedOnlyAtLabelBoundaries() {
+        val remote = peer.copy(dnsName = "a.b.lab.ts.net")
+        val status = TailscaleStatus("Running", peerMap = mapOf("p" to remote), magicDnsSuffix = "lab.ts.net.")
+        assertEquals("a.b", status.namedPeers().single().heading)
+        assertEquals(
+            "a.b.lab.ts.net",
+            status
+                .copy(magicDnsSuffix = null)
+                .namedPeers()
+                .single()
+                .heading,
+        )
+        val self = status.copy(self = peer.copy(dnsName = "xlab.ts.net."), peerMap = null)
+        assertEquals("xlab.ts.net", self.namedPeers().single().heading)
+        assertEquals(
+            "n",
+            self
+                .copy(self = peer.copy(dnsName = "n"))
+                .namedPeers()
+                .single()
+                .heading,
+        )
+    }
 
     @Test
     fun formatsCachedLatencyAndUsesUnroundedValuesForSemanticThresholds() {
@@ -51,19 +115,20 @@ class PeersUiStateTest {
         val router = peer.copy(hostName = "Alpha", userId = 2, tags = listOf("tag:lab"), allowedIps = listOf("192.168.0.0/16"))
         val state =
             PeersUiState(
-                listOf(router, peer.copy(id = "offline", online = false)),
+                listOf(self, router, peer.copy(id = "offline", online = false)).map { NamedPeer(it, "") },
                 refreshing = false,
-                selfPeer = self,
                 users = mapOf(2L to TailscaleUser(2, "sample@example.com", "Test Owner")),
             )
-        assertEquals(self, state.shown.first())
-        assertEquals(listOf(self, router), state.copy(filter = PeerFilter.Online).shown)
-        assertEquals(listOf(self, router), state.copy(filter = PeerFilter.Subnets).shown)
-        assertEquals(listOf(router), state.copy(filter = PeerFilter.Subnets, query = " 192.168. ").shown)
-        assertEquals(listOf(router), state.copy(query = "TAG:lab").shown)
-        assertEquals(listOf(router), state.copy(query = "test owner").shown)
-        assertEquals(listOf(router), state.copy(query = "example.com").shown)
-        assertEquals(listOf(self), state.copy(query = "zulu").shown)
+
+        fun PeersUiState.matches() = shown.map { it.peer }
+        assertEquals(self, state.matches().first())
+        assertEquals(listOf(self, router), state.copy(filter = PeerFilter.Online).matches())
+        assertEquals(listOf(self, router), state.copy(filter = PeerFilter.Subnets).matches())
+        assertEquals(listOf(router), state.copy(filter = PeerFilter.Subnets, query = " 192.168. ").matches())
+        assertEquals(listOf(router), state.copy(query = "TAG:lab").matches())
+        assertEquals(listOf(router), state.copy(query = "test owner").matches())
+        assertEquals(listOf(router), state.copy(query = "example.com").matches())
+        assertEquals(listOf(self), state.copy(query = "zulu").matches())
     }
 
     private fun withCache(

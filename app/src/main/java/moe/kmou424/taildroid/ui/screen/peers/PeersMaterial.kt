@@ -95,7 +95,8 @@ fun PeersMaterial(
             }
         }
         if (shown.isEmpty()) item { MaterialEmptyState(Icons.Rounded.Hub, state.emptyTitle, state.emptyHint) }
-        itemsIndexed(shown, key = { _, peer -> peer.id }) { index, peer ->
+        itemsIndexed(shown, key = { _, row -> row.peer.id }) { index, row ->
+            val peer = row.peer
             val path = state.pathStatus(peer)
             ExpressiveRow(
                 index,
@@ -143,7 +144,7 @@ fun PeersMaterial(
                             }
                         }
                     },
-            ) { Text(peer.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            ) { Text(row.title.resolve(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

@@ -11,6 +11,7 @@ import moe.kmou424.taildroid.core.isSharedWith
 import moe.kmou424.taildroid.core.subnetRoutes
 import moe.kmou424.taildroid.ui.UiText
 import moe.kmou424.taildroid.ui.formatLatencyMs
+import moe.kmou424.taildroid.ui.screen.peers.NamedPeer
 import moe.kmou424.taildroid.ui.screen.peers.identityBadges
 import moe.kmou424.taildroid.ui.screen.peers.osLabel
 import moe.kmou424.taildroid.ui.text
@@ -48,7 +49,10 @@ data class PeerDetailUiState(
     val selfSystemInfo: SelfSystemInfo? = null,
     val tailscaleVersion: String = "",
     val tailnet: String = "",
+    val dnsSuffix: String = "",
 ) {
+    private val names = peer?.let { NamedPeer(it, dnsSuffix) }
+    internal val title = names?.title ?: text(R.string.peer_details)
     internal val latestLatency = cachedLatency?.takeIf { peer?.isSelf == false && it.targetIp == peer.target }
     internal val formattedLatency get() = latestLatency?.ms?.let(::formatLatencyMs)
     internal val badges get() = peer?.identityBadges(selfUserId, owner, detail = true).orEmpty()
@@ -57,9 +61,9 @@ data class PeerDetailUiState(
         get() =
             buildList {
                 val selected = peer ?: return@buildList
-                selected.dnsName
-                    .trimEnd('.')
-                    .takeIf(String::isNotBlank)
+                names
+                    ?.domain
+                    ?.takeIf(String::isNotBlank)
                     ?.let { add(PeerAddress(R.string.magic_dns, it)) }
                 selected.ips.orEmpty().filter(String::isNotBlank).forEach {
                     add(PeerAddress(if (':' in it) R.string.ipv6 else R.string.ipv4, it))
@@ -73,6 +77,8 @@ data class PeerDetailUiState(
             val absent = text(R.string.peer_spec_unavailable)
 
             fun value(raw: String?) = raw?.takeIf(String::isNotBlank)?.let(::text) ?: absent
+            add(PeerSpec(R.string.peer_machine_name, value(names?.machineName), fullWidth = true))
+            add(PeerSpec(R.string.peer_reported_hostname, value(names?.hostname), fullWidth = true))
             val expiry = timestamp(selected.keyExpiry)?.let(::text) ?: text(R.string.peer_key_never)
             val os = selected.osLabel.takeIf(String::isNotBlank)?.let(::text) ?: unknown
             val relay = selected.relay.takeIf(String::isNotBlank)?.let { text(R.string.derp_label, it) } ?: absent

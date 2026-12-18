@@ -52,7 +52,7 @@ fun PeerDetailMiuix(
 ) {
     val peer = state.peer
     MiuixPageScaffold(
-        peer?.name ?: stringResource(R.string.peer_details),
+        state.title.resolve(),
         back = actions.back,
         overlay = {
             val session = state.livePing

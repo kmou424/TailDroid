@@ -110,7 +110,7 @@ internal fun PeerIdentity(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             medallion()
-            BasicText(peer.name, Modifier.weight(1f), style = styles.title.copy(fontWeight = FontWeight.Bold))
+            BasicText(state.title.resolve(), Modifier.weight(1f), style = styles.title.copy(fontWeight = FontWeight.Bold))
             if (!peer.isSelf) livePath()
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

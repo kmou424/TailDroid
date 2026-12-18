@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +76,8 @@ import moe.kmou424.taildroid.ui.screen.peerdetail.PeerDetailUiState
 import moe.kmou424.taildroid.ui.screen.peers.PeersActions
 import moe.kmou424.taildroid.ui.screen.peers.PeersScreen
 import moe.kmou424.taildroid.ui.screen.peers.PeersUiState
+import moe.kmou424.taildroid.ui.screen.peers.namedPeers
+import moe.kmou424.taildroid.ui.screen.peers.peerDnsSuffix
 import moe.kmou424.taildroid.ui.screen.runtime.RuntimeActions
 import moe.kmou424.taildroid.ui.screen.runtime.RuntimeScreen
 import moe.kmou424.taildroid.ui.screen.runtime.RuntimeUiState
@@ -178,11 +181,10 @@ internal fun TaildroidApp(
             Tab.Peers ->
                 PeersScreen(
                     PeersUiState(
-                        state.peers,
+                        remember(state.tailscale) { state.tailscale.namedPeers() },
                         state.refreshing,
                         latencies = peerLatencies,
                         probingPeers = probingPeers,
-                        selfPeer = state.selfPeer,
                         users = state.users,
                     ),
                     PeersActions(
@@ -249,6 +251,7 @@ internal fun TaildroidApp(
                 PeerDetailScreen(
                     PeerDetailUiState(
                         peer = peer,
+                        dnsSuffix = state.tailscale.peerDnsSuffix,
                         activeExitNode = state.tailscale?.exitNode?.id == route.value,
                         busy = state.busy,
                         cachedLatency = peerLatencies[route.value],
