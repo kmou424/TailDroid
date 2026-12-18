@@ -245,11 +245,12 @@ def verify_selection(release: dict, repo: str, record: dict, body: str, *, histo
 
 
 def stage(service: GitHub, directory: Path, record: dict, release: dict, previous: dict | None = None) -> dict:
-    check(set(record["assets"]) == inventory(record), "Incomplete release inventory")
+    names = inventory(record)
+    check(record["assets"].keys() == names, "Incomplete release inventory")
     staged = {a["name"]: a for a in release["assets"]}
-    obsolete = sidecars(inventory(record))
-    if release["draft"] and record["channel"] != "rolling":
-        check(set(staged) <= inventory(record) | obsolete, "Unexpected draft assets")
+    obsolete = sidecars(names)
+    if release["draft"]:
+        check(staged.keys() <= names | obsolete, "Unexpected draft assets")
     for name in obsolete & staged.keys():
         service.remove(staged[name])
     for name, expected in record["assets"].items():
@@ -264,8 +265,9 @@ def stage(service: GitHub, directory: Path, record: dict, release: dict, previou
           result["draft"] == release["draft"], "Release changed")
     verify_assets(result, record)
     check(not any(a["name"] in obsolete for a in result["assets"]), "Unexpected verification files")
-    if release["draft"] and record["channel"] != "rolling":
-        check(len(result["assets"]) == len(record["assets"]), "Unexpected draft assets")
+    if release["draft"]:
+        # verify_assets already matched every required APK. No other files may go public.
+        check(len(result["assets"]) == len(names), "Unexpected draft assets")
     if previous:
         verify_assets(result, previous)
     return result
@@ -412,9 +414,13 @@ class Publisher:
             check(selected(release, previous) and release["id"] == previous["release_id"], "Unexpected selection")
             verify_assets(release, previous)
         elif release:
-            check((release["draft"] and release["body"] == "TailDroid staging") or
-                  (tag == "rolling" and release["id"] == self.state.get("anchor")),
-                  "Refusing to replace an unmanaged release")
+            anchor = self.state.get("anchor") if tag == "rolling" else None
+            if anchor is not None:
+                check(release["id"] == anchor, "Lost rolling anchor")
+            if release["draft"]:
+                check(release["body"] == "TailDroid staging", "Unmanaged release draft")
+            else:
+                check(anchor is not None, "Refusing to replace an unmanaged release")
         if release is None:
             check(tag != "rolling" or not self.state.get("anchor"), "Lost rolling anchor")
             release = self.service.draft(record)

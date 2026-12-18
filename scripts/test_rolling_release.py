@@ -80,7 +80,8 @@ class MigrationTest(Repo):
         path = directory / "state.json"
         with (patch.object(packaging, "read_apk_version", side_effect=lambda _, p: (113, "1.0.0") if p == legacy else (121, "1.1.0")),
               patch.object(packaging, "read_apk_module_version", side_effect=lambda _, p: (1050, "1.0.0") if p == legacy else (1053, "1.1.0")),
-              patch("scripts.verify_release.verify_contents", return_value=(121, "1.1.0", 1053, "1.1.0")),
+              patch("scripts.verify_release.verify_contents", side_effect=lambda root, apk, **_: (
+                  *packaging.read_apk_version(root, apk), *packaging.read_apk_module_version(root, apk))),
               patch.object(toolchain, "find_build_tool", side_effect=lambda _, name: name),
               patch.object(toolchain, "run_checked", return_value="Verified using v4 scheme (APK Signature Scheme v4): true"),
               patch("scripts.rolling_release.certificate", return_value="b" * 64) as cert):
@@ -91,7 +92,10 @@ class MigrationTest(Repo):
             seed(self.root, manifest)
             state = json.loads(path.read_text())
             path.unlink()
-            self.assertEqual(set(state["published"]["v1.0.0"]["assets"]), {legacy.name})
+            baseline = state["published"]["v1.0.0"]
+            self.assertEqual((baseline["app"], baseline["module"]), (113, 1050))
+            self.assertEqual(set(baseline["assets"]), {legacy.name})
+            self.assertEqual(baseline["assets"][legacy.name]["digest"], "sha256:" + toolchain.sha256_digest(legacy))
             current = state["current"]
             self.assertEqual(set(current["assets"]), {apk.name for apk in apks[1:]})
             for apk in apks[1:]:
@@ -320,6 +324,77 @@ class PublicationTest(Repo):
         self.publish()
         self.assertEqual(release["assets"], extras)
 
+    def test_single_apk_ledger_replay_is_read_only(self):
+        record = self.worker().state["published"]["v1.0.0"]
+        apk = "TailDroid-1.0.0.apk"
+        asset = dict(name=apk, state="uploaded", **record["assets"][apk])
+        self.service.releases["v1.0.0"] = dict(id=record["release_id"], draft=False, assets=[asset])
+        self.assertIsNone(self.publish(requested="v1.0.0"))
+        asset["digest"] = "sha256:" + "f" * 64
+        with self.assertRaisesRegex(ValueError, "mismatched"):
+            self.publish(requested="v1.0.0")
+        self.assertEqual(self.service.events, [])
+
+    def test_rolling_anchor_retry_preserves_foreign_files_before_any_mutation(self):
+        self.change("module/first")
+        self.push()
+        self.service.interrupt = "after.apk"
+        with self.assertRaises(ConnectionError):
+            self.publish()
+        state = self.worker().state
+        release = self.service.releases["rolling"]
+        self.assertEqual(state["anchor"], release["id"])
+        pending = state["pending"]
+        release["assets"].append(dict(name=artifact_name(pending) + ".idsig"))
+        old = dict(pending, app=pending["app"] - 1)
+        for name in ("manual.txt", artifact_name(old) + ".idsig"):
+            with self.subTest(name=name):
+                release["assets"].append(dict(name=name))
+                before = self.service.view("rolling")
+                events = self.service.events.copy()
+                with self.assertRaisesRegex(ValueError, "Unexpected draft assets"):
+                    self.publish()
+                self.assertEqual(self.service.view("rolling"), before)
+                self.assertEqual(self.service.events, events)
+                release["assets"].pop()
+        release["id"] += 1
+        with self.assertRaisesRegex(ValueError, "Lost rolling anchor"):
+            self.publish()
+        release["id"] = state["anchor"]
+        release["body"] = "Editor-owned draft"
+        with self.assertRaisesRegex(ValueError, "Unmanaged release draft"):
+            self.publish()
+        release["body"] = "TailDroid staging"
+        self.assertEqual(self.publish()["app"], pending["app"])
+        self.assert_downloads(pending)
+
+    def check_draft_upload_race(self, channel):
+        self.change("module/first")
+        if channel != "rolling":
+            self.git("tag", channel)
+        self.push()
+        upload = self.service.upload
+
+        def inject(release, path):
+            upload(release, path)
+            assets = self.service.releases[channel]["assets"]
+            if len(assets) == len(toolchain.ABIS):
+                assets.append(dict(name="manual.txt"))
+
+        with patch.object(self.service, "upload", side_effect=inject), self.assertRaisesRegex(ValueError, "Unexpected draft assets"):
+            self.publish()
+        release = self.service.releases[channel]
+        self.assertTrue(release["draft"])
+        self.assertEqual(release["assets"].pop(), dict(name="manual.txt"))
+        self.assert_downloads(self.publish())
+        self.assertEqual(self.service.events.count("after.apk"), len(toolchain.ABIS))
+
+    def test_first_rolling_upload_race(self):
+        self.check_draft_upload_race("rolling")
+
+    def test_tag_upload_race(self):
+        self.check_draft_upload_race("v1.1.0")
+
     def test_unrelated_draft_asset_blocks_tag(self):
         self.change("module/first")
         self.git("tag", "v1.1.0")
@@ -405,6 +480,12 @@ class PublicationTest(Repo):
         evidence["assets"][artifact_name(record)]["size"] += 1
         with self.assertRaisesRegex(ValueError, "Rebuilt bytes differ"):
             worker.promote(worker.ledger.rev, self.directory, evidence)
+        before = self.service.view("rolling")
+        with self.assertRaisesRegex(ValueError, "Unexpected draft assets"):
+            self.publish()
+        self.assertEqual(self.service.view("rolling"), before)
+        # The operator archives the quarantined files before retrying the new reservation.
+        self.service.releases["rolling"]["assets"].clear()
         self.assertGreater(self.publish()["app"], record["app"])
 
     def test_numeric_order_and_short_hash_collision(self):
