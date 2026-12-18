@@ -2,29 +2,60 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v[0-9]*"
+    branches-ignore: [release-state]
+    tags: ['v[0-9]*']
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing Git tag to build and publish (e.g. v1.0.0)"
-        required: true
+        description: Existing mainline tag to publish or verify (empty reconciles HEAD)
+        type: string
+      recovery:
+        description: Reviewed default tip SHA@ledger SHA for explicit history recovery
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: taildroid-official-${{ github.repository }}-${{ github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch || github.run_id }}
   cancel-in-progress: false
 
 env:
-  GOTOOLCHAIN: auto
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  NATIVE_ID: go1.27.4-rust1.100.0-ubuntu24.04-mold
+  REQUEST_TAG: ${{ inputs.tag }}
+  RECOVERY: ${{ inputs.recovery }}
   ANDROID_HOME: /usr/local/lib/android/sdk
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
 jobs:
+  route:
+    if: >-
+      github.event.repository.fork == false && !github.event.deleted &&
+      (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' ||
+      (github.ref_name == github.event.repository.default_branch && vars.TAILDROID_RELEASE_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    outputs:
+      route: ${{ steps.select.outputs.route }}
+      source: ${{ steps.select.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - id: select
+        env:
+          RELEASE_ENABLED: ${{ vars.TAILDROID_RELEASE_ENABLED }}
+          RELEASE_MIGRATED: ${{ vars.TAILDROID_RELEASE_MIGRATED }}
+        run: python3 -m scripts.release_ci route
+
   release:
+    needs: route
+    if: needs.route.outputs.route == 'legacy'
+    permissions:
+      contents: write
+    env:
+      GOTOOLCHAIN: auto
     runs-on: ubuntu-latest
     steps:
       - name: Resolve release tag
@@ -50,8 +81,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.meta.outputs.tag }}
+          ref: ${{ needs.route.outputs.source }}
           fetch-depth: 0
+
+      - name: Verify the checked-out release tag
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
 
       - name: Install native build tools
         run: |
@@ -225,3 +261,144 @@ jobs:
               "${PRERELEASE_FLAG[@]}" \
               "${EXTRA_FLAGS[@]}"
           fi
+
+  plan:
+    needs: route
+    if: needs.route.outputs.route == 'ledger'
+    runs-on: ubuntu-24.04
+    environment: release-publisher
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      source: ${{ steps.plan.outputs.source }}
+      controller: ${{ steps.plan.outputs.controller }}
+      version: ${{ steps.plan.outputs.version }}
+      record: ${{ steps.plan.outputs.record }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release_ci plan
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.revision != ''
+    runs-on: ubuntu-24.04
+    env:
+      TAILDROID_RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install native and Android build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mold clang shellcheck
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy --target aarch64-unknown-linux-musl
+          rustup default 1.100.0
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;36.1.0'
+      - name: Test and build without signing credentials
+        run: |
+          shellcheck -s sh module/customize.sh module/service.sh module/uninstall.sh module/META-INF/com/google/android/update-binary
+          cargo clippy --manifest-path ctl/Cargo.toml --target aarch64-unknown-linux-musl --all-targets -- -D warnings
+          python3 scripts/orchestrate.py test
+          python3 scripts/orchestrate.py tailscale
+          python3 scripts/orchestrate.py ctl
+          ./gradlew :app:verifyRuntimeDependencies :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk build/unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ needs.plan.outputs.revision }}
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            build/unsigned.apk
+            build/ctl/taildroid-ctl
+            build/tailscale/tailscaled
+
+  sign:
+    needs: [plan, build]
+    environment: release-signing
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.controller }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-${{ needs.plan.outputs.revision }}
+          path: source/build
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0"'
+      - name: Sign and audit using only the trusted controller
+        env:
+          RECORD: ${{ needs.plan.outputs.record }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: python3 -m scripts.release_ci sign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-${{ needs.plan.outputs.revision }}
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+          path: source/dist/TailDroid-*
+
+  publish:
+    needs: [plan, sign]
+    environment: release-publisher
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      reconcile: ${{ steps.publish.outputs.reconcile }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.controller }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-${{ needs.plan.outputs.revision }}
+          path: dist
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0"'
+      - id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+        run: python3 -m scripts.release_ci publish
+
+  reconcile:
+    needs: publish
+    if: needs.publish.outputs.reconcile == 'true'
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"

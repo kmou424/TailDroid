@@ -29,10 +29,11 @@ data class AppVersion(
     private val dirtyRuntime: Boolean,
     private val moduleCount: Int,
     private val dirtyModule: Boolean,
+    private val moduleTag: String = tag,
 ) : Serializable {
     val appVersionName: String get() = if (dirtyRuntime) "$tag-dirty" else tag
     val moduleVersionCode: Int get() = Versioning.MODULE_VERSION_CODE_OFFSET + moduleCount
-    val moduleVersionName: String get() = if (dirtyModule) "$tag-dirty" else tag
+    val moduleVersionName: String get() = if (dirtyModule) "$moduleTag-dirty" else moduleTag
 }
 
 interface VersionParameters : ValueSourceParameters {
@@ -72,9 +73,23 @@ abstract class AppVersionSource : ValueSource<AppVersion, VersionParameters> {
 }
 
 val appVersion =
-    providers.of(AppVersionSource::class) {
-        parameters.repository.set(rootProject.layout.projectDirectory)
-    }
+    providers
+        .environmentVariable("TAILDROID_RELEASE_VERSION")
+        .map { record ->
+            val (name, code, moduleName, moduleCode) = record.split(' ').also { require(it.size == 4) }
+            AppVersion(
+                count = code.toInt().also { require(it in 1..2_100_000_000) },
+                tag = name,
+                dirtyRuntime = false,
+                moduleCount = moduleCode.toInt().also { require(it > 0) } - Versioning.MODULE_VERSION_CODE_OFFSET,
+                dirtyModule = false,
+                moduleTag = moduleName,
+            )
+        }.orElse(
+            providers.of(AppVersionSource::class) {
+                parameters.repository.set(rootProject.layout.projectDirectory)
+            },
+        )
 
 android {
     namespace = "moe.kmou424.taildroid"

@@ -12,6 +12,11 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+if __package__:
+    from .release_version import ROLLING
+else:
+    from release_version import ROLLING
+
 PROFILES = ("debug", "release")
 
 
@@ -133,6 +138,10 @@ def valid_apk_name_part(value: str) -> bool:
     return ".." not in value and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value) is not None
 
 
+def valid_version(value: str) -> bool:
+    return valid_apk_name_part(value) or ROLLING.fullmatch(value) is not None
+
+
 def normalize_apk_suffix(suffix: str | None) -> str | None:
     if suffix is None or not suffix.strip():
         return None
@@ -145,8 +154,9 @@ def normalize_apk_suffix(suffix: str | None) -> str | None:
 def two_in_one_apk_name(profile: str, version_name: str, suffix: str | None = None) -> str:
     if profile not in PROFILES:
         raise ValueError(f"Invalid profile: {profile!r}")
-    if not valid_apk_name_part(version_name):
+    if not valid_version(version_name):
         raise ValueError(f"Invalid APK versionName: {version_name!r}")
+    version_name = version_name.replace("+", "-plus-")
     if profile == "debug" and not version_name.endswith("-debug"):
         version_name += "-debug"
     suffix = normalize_apk_suffix(suffix)

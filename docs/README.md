@@ -22,7 +22,13 @@ This profile maps `TailDroid`'s documentation onto the `wow-docsify` `2 + 2 + 3`
 - [0003 — Single signed 2-in-1 release APK](adr/0003-single-signed-two-in-one-release-apk.md)
 - [0004 — Clean-room dual-theme Companion app](adr/0004-clean-room-dual-theme-companion-app.md)
 
-## Implemented & Archived Proposals (`proposals/`)
+## Proposals (`proposals/`)
+
+### Accepted
+- [2026-12-18-device-names](proposals/proposed/2026-12-18-device-names/proposal.md)
+- [2026-12-18-traditional-chinese-localization](proposals/proposed/2026-12-18-traditional-chinese-localization/proposal.md)
+- [2026-12-18-tailscale-core-update](proposals/proposed/2026-12-18-tailscale-core-update/proposal.md)
+- [2026-12-18-rolling-head-release](proposals/proposed/2026-12-18-rolling-head-release/proposal.md)
 
 ### Implemented
 - [2026-11-27-taildroid-initial-architecture](proposals/implemented/2026-11-27-taildroid-initial-architecture/proposal.md)

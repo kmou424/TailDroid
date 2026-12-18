@@ -48,6 +48,7 @@ def test_scripts(root: Path) -> None:
     run(
         root, sys.executable, "-m", "unittest", "-v",
         "scripts/test_build_scripts.py", "scripts/test_build_tailscale.py",
+        "scripts/test_release_version.py", "scripts/test_rolling_release.py",
     )
 
 

@@ -107,7 +107,7 @@ def read_module_version(data: bytes) -> tuple[int, str, int]:
         fields[key] = value
     code, version = fields.get("versionCode", ""), fields.get("version", "")
     if (fields.get("id") != "taildroid" or not re.fullmatch(r"[0-9]+", code)
-            or not toolchain.valid_apk_name_part(version)):
+            or not toolchain.valid_version(version)):
         raise ValueError("module.prop lacks a valid TailDroid id, versionCode, or version")
     app_code = fields.get("appVersionCode", "")
     if re.fullmatch(r"[0-9]+", app_code) is None:

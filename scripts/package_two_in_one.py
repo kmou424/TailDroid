@@ -106,7 +106,7 @@ def parse_aapt2_manifest_module_version(xmltree_output: str) -> tuple[int, str]:
         raise ValueError(f"Invalid APK manifest MODULE_VERSION_CODE: {code!r}.")
 
     name = XMLTREE_STRING.fullmatch(values[MODULE_VERSION_NAME_KEY])
-    if name is None or not toolchain.valid_apk_name_part(name[1]):
+    if name is None or not toolchain.valid_version(name[1]):
         raise ValueError(f"Invalid APK manifest MODULE_VERSION_NAME: {values[MODULE_VERSION_NAME_KEY]!r}.")
     return version_code, name[1]
 
@@ -120,7 +120,7 @@ def read_apk_module_version(root: Path, apk: Path) -> tuple[int, str]:
 def render_module_prop(
     template_text: str, version_name: str, version_code: int, app_version_code: int | None = None,
 ) -> bytes:
-    if not toolchain.valid_apk_name_part(version_name) or type(version_code) is not int or version_code < 0:
+    if not toolchain.valid_version(version_name) or type(version_code) is not int or version_code < 0:
         raise ValueError("Invalid module version metadata.")
     if app_version_code is None:
         app_version_code = version_code
@@ -226,6 +226,7 @@ def package_two_in_one(
     profile: str,
     suffix: str | None = None,
     app_apk: Path | None = None,
+    credentials: tuple[Path, str, str, str] | None = None,
 ) -> Path:
     if __package__:
         from . import verify_release
@@ -237,9 +238,13 @@ def package_two_in_one(
         raise FileNotFoundError(f"Companion APK not found: {source}")
     app_code, app_name = read_apk_version(root, source)
     module_code, module_name = read_apk_module_version(root, source)
+    if "+" in app_name:
+        if suffix is not None:
+            raise ValueError("Rolling APKs use the reserved app code suffix")
+        suffix = f"c{app_code}"
     output = toolchain.two_in_one_apk(root, profile, app_name, suffix)
     payload = payload_files(root, module_code, module_name, app_code)
-    keystore, store_password, alias, key_password = signing_credentials(root, profile)
+    keystore, store_password, alias, key_password = credentials or signing_credentials(root, profile)
     zipalign = toolchain.find_build_tool(root, "zipalign")
     signer = toolchain.find_build_tool(root, "apksigner")
 
